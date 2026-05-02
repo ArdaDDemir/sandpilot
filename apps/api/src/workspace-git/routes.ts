@@ -1,7 +1,14 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type {
+  WorkspaceGitCommandResult,
+  WorkspaceGitPushResponse,
   WorkspaceGitDiffResponse,
   WorkspaceGitStatusResponse
+} from "@sandpilot/shared";
+import {
+  validateGitCommitMessage,
+  validateGitPathList,
+  validateOptionalGitRef
 } from "@sandpilot/shared";
 import { createAuthMiddleware } from "../auth/routes.js";
 import type { AuthUserStore } from "../auth/types.js";
@@ -29,6 +36,10 @@ const currentUserId = (request: FastifyRequest, reply: FastifyReply) => {
 
 const statusForRunnerError = (code: string) => {
   if (code === "INVALID_FILE_PATH") {
+    return 400;
+  }
+
+  if (code === "INVALID_GIT_INPUT") {
     return 400;
   }
 
@@ -81,6 +92,15 @@ const getOwnedWorkspaceContainer = async (
   return {
     containerId: workspace.containerId
   };
+};
+
+const badRequest = (reply: FastifyReply, message: string) => {
+  reply.code(400).send({
+    error: {
+      code: "INVALID_GIT_INPUT",
+      message
+    }
+  });
 };
 
 export const registerWorkspaceGitRoutes = async (
@@ -149,6 +169,194 @@ export const registerWorkspaceGitRoutes = async (
       const result = await options.runnerClient.getWorkspaceGitDiff({
         containerId: workspace.containerId,
         path: request.query.path ?? null
+      });
+
+      if ("error" in result) {
+        sendRunnerError(reply, result.error);
+        return undefined;
+      }
+
+      return result;
+    }
+  );
+
+  server.post<{ Params: { id: string }; Body: { paths?: unknown } }>(
+    "/workspaces/:id/git/stage",
+    {
+      preHandler: authenticate
+    },
+    async (request, reply): Promise<WorkspaceGitCommandResult | undefined> => {
+      const paths = validateGitPathList(request.body?.paths);
+
+      if (!paths.ok) {
+        badRequest(reply, paths.error);
+        return undefined;
+      }
+
+      const workspace = await getOwnedWorkspaceContainer(request, reply, options);
+
+      if (!workspace) {
+        return undefined;
+      }
+
+      if (!options.runnerClient.stageWorkspaceGit) {
+        reply.code(502).send({
+          error: {
+            code: "RUNNER_UNAVAILABLE",
+            message: "Runner workspace git stage RPC is not configured"
+          }
+        });
+        return undefined;
+      }
+
+      const result = await options.runnerClient.stageWorkspaceGit({
+        containerId: workspace.containerId,
+        paths: paths.paths
+      });
+
+      if ("error" in result) {
+        sendRunnerError(reply, result.error);
+        return undefined;
+      }
+
+      return result;
+    }
+  );
+
+  server.post<{ Params: { id: string }; Body: { paths?: unknown } }>(
+    "/workspaces/:id/git/unstage",
+    {
+      preHandler: authenticate
+    },
+    async (request, reply): Promise<WorkspaceGitCommandResult | undefined> => {
+      const paths = validateGitPathList(request.body?.paths);
+
+      if (!paths.ok) {
+        badRequest(reply, paths.error);
+        return undefined;
+      }
+
+      const workspace = await getOwnedWorkspaceContainer(request, reply, options);
+
+      if (!workspace) {
+        return undefined;
+      }
+
+      if (!options.runnerClient.unstageWorkspaceGit) {
+        reply.code(502).send({
+          error: {
+            code: "RUNNER_UNAVAILABLE",
+            message: "Runner workspace git unstage RPC is not configured"
+          }
+        });
+        return undefined;
+      }
+
+      const result = await options.runnerClient.unstageWorkspaceGit({
+        containerId: workspace.containerId,
+        paths: paths.paths
+      });
+
+      if ("error" in result) {
+        sendRunnerError(reply, result.error);
+        return undefined;
+      }
+
+      return result;
+    }
+  );
+
+  server.post<{ Params: { id: string }; Body: { message?: unknown } }>(
+    "/workspaces/:id/git/commit",
+    {
+      preHandler: authenticate
+    },
+    async (request, reply): Promise<WorkspaceGitCommandResult | undefined> => {
+      const message = validateGitCommitMessage(request.body?.message);
+
+      if (!message.ok) {
+        badRequest(reply, message.error);
+        return undefined;
+      }
+
+      const workspace = await getOwnedWorkspaceContainer(request, reply, options);
+
+      if (!workspace) {
+        return undefined;
+      }
+
+      if (!options.runnerClient.commitWorkspaceGit) {
+        reply.code(502).send({
+          error: {
+            code: "RUNNER_UNAVAILABLE",
+            message: "Runner workspace git commit RPC is not configured"
+          }
+        });
+        return undefined;
+      }
+
+      const result = await options.runnerClient.commitWorkspaceGit({
+        containerId: workspace.containerId,
+        message: message.message
+      });
+
+      if ("error" in result) {
+        sendRunnerError(reply, result.error);
+        return undefined;
+      }
+
+      return result;
+    }
+  );
+
+  server.post<{
+    Params: { id: string };
+    Body: { remote?: unknown; branch?: unknown };
+  }>(
+    "/workspaces/:id/git/push",
+    {
+      preHandler: authenticate
+    },
+    async (request, reply): Promise<WorkspaceGitPushResponse | undefined> => {
+      const remote = validateOptionalGitRef(request.body?.remote, "origin");
+
+      if (!remote.ok) {
+        badRequest(reply, remote.error);
+        return undefined;
+      }
+
+      const branch =
+        request.body?.branch === undefined ||
+        request.body.branch === null ||
+        request.body.branch === ""
+          ? { ok: true as const, value: null }
+          : validateOptionalGitRef(request.body.branch, "");
+
+      if (!branch.ok) {
+        badRequest(reply, branch.error);
+        return undefined;
+      }
+
+      const workspace = await getOwnedWorkspaceContainer(request, reply, options);
+
+      if (!workspace) {
+        return undefined;
+      }
+
+      if (!options.runnerClient.pushWorkspaceGit) {
+        reply.code(502).send({
+          error: {
+            code: "RUNNER_UNAVAILABLE",
+            message: "Runner workspace git push RPC is not configured"
+          }
+        });
+        return undefined;
+      }
+
+      const result = await options.runnerClient.pushWorkspaceGit({
+        branch: branch.value,
+        containerId: workspace.containerId,
+        remote: remote.value
       });
 
       if ("error" in result) {

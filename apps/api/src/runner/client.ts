@@ -25,8 +25,16 @@ import type {
   WorkspaceFileWriteResponse,
   WorkspaceGitDiffRequest,
   WorkspaceGitDiffResponse,
+  WorkspaceGitCommitRequest,
+  WorkspaceGitCommitResponse,
+  WorkspaceGitPushRequest,
+  WorkspaceGitPushResponse,
+  WorkspaceGitStageRequest,
+  WorkspaceGitStageResponse,
   WorkspaceGitStatusRequest,
   WorkspaceGitStatusResponse,
+  WorkspaceGitUnstageRequest,
+  WorkspaceGitUnstageResponse,
   WorkspacePreviewProxyRequest,
   WorkspacePreviewProxyResponse,
   WorkspacePreviewVerifyRequest,
@@ -89,6 +97,18 @@ export type RunnerClient = {
   getWorkspaceGitDiff?(
     request: WorkspaceGitDiffRequest
   ): Promise<RpcResult<WorkspaceGitDiffResponse>>;
+  stageWorkspaceGit?(
+    request: WorkspaceGitStageRequest
+  ): Promise<RpcResult<WorkspaceGitStageResponse>>;
+  unstageWorkspaceGit?(
+    request: WorkspaceGitUnstageRequest
+  ): Promise<RpcResult<WorkspaceGitUnstageResponse>>;
+  commitWorkspaceGit?(
+    request: WorkspaceGitCommitRequest
+  ): Promise<RpcResult<WorkspaceGitCommitResponse>>;
+  pushWorkspaceGit?(
+    request: WorkspaceGitPushRequest
+  ): Promise<RpcResult<WorkspaceGitPushResponse>>;
   verifyWorkspacePreviewPort?(
     request: WorkspacePreviewVerifyRequest
   ): Promise<RpcResult<WorkspacePreviewVerifyResponse>>;
@@ -302,6 +322,30 @@ export const createRunnerClient = (runnerUrl: string): RunnerClient => {
     async getWorkspaceGitDiff(request) {
       return postJson<WorkspaceGitDiffResponse>(
         "/rpc/workspaces/git/diff",
+        request
+      );
+    },
+    async stageWorkspaceGit(request) {
+      return postJson<WorkspaceGitStageResponse>(
+        "/rpc/workspaces/git/stage",
+        request
+      );
+    },
+    async unstageWorkspaceGit(request) {
+      return postJson<WorkspaceGitUnstageResponse>(
+        "/rpc/workspaces/git/unstage",
+        request
+      );
+    },
+    async commitWorkspaceGit(request) {
+      return postJson<WorkspaceGitCommitResponse>(
+        "/rpc/workspaces/git/commit",
+        request
+      );
+    },
+    async pushWorkspaceGit(request) {
+      return postJson<WorkspaceGitPushResponse>(
+        "/rpc/workspaces/git/push",
         request
       );
     },

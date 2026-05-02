@@ -139,6 +139,49 @@ const runnerClient: RunnerClient = {
         }
       ]
     };
+  },
+  async stageWorkspaceGit(request) {
+    assert.equal(request.containerId, "container_1");
+    assert.deepEqual(request.paths, ["README.md"]);
+
+    return {
+      exitCode: 0,
+      stdout: "",
+      stderr: ""
+    };
+  },
+  async unstageWorkspaceGit(request) {
+    assert.equal(request.containerId, "container_1");
+    assert.deepEqual(request.paths, ["README.md"]);
+
+    return {
+      exitCode: 0,
+      stdout: "",
+      stderr: ""
+    };
+  },
+  async commitWorkspaceGit(request) {
+    assert.equal(request.containerId, "container_1");
+    assert.equal(request.message, "initial");
+
+    return {
+      exitCode: 0,
+      stdout: "[main abc123] initial\n",
+      stderr: ""
+    };
+  },
+  async pushWorkspaceGit(request) {
+    assert.equal(request.containerId, "container_1");
+    assert.equal(request.remote, "origin");
+    assert.equal(request.branch, null);
+
+    return {
+      branch: "main",
+      exitCode: 0,
+      remote: "origin",
+      stdout: "",
+      stderr: ""
+    };
   }
 };
 
@@ -157,6 +200,156 @@ test("workspace git routes require authentication", async () => {
   });
 
   assert.equal(response.statusCode, 401);
+
+  const stage = await server.inject({
+    method: "POST",
+    url: "/workspaces/workspace_1/git/stage",
+    payload: {
+      paths: ["README.md"]
+    }
+  });
+
+  assert.equal(stage.statusCode, 401);
+
+  await server.close();
+});
+
+test("workspace git write routes proxy stage, unstage, commit, and push", async () => {
+  const memory = createMemory();
+  const server = await createApiServer({
+    config,
+    runnerClient,
+    userStore: memory.userStore,
+    workspaceStore: memory.workspaceStore
+  });
+  const headers = {
+    cookie: await authCookieFor("user_1")
+  };
+
+  const stage = await server.inject({
+    method: "POST",
+    url: "/workspaces/workspace_1/git/stage",
+    headers,
+    payload: {
+      paths: ["README.md"]
+    }
+  });
+  assert.equal(stage.statusCode, 200);
+  assert.equal(stage.json().exitCode, 0);
+
+  const unstage = await server.inject({
+    method: "POST",
+    url: "/workspaces/workspace_1/git/unstage",
+    headers,
+    payload: {
+      paths: ["README.md"]
+    }
+  });
+  assert.equal(unstage.statusCode, 200);
+
+  const commit = await server.inject({
+    method: "POST",
+    url: "/workspaces/workspace_1/git/commit",
+    headers,
+    payload: {
+      message: "initial"
+    }
+  });
+  assert.equal(commit.statusCode, 200);
+  assert.match(commit.json().stdout, /initial/);
+
+  const push = await server.inject({
+    method: "POST",
+    url: "/workspaces/workspace_1/git/push",
+    headers,
+    payload: {}
+  });
+  assert.equal(push.statusCode, 200);
+  assert.equal(push.json().branch, "main");
+
+  await server.close();
+});
+
+test("workspace git write routes reject invalid input before runner calls", async () => {
+  const memory = createMemory();
+  let called = false;
+  const server = await createApiServer({
+    config,
+    runnerClient: {
+      async getHealth() {
+        throw new Error("not used");
+      },
+      async stageWorkspaceGit() {
+        called = true;
+        return {
+          exitCode: 0,
+          stdout: "",
+          stderr: ""
+        };
+      },
+      async commitWorkspaceGit() {
+        called = true;
+        return {
+          exitCode: 0,
+          stdout: "",
+          stderr: ""
+        };
+      }
+    },
+    userStore: memory.userStore,
+    workspaceStore: memory.workspaceStore
+  });
+  const headers = {
+    cookie: await authCookieFor("user_1")
+  };
+
+  const stage = await server.inject({
+    method: "POST",
+    url: "/workspaces/workspace_1/git/stage",
+    headers,
+    payload: {
+      paths: ["../secret"]
+    }
+  });
+  assert.equal(stage.statusCode, 400);
+  assert.equal(stage.json().error.code, "INVALID_GIT_INPUT");
+
+  const commit = await server.inject({
+    method: "POST",
+    url: "/workspaces/workspace_1/git/commit",
+    headers,
+    payload: {
+      message: ""
+    }
+  });
+  assert.equal(commit.statusCode, 400);
+  assert.equal(commit.json().error.code, "INVALID_GIT_INPUT");
+  assert.equal(called, false);
+
+  await server.close();
+});
+
+test("workspace git write routes are scoped to workspace owner", async () => {
+  const memory = createMemory();
+  const server = await createApiServer({
+    config,
+    runnerClient,
+    userStore: memory.userStore,
+    workspaceStore: memory.workspaceStore
+  });
+
+  const response = await server.inject({
+    method: "POST",
+    url: "/workspaces/workspace_2/git/stage",
+    headers: {
+      cookie: await authCookieFor("user_1")
+    },
+    payload: {
+      paths: ["README.md"]
+    }
+  });
+
+  assert.equal(response.statusCode, 404);
 
   await server.close();
 });

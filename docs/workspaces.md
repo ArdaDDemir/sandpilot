@@ -114,13 +114,17 @@ The editor is intentionally small:
 - saves write the edited text back into `/workspace`;
 - secret directories mounted outside `/workspace` are not exposed through these file APIs.
 
-## Git Review
+## Git Review And Publish
 
-The workspace detail page includes a Git tab for reviewing agent changes before later commit/push workflows. The browser calls authenticated API routes:
+The workspace detail page includes a Git tab for reviewing and publishing agent changes. The browser calls authenticated API routes:
 
 ```text
 GET /workspaces/:id/git/status
 GET /workspaces/:id/git/diff?path=
+POST /workspaces/:id/git/stage
+POST /workspaces/:id/git/unstage
+POST /workspaces/:id/git/commit
+POST /workspaces/:id/git/push
 ```
 
 The API verifies the user session and workspace ownership before proxying to the runner. The runner executes Git inside the known workspace container as `agent`, with `/workspace` as the working directory.
@@ -138,7 +142,29 @@ git diff
 git diff --cached
 ```
 
-When a file path is selected, the runner normalizes the path under `/workspace` before passing it after `--` to Git. Traversal attempts such as `../secret` are rejected before Docker is called. The Git tab intentionally does not expose commit, push, or credential workflows yet.
+Stage and unstage pass normalized paths after `--`:
+
+```bash
+git add -- <paths>
+git restore --staged -- <paths>
+```
+
+Commit and push use:
+
+```bash
+git commit -m <message>
+git branch --show-current
+git push <remote> <branch>
+```
+
+When a file path is selected or staged, the runner normalizes the path under `/workspace` before passing it to Git. Traversal attempts such as `../secret` are rejected before Docker is called. Commit requires a Git identity configured inside the workspace:
+
+```bash
+git config user.email agent@sandpilot.local
+git config user.name Agent
+```
+
+Push defaults to `origin` and the current branch. Remote credentials are not managed by Sandpilot yet, so they must already be available inside the workspace.
 
 ## Preview Ports
 
@@ -195,4 +221,4 @@ Expected user output is `agent`.
 
 ## Future Work
 
-Future runner work will add stage, unstage, commit, push, stronger production preview routing, and richer session metadata.
+Future runner work will add stronger production preview routing, richer session metadata, and first-class Git credential management.

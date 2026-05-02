@@ -3,7 +3,9 @@
 import { useEffect, useMemo, useState } from "react";
 import type {
   GitChangedFile,
+  WorkspaceGitCommandResult,
   WorkspaceGitDiffResponse,
+  WorkspaceGitPushResponse,
   WorkspaceGitStatusResponse
 } from "@sandpilot/shared";
 
@@ -61,9 +63,18 @@ export function GitPanel({ workspaceId }: GitPanelProps) {
   const [files, setFiles] = useState<GitChangedFile[]>([]);
   const [loadingDiff, setLoadingDiff] = useState(false);
   const [loadingStatus, setLoadingStatus] = useState(true);
+  const [commitMessage, setCommitMessage] = useState("");
+  const [commandResult, setCommandResult] = useState<string | null>(null);
+  const [operation, setOperation] = useState<string | null>(null);
+  const [pushBranch, setPushBranch] = useState("");
+  const [pushRemote, setPushRemote] = useState("");
   const [selectedPath, setSelectedPath] = useState<string | null>(null);
 
   const diffLines = useMemo(() => diff?.diff.split(/\r?\n/) ?? [], [diff]);
+  const unstagedPaths = useMemo(
+    () => files.filter((file) => file.unstaged).map((file) => file.path),
+    [files]
+  );
 
   const loadStatus = async () => {
     setError(null);
@@ -133,6 +144,75 @@ export function GitPanel({ workspaceId }: GitPanelProps) {
     }
   };
 
+  const formatCommandResult = (
+    body: WorkspaceGitCommandResult | WorkspaceGitPushResponse,
+    fallback: string
+  ) => {
+    const output = [body.stdout, body.stderr].filter(Boolean).join("\n").trim();
+
+    if ("branch" in body) {
+      return output || `Pushed ${body.remote}/${body.branch}.`;
+    }
+
+    return output || fallback;
+  };
+
+  const runGitCommand = async (
+    action: "stage" | "unstage" | "commit" | "push",
+    payload: Record<string, unknown>,
+    successMessage: string
+  ) => {
+    setError(null);
+    setCommandResult(null);
+    setOperation(action);
+
+    try {
+      const response = await fetch(
+        `${apiUrl}/workspaces/${workspaceId}/git/${action}`,
+        {
+          body: JSON.stringify(payload),
+          credentials: "include",
+          headers: {
+            "Content-Type": "application/json"
+          },
+          method: "POST"
+        }
+      );
+      const body = (await response.json()) as
+        | WorkspaceGitCommandResult
+        | WorkspaceGitPushResponse
+        | { error?: string | { message?: string } };
+
+      if (!response.ok) {
+        setError(errorMessageFrom(body, `Git ${action} failed`));
+        return;
+      }
+
+      setCommandResult(
+        formatCommandResult(
+          body as WorkspaceGitCommandResult | WorkspaceGitPushResponse,
+          successMessage
+        )
+      );
+
+      if (action === "commit") {
+        setCommitMessage("");
+      }
+
+      await loadStatus();
+
+      if (selectedPath) {
+        await loadDiff(selectedPath);
+      } else if (diff) {
+        await loadDiff(null);
+      }
+    } catch {
+      setError(`Git ${action} failed`);
+    } finally {
+      setOperation(null);
+    }
+  };
+
   useEffect(() => {
     void loadStatus();
   }, [workspaceId]);
@@ -156,6 +236,30 @@ export function GitPanel({ workspaceId }: GitPanelProps) {
         </div>
 
         {error ? <p className="form-error">{error}</p> : null}
+        {commandResult ? (
+          <pre className="command-result" aria-label="Git command result">
+            {commandResult}
+          </pre>
+        ) : null}
+
+        <div className="git-actions">
+          <button
+            className="secondary-button"
+            disabled={unstagedPaths.length === 0 || operation !== null}
+            onClick={() =>
+              runGitCommand(
+                "stage",
+                {
+                  paths: unstagedPaths
+                },
+                "Staged all unstaged changes."
+              )
+            }
+            type="button"
+          >
+            Stage all
+          </button>
+        </div>
 
         <button
           className={selectedPath === null ? "git-file-row active" : "git-file-row"}
@@ -174,20 +278,139 @@ export function GitPanel({ workspaceId }: GitPanelProps) {
             </p>
           ) : (
             files.map((file) => (
-              <button
+              <div
                 className={
                   selectedPath === file.path ? "git-file-row active" : "git-file-row"
                 }
                 key={file.path}
-                onClick={() => loadDiff(file.path)}
-                type="button"
               >
-                <span>{file.path}</span>
-                <small>{statusLabel(file)}</small>
-              </button>
+                <button
+                  className="git-file-pick"
+                  onClick={() => loadDiff(file.path)}
+                  type="button"
+                >
+                  <span>{file.path}</span>
+                  <small>{statusLabel(file)}</small>
+                </button>
+                <div className="git-file-actions">
+                  {file.unstaged ? (
+                    <button
+                      className="tiny-button"
+                      disabled={operation !== null}
+                      onClick={() =>
+                        runGitCommand(
+                          "stage",
+                          {
+                            paths: [file.path]
+                          },
+                          `Staged ${file.path}.`
+                        )
+                      }
+                      type="button"
+                    >
+                      Stage
+                    </button>
+                  ) : null}
+                  {file.staged ? (
+                    <button
+                      className="tiny-button"
+                      disabled={operation !== null}
+                      onClick={() =>
+                        runGitCommand(
+                          "unstage",
+                          {
+                            paths: [file.path]
+                          },
+                          `Unstaged ${file.path}.`
+                        )
+                      }
+                      type="button"
+                    >
+                      Unstage
+                    </button>
+                  ) : null}
+                </div>
+              </div>
             ))
           )}
         </div>
+
+        <form
+          className="git-command-form"
+          onSubmit={(event) => {
+            event.preventDefault();
+            void runGitCommand(
+              "commit",
+              {
+                message: commitMessage
+              },
+              "Committed staged changes."
+            );
+          }}
+        >
+          <label>
+            Commit message
+            <textarea
+              minLength={1}
+              maxLength={500}
+              onChange={(event) => setCommitMessage(event.target.value)}
+              placeholder="Describe the change"
+              required
+              rows={3}
+              value={commitMessage}
+            />
+          </label>
+          <button
+            className="primary-button"
+            disabled={!commitMessage.trim() || operation !== null}
+            type="submit"
+          >
+            Commit
+          </button>
+          <p className="helper-text">
+            Commits require Git user.name and user.email to be configured inside
+            the workspace.
+          </p>
+        </form>
+
+        <form
+          className="git-command-form"
+          onSubmit={(event) => {
+            event.preventDefault();
+            void runGitCommand(
+              "push",
+              {
+                branch: pushBranch || undefined,
+                remote: pushRemote || undefined
+              },
+              "Pushed current branch."
+            );
+          }}
+        >
+          <label>
+            Remote
+            <input
+              onChange={(event) => setPushRemote(event.target.value)}
+              placeholder="origin"
+              value={pushRemote}
+            />
+          </label>
+          <label>
+            Branch
+            <input
+              onChange={(event) => setPushBranch(event.target.value)}
+              placeholder="current branch"
+              value={pushBranch}
+            />
+          </label>
+          <button
+            className="secondary-button"
+            disabled={operation !== null}
+            type="submit"
+          >
+            Push
+          </button>
+        </form>
       </div>
 
       <div className="git-diff-panel">

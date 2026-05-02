@@ -27,8 +27,16 @@ import type {
   WorkspaceFileWriteResponse,
   WorkspaceGitDiffRequest,
   WorkspaceGitDiffResponse,
+  WorkspaceGitCommitRequest,
+  WorkspaceGitCommitResponse,
+  WorkspaceGitPushRequest,
+  WorkspaceGitPushResponse,
+  WorkspaceGitStageRequest,
+  WorkspaceGitStageResponse,
   WorkspaceGitStatusRequest,
   WorkspaceGitStatusResponse,
+  WorkspaceGitUnstageRequest,
+  WorkspaceGitUnstageResponse,
   WorkspacePreviewProxyRequest,
   WorkspacePreviewProxyResponse,
   WorkspacePreviewVerifyRequest,
@@ -546,6 +554,81 @@ export const createRunnerServer = async (options: CreateRunnerServerOptions = {}
       );
 
       return workspaceGitService.diff(request.body.containerId, request.body.path);
+    }
+  );
+
+  server.post<{ Body: WorkspaceGitStageRequest }>(
+    "/rpc/workspaces/git/stage",
+    async (request): Promise<RpcResult<WorkspaceGitStageResponse>> => {
+      request.log.info(
+        {
+          containerId: request.body.containerId,
+          pathCount: request.body.paths.length,
+          rpc: "workspaces.git.stage"
+        },
+        "runner workspace git stage requested"
+      );
+
+      return workspaceGitService.stage(
+        request.body.containerId,
+        request.body.paths
+      );
+    }
+  );
+
+  server.post<{ Body: WorkspaceGitUnstageRequest }>(
+    "/rpc/workspaces/git/unstage",
+    async (request): Promise<RpcResult<WorkspaceGitUnstageResponse>> => {
+      request.log.info(
+        {
+          containerId: request.body.containerId,
+          pathCount: request.body.paths.length,
+          rpc: "workspaces.git.unstage"
+        },
+        "runner workspace git unstage requested"
+      );
+
+      return workspaceGitService.unstage(
+        request.body.containerId,
+        request.body.paths
+      );
+    }
+  );
+
+  server.post<{ Body: WorkspaceGitCommitRequest }>(
+    "/rpc/workspaces/git/commit",
+    async (request): Promise<RpcResult<WorkspaceGitCommitResponse>> => {
+      request.log.info(
+        {
+          containerId: request.body.containerId,
+          rpc: "workspaces.git.commit"
+        },
+        "runner workspace git commit requested"
+      );
+
+      return workspaceGitService.commit(
+        request.body.containerId,
+        request.body.message
+      );
+    }
+  );
+
+  server.post<{ Body: WorkspaceGitPushRequest }>(
+    "/rpc/workspaces/git/push",
+    async (request): Promise<RpcResult<WorkspaceGitPushResponse>> => {
+      request.log.info(
+        {
+          containerId: request.body.containerId,
+          rpc: "workspaces.git.push"
+        },
+        "runner workspace git push requested"
+      );
+
+      return workspaceGitService.push(
+        request.body.containerId,
+        request.body.remote,
+        request.body.branch
+      );
     }
   );
 

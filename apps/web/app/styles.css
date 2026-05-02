@@ -779,6 +779,92 @@ a {
   text-transform: uppercase;
 }
 
+.git-file-pick {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+}
+
+.git-file-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.git-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.tiny-button {
+  min-height: 28px;
+  border: 1px solid #c7cfc5;
+  border-radius: 6px;
+  background: #f7f4ee;
+  color: #17201b;
+  font-size: 0.78rem;
+  font-weight: 800;
+  padding: 4px 8px;
+}
+
+.tiny-button:disabled,
+.git-command-form button:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+.git-command-form {
+  display: grid;
+  gap: 10px;
+  border-top: 1px solid #e4ded1;
+  padding-top: 12px;
+}
+
+.git-command-form label {
+  display: grid;
+  gap: 6px;
+  color: #44584d;
+  font-size: 0.88rem;
+  font-weight: 700;
+}
+
+.git-command-form input,
+.git-command-form textarea {
+  width: 100%;
+  border: 1px solid #c7cfc5;
+  border-radius: 6px;
+  background: #fff;
+  color: #17201b;
+  font: inherit;
+  padding: 9px 10px;
+}
+
+.git-command-form textarea {
+  resize: vertical;
+}
+
+.command-result {
+  overflow: auto;
+  max-height: 120px;
+  border: 1px solid #c7cfc5;
+  border-radius: 8px;
+  background: #f7f4ee;
+  color: #17201b;
+  font-family: "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+  font-size: 0.78rem;
+  line-height: 1.45;
+  margin: 0;
+  padding: 10px;
+  white-space: pre-wrap;
+}
+
 .diff-viewer {
   display: grid;
   max-height: 640px;

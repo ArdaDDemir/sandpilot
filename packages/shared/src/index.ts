@@ -80,6 +80,7 @@ export type RpcErrorCode =
   | "INVALID_FILE_PATH"
   | "FILE_OPERATION_FAILED"
   | "GIT_OPERATION_FAILED"
+  | "INVALID_GIT_INPUT"
   | "INVALID_PREVIEW_PORT"
   | "PREVIEW_PROXY_FAILED"
   | "WORKSPACE_EXEC_FAILED"
@@ -558,6 +559,148 @@ export type WorkspaceGitDiffRequest = {
 export type WorkspaceGitDiffResponse = {
   path: string | null;
   diff: string;
+};
+
+export type WorkspaceGitCommandResult = {
+  stdout: string;
+  stderr: string;
+  exitCode: number;
+};
+
+export type WorkspaceGitStageRequest = {
+  containerId: string;
+  paths: string[];
+};
+
+export type WorkspaceGitStageResponse = WorkspaceGitCommandResult;
+
+export type WorkspaceGitUnstageRequest = {
+  containerId: string;
+  paths: string[];
+};
+
+export type WorkspaceGitUnstageResponse = WorkspaceGitCommandResult;
+
+export type WorkspaceGitCommitRequest = {
+  containerId: string;
+  message: string;
+};
+
+export type WorkspaceGitCommitResponse = WorkspaceGitCommandResult;
+
+export type WorkspaceGitPushRequest = {
+  containerId: string;
+  remote?: string | null;
+  branch?: string | null;
+};
+
+export type WorkspaceGitPushResponse = WorkspaceGitCommandResult & {
+  remote: string;
+  branch: string;
+};
+
+export const validateGitPathList = (
+  value: unknown
+): { ok: true; paths: string[] } | { ok: false; error: string } => {
+  if (!Array.isArray(value) || value.length < 1 || value.length > 200) {
+    return {
+      ok: false,
+      error: "At least one Git path is required"
+    };
+  }
+
+  const paths = value.map((item) => (typeof item === "string" ? item.trim() : ""));
+
+  if (
+    paths.some(
+      (item) =>
+        item.length < 1 ||
+        item.length > 1000 ||
+        item.includes("\0") ||
+        item === "." ||
+        item === ".." ||
+        item.startsWith("../") ||
+        item.includes("/../") ||
+        item.includes("\\")
+    )
+  ) {
+    return {
+      ok: false,
+      error: "Git paths must stay inside the workspace repository"
+    };
+  }
+
+  return {
+    ok: true,
+    paths: Array.from(new Set(paths))
+  };
+};
+
+export const validateGitCommitMessage = (
+  value: unknown
+): { ok: true; message: string } | { ok: false; error: string } => {
+  if (typeof value !== "string") {
+    return {
+      ok: false,
+      error: "Commit message is required"
+    };
+  }
+
+  const message = value.trim();
+
+  if (!message || message.length > 500 || /[\0]/.test(message)) {
+    return {
+      ok: false,
+      error: "Commit message must be between 1 and 500 characters"
+    };
+  }
+
+  return {
+    ok: true,
+    message
+  };
+};
+
+const safeGitRefPattern = /^[A-Za-z0-9._/-]+$/;
+
+export const validateOptionalGitRef = (
+  value: unknown,
+  fallback: string
+): { ok: true; value: string } | { ok: false; error: string } => {
+  if (value === null || value === undefined || value === "") {
+    return {
+      ok: true,
+      value: fallback
+    };
+  }
+
+  if (typeof value !== "string") {
+    return {
+      ok: false,
+      error: "Git reference is invalid"
+    };
+  }
+
+  const ref = value.trim();
+
+  if (
+    !ref ||
+    ref.length > 255 ||
+    ref.startsWith("-") ||
+    ref.includes("..") ||
+    /[\r\n\0]/.test(ref) ||
+    !safeGitRefPattern.test(ref)
+  ) {
+    return {
+      ok: false,
+      error: "Git reference is invalid"
+    };
+  }
+
+  return {
+    ok: true,
+    value: ref
+  };
 };
 
 export type PreviewPortStatus = "STARTING" | "RUNNING" | "STOPPED" | "ERROR";

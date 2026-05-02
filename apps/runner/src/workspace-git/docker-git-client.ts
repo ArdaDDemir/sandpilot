@@ -8,6 +8,25 @@ type CommandResult = {
   stderr: string;
 };
 
+export const buildGitStageArgs = (paths: string[]) => ["add", "--", ...paths];
+
+export const buildGitUnstageArgs = (paths: string[]) => [
+  "restore",
+  "--staged",
+  "--",
+  ...paths
+];
+
+export const buildGitCommitArgs = (message: string) => ["commit", "-m", message];
+
+export const buildGitPushArgs = (remote: string, branch: string) => [
+  "push",
+  remote,
+  branch
+];
+
+export const buildGitCurrentBranchArgs = () => ["branch", "--show-current"];
+
 export const createDockerWorkspaceGitClient = (
   docker = new Docker()
 ): DockerWorkspaceGitClient => {
@@ -77,11 +96,40 @@ export const createDockerWorkspaceGitClient = (
     return result.stdout;
   };
 
+  const requireSuccessResult = (result: CommandResult, fallback: string) => {
+    if (result.exitCode !== 0) {
+      throw new Error(result.stderr.trim() || fallback);
+    }
+
+    return result;
+  };
+
   const diffArgs = (path?: string | null) => {
     return path ? ["--", path] : [];
   };
 
   return {
+    async commit({ containerId, message }) {
+      await requireSuccess(
+        await runGit(containerId, ["config", "--get", "user.name"]),
+        "Git user.name is not configured"
+      );
+      await requireSuccess(
+        await runGit(containerId, ["config", "--get", "user.email"]),
+        "Git user.email is not configured"
+      );
+
+      return requireSuccessResult(
+        await runGit(containerId, buildGitCommitArgs(message)),
+        "Git commit failed"
+      );
+    },
+    async currentBranch({ containerId }) {
+      return requireSuccess(
+        await runGit(containerId, buildGitCurrentBranchArgs()),
+        "Git current branch detection failed"
+      );
+    },
     async diff({ containerId, path }) {
       const unstaged = requireSuccess(
         await runGit(containerId, ["diff", ...diffArgs(path)]),
@@ -94,6 +142,18 @@ export const createDockerWorkspaceGitClient = (
 
       return [unstaged, staged].filter(Boolean).join("\n");
     },
+    async push({ branch, containerId, remote }) {
+      return requireSuccessResult(
+        await runGit(containerId, buildGitPushArgs(remote, branch)),
+        "Git push failed"
+      );
+    },
+    async stage({ containerId, paths }) {
+      return requireSuccessResult(
+        await runGit(containerId, buildGitStageArgs(paths)),
+        "Git stage failed"
+      );
+    },
     async status({ containerId }) {
       return requireSuccess(
         await runGit(containerId, [
@@ -102,6 +162,12 @@ export const createDockerWorkspaceGitClient = (
           "--untracked-files=all"
         ]),
         "Git status failed"
+      );
+    },
+    async unstage({ containerId, paths }) {
+      return requireSuccessResult(
+        await runGit(containerId, buildGitUnstageArgs(paths)),
+        "Git unstage failed"
       );
     }
   };
