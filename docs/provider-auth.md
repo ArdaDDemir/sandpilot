@@ -27,6 +27,16 @@ ${SANDPILOT_SECRETS_DIR}/users/<sha256(userId)>/codex
 
 `SANDPILOT_SECRETS_DIR` defaults to `.sandpilot/secrets`. The user directory segment is a SHA-256 hash of the Sandpilot user id, so arbitrary user id text cannot escape the secrets root. Disconnecting Codex removes only that user's Codex directory.
 
+## Workspace Access
+
+When a workspace container is created, the runner mounts that user's Codex secret directory into the container as read-only:
+
+```text
+/home/agent/.sandpilot/codex
+```
+
+Codex agent sessions run with `CODEX_HOME` pointed at that container path. This gives the Codex CLI access to its auth files without sending token contents through the API or frontend. Existing workspace containers created before this mount existed cannot be updated in place by Docker; recreate those workspaces before starting Codex sessions.
+
 ## Health Checks
 
 `GET /health` on the runner includes:

@@ -75,6 +75,7 @@ test("workspace creation clones repo and returns detected branch", async () => {
 
   const response = await service.createWorkspaceContainer(
     "workspace_1",
+    "user_1",
     "https://github.com/sandpilot/example.git"
   );
 
@@ -121,6 +122,7 @@ test("workspace creation rejects cloning into a non-empty workspace", async () =
 
   const response = await service.createWorkspaceContainer(
     "workspace_1",
+    "user_1",
     "https://github.com/sandpilot/example.git"
   );
 
@@ -131,4 +133,3 @@ test("workspace creation rejects cloning into a non-empty workspace", async () =
     }
   });
 });
-

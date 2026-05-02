@@ -1,0 +1,75 @@
+"use client";
+
+import { useState } from "react";
+import type { WorkspaceCard } from "@sandpilot/shared";
+import { AgentPanel } from "./agent-panel";
+import { TerminalPanel } from "./terminal-panel";
+
+type WorkspaceTabsProps = {
+  workspace: WorkspaceCard;
+};
+
+const tabs = ["Terminal", "Agent", "Files", "Git", "Preview"] as const;
+type WorkspaceTab = (typeof tabs)[number];
+
+export function WorkspaceTabs({ workspace }: WorkspaceTabsProps) {
+  const [activeTab, setActiveTab] = useState<WorkspaceTab>("Terminal");
+
+  return (
+    <section className="workspace-tabs" aria-label="Workspace tools">
+      <div className="workspace-tab-list" role="tablist">
+        {tabs.map((tab) => (
+          <button
+            aria-selected={activeTab === tab}
+            className={activeTab === tab ? "tab-button active" : "tab-button"}
+            key={tab}
+            onClick={() => setActiveTab(tab)}
+            role="tab"
+            type="button"
+          >
+            {tab}
+          </button>
+        ))}
+      </div>
+
+      {activeTab === "Terminal" ? (
+        workspace.containerId ? (
+          <TerminalPanel workspaceId={workspace.id} />
+        ) : (
+          <Placeholder title="Terminal" text="Container pending" />
+        )
+      ) : null}
+
+      {activeTab === "Agent" ? (
+        workspace.containerId ? (
+          <AgentPanel workspaceId={workspace.id} />
+        ) : (
+          <Placeholder title="Agent" text="Container pending" />
+        )
+      ) : null}
+
+      {activeTab === "Files" ? (
+        <Placeholder title="Files" text="File browsing lands here next." />
+      ) : null}
+      {activeTab === "Git" ? (
+        <Placeholder title="Git" text="Diff and branch review lands here next." />
+      ) : null}
+      {activeTab === "Preview" ? (
+        <Placeholder title="Preview" text="Preview port controls land here next." />
+      ) : null}
+    </section>
+  );
+}
+
+function Placeholder({ text, title }: { text: string; title: string }) {
+  return (
+    <section className="terminal-panel" aria-label={title}>
+      <div className="terminal-toolbar">
+        <div>
+          <h2>{title}</h2>
+          <p>{text}</p>
+        </div>
+      </div>
+    </section>
+  );
+}

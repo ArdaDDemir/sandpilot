@@ -5,12 +5,15 @@ import type {
   RpcResult
 } from "@sandpilot/shared";
 import { validateWorkspaceRepoUrl } from "@sandpilot/shared";
+import { mkdir } from "node:fs/promises";
+import { createSecretPathResolver } from "../secrets/secret-paths.js";
 import type { DockerWorkspaceClient } from "./docker-client.js";
 import { createWorkspaceDockerNames, validateWorkspaceId } from "./docker-names.js";
 
 export type WorkspaceLifecycleService = {
   createWorkspaceContainer(
     workspaceId: string,
+    userId: string,
     repoUrl?: string | null
   ): Promise<RpcResult<WorkspaceCreateResponse>>;
   inspectWorkspaceContainer(
@@ -26,11 +29,16 @@ export type WorkspaceLifecycleService = {
 
 export const createWorkspaceLifecycleService = ({
   dockerClient,
-  image
+  image,
+  secretsRoot = ".sandpilot/secrets"
 }: {
   dockerClient: DockerWorkspaceClient;
   image: string;
+  secretsRoot?: string;
 }): WorkspaceLifecycleService => {
+  const secretPaths = createSecretPathResolver({
+    secretsRoot
+  });
   const toDockerError = (error: unknown) => ({
     error: {
       code: "DOCKER_OPERATION_FAILED" as const,
@@ -40,7 +48,7 @@ export const createWorkspaceLifecycleService = ({
   });
 
   return {
-    async createWorkspaceContainer(workspaceId, repoUrl) {
+    async createWorkspaceContainer(workspaceId, userId, repoUrl) {
       const validation = validateWorkspaceId(workspaceId);
 
       if (!validation.ok) {
@@ -65,7 +73,12 @@ export const createWorkspaceLifecycleService = ({
 
       try {
         const names = createWorkspaceDockerNames(workspaceId);
+        const codexSecretHostDir = secretPaths.providerDir(userId, "codex");
+        await mkdir(codexSecretHostDir, {
+          recursive: true
+        });
         const created = await dockerClient.createWorkspaceContainer({
+          codexSecretHostDir,
           image,
           names,
           workspaceId

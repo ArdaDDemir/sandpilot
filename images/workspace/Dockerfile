@@ -1,6 +1,7 @@
 FROM node:22-bookworm-slim
 
 ENV DEBIAN_FRONTEND=noninteractive
+ARG CODEX_CLI_PACKAGE="@openai/codex@latest"
 
 RUN apt-get update \
   && apt-get install -y --no-install-recommends \
@@ -21,6 +22,7 @@ RUN apt-get update \
     unzip \
   && corepack enable \
   && corepack prepare pnpm@9.15.0 --activate \
+  && npm install -g "${CODEX_CLI_PACKAGE}" \
   && groupadd --gid 10001 agent \
   && useradd --uid 10001 --gid 10001 --create-home --shell /bin/bash agent \
   && mkdir -p /workspace \

@@ -10,6 +10,7 @@ export type DockerWorkspaceClient = {
     repoUrl: string;
   }): Promise<void>;
   createWorkspaceContainer(input: {
+    codexSecretHostDir?: string;
     image: string;
     names: WorkspaceDockerNames;
     workspaceId: string;
@@ -100,7 +101,7 @@ export const createDockerWorkspaceClient = (
         throw new Error("git clone failed");
       }
     },
-    async createWorkspaceContainer({ image, names, workspaceId }) {
+    async createWorkspaceContainer({ codexSecretHostDir, image, names, workspaceId }) {
       await docker.createVolume({
         Labels: {
           "sandpilot.kind": "workspace-volume",
@@ -109,16 +110,27 @@ export const createDockerWorkspaceClient = (
         Name: names.volumeName
       });
 
+      const mounts: Docker.MountSettings[] = [
+        {
+          Source: names.volumeName,
+          Target: "/workspace",
+          Type: "volume"
+        }
+      ];
+
+      if (codexSecretHostDir) {
+        mounts.push({
+          ReadOnly: true,
+          Source: codexSecretHostDir,
+          Target: "/home/agent/.sandpilot/codex",
+          Type: "bind"
+        });
+      }
+
       const container = await docker.createContainer({
         Cmd: ["sleep", "infinity"],
         HostConfig: {
-          Mounts: [
-            {
-              Source: names.volumeName,
-              Target: "/workspace",
-              Type: "volume"
-            }
-          ]
+          Mounts: mounts
         },
         Image: image,
         Labels: {

@@ -186,6 +186,7 @@ export const registerWorkspaceRoutes = async (
 
       const runnerResponse = await options.runnerClient.createWorkspace({
         repoUrl: workspace.repoUrl,
+        userId,
         workspaceId: workspace.id
       });
 

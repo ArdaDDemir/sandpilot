@@ -8,6 +8,10 @@ import type {
   CodexAuthStatusRequest,
   CodexAuthStatusResponse,
   RunnerHealthResponse,
+  RunnerAgentSessionStopRequest,
+  RunnerAgentSessionStopResponse,
+  RunnerCodexSessionStartRequest,
+  RunnerCodexSessionStartResponse,
   StartTerminalRequest,
   StartTerminalResponse,
   TerminalClientMessage,
@@ -19,6 +23,10 @@ import type {
   WorkspaceLifecycleResponse,
   RpcResult
 } from "@sandpilot/shared";
+import {
+  CodexSessionManager,
+  createDockerCodexSessionClient
+} from "./agent-sessions/codex-session-manager.js";
 import { CodexAuthManager } from "./provider-auth/codex-auth-manager.js";
 import { createDockerTerminalClient } from "./terminal/docker-terminal-client.js";
 import {
@@ -33,6 +41,7 @@ import {
 
 type CreateRunnerServerOptions = {
   codexAuthManager?: CodexAuthManager;
+  codexSessionManager?: CodexSessionManager;
   codexCliAvailable?: () => Promise<boolean>;
   runnerVersion?: string;
   secretsRoot?: string;
@@ -52,11 +61,17 @@ export const createRunnerServer = async (options: CreateRunnerServerOptions = {}
     logger: true
   });
   await server.register(websocket);
+  const codexSessionManager =
+    options.codexSessionManager ??
+    new CodexSessionManager({
+      dockerClient: createDockerCodexSessionClient()
+    });
   const workspaceLifecycleService =
     options.workspaceLifecycleService ??
     createWorkspaceLifecycleService({
       dockerClient: createDockerWorkspaceClient(),
-      image: options.workspaceImage ?? "sandpilot-workspace:local"
+      image: options.workspaceImage ?? "sandpilot-workspace:local",
+      secretsRoot: options.secretsRoot ?? ".sandpilot/secrets"
     });
   const terminalService =
     options.terminalService ??
@@ -178,6 +193,7 @@ export const createRunnerServer = async (options: CreateRunnerServerOptions = {}
 
       return workspaceLifecycleService.createWorkspaceContainer(
         request.body.workspaceId,
+        request.body.userId,
         request.body.repoUrl
       );
     }
@@ -231,6 +247,79 @@ export const createRunnerServer = async (options: CreateRunnerServerOptions = {}
       return workspaceLifecycleService.inspectWorkspaceContainer(
         request.body.containerId
       );
+    }
+  );
+
+  server.post<{ Body: RunnerCodexSessionStartRequest }>(
+    "/rpc/agent-sessions/codex/start",
+    async (request): Promise<RpcResult<RunnerCodexSessionStartResponse>> => {
+      request.log.info(
+        {
+          agentSessionId: request.body.agentSessionId,
+          rpc: "agent-sessions.codex.start",
+          workspaceId: request.body.workspaceId
+        },
+        "runner Codex agent session start requested"
+      );
+
+      return codexSessionManager.start(request.body);
+    }
+  );
+
+  server.post<{ Body: RunnerAgentSessionStopRequest }>(
+    "/rpc/agent-sessions/stop",
+    async (request): Promise<RunnerAgentSessionStopResponse> => {
+      request.log.info(
+        {
+          agentSessionId: request.body.agentSessionId,
+          rpc: "agent-sessions.stop"
+        },
+        "runner agent session stop requested"
+      );
+
+      return codexSessionManager.stop(request.body.agentSessionId);
+    }
+  );
+
+  server.get<{ Querystring: { agentSessionId?: string } }>(
+    "/rpc/agent-sessions/stream",
+    {
+      websocket: true
+    },
+    (socket, request) => {
+      const agentSessionId = request.query.agentSessionId;
+
+      if (!agentSessionId) {
+        socket.close(1008, "agentSessionId is required");
+        return;
+      }
+
+      const send = (message: TerminalServerMessage) => {
+        if (socket.readyState === socket.OPEN) {
+          socket.send(JSON.stringify(message));
+        }
+      };
+      const unsubscribe = codexSessionManager.subscribe(agentSessionId, send);
+
+      socket.on("message", (rawMessage) => {
+        let message: TerminalClientMessage;
+
+        try {
+          message = JSON.parse(rawMessage.toString()) as TerminalClientMessage;
+        } catch {
+          send({
+            type: "error",
+            message: "Invalid agent session message"
+          });
+          return;
+        }
+
+        if (message.type === "input") {
+          codexSessionManager.write(agentSessionId, message.data);
+        }
+      });
+
+      socket.on("close", unsubscribe);
     }
   );
 

@@ -1,12 +1,21 @@
 import { getRuntimeConfig } from "@sandpilot/config";
 import { prisma } from "@sandpilot/db";
 import { createApiServer } from "./server.js";
+import type {
+  AgentSessionRecord,
+  AgentSessionStore
+} from "./agent-sessions/types.js";
 import type { AuthUserRecord, AuthUserStore } from "./auth/types.js";
 import type {
   ProviderAccountRecord,
   ProviderAccountStore
 } from "./providers/types.js";
-import type { AiProvider, WorkspaceStatus } from "@sandpilot/shared";
+import type {
+  AgentProvider,
+  AgentSessionStatus,
+  AiProvider,
+  WorkspaceStatus
+} from "@sandpilot/shared";
 import type { WorkspaceRecord, WorkspaceStore } from "./workspaces/types.js";
 
 const config = getRuntimeConfig();
@@ -274,7 +283,94 @@ const workspaceStore: WorkspaceStore = {
   }
 };
 
+const toAgentSessionRecord = (
+  session: Awaited<ReturnType<typeof prisma.agentSession.findFirst>>
+): AgentSessionRecord => {
+  if (!session) {
+    throw new Error("Agent session was not found");
+  }
+
+  return {
+    id: session.id,
+    workspaceId: session.workspaceId,
+    provider: session.provider as AgentProvider,
+    status: session.status as AgentSessionStatus,
+    branchName: session.branchName,
+    worktreePath: session.worktreePath,
+    processId: session.processId,
+    startedAt: session.startedAt,
+    endedAt: session.endedAt,
+    createdAt: session.createdAt,
+    updatedAt: session.updatedAt
+  };
+};
+
+const agentSessionStore: AgentSessionStore = {
+  async create(input): Promise<AgentSessionRecord> {
+    const session = await prisma.agentSession.create({
+      data: {
+        provider: input.provider,
+        status: "STARTING",
+        workspaceId: input.workspaceId
+      }
+    });
+
+    return toAgentSessionRecord(session);
+  },
+  async findActiveForWorkspace(workspaceId, provider): Promise<AgentSessionRecord | null> {
+    const session = await prisma.agentSession.findFirst({
+      where: {
+        provider,
+        status: {
+          in: ["STARTING", "RUNNING"]
+        },
+        workspaceId
+      }
+    });
+
+    return session ? toAgentSessionRecord(session) : null;
+  },
+  async findForWorkspace(workspaceId, agentSessionId): Promise<AgentSessionRecord | null> {
+    const session = await prisma.agentSession.findFirst({
+      where: {
+        id: agentSessionId,
+        workspaceId
+      }
+    });
+
+    return session ? toAgentSessionRecord(session) : null;
+  },
+  async listForWorkspace(workspaceId): Promise<AgentSessionRecord[]> {
+    const sessions = await prisma.agentSession.findMany({
+      orderBy: {
+        createdAt: "desc"
+      },
+      where: {
+        workspaceId
+      }
+    });
+
+    return sessions.map(toAgentSessionRecord);
+  },
+  async updateStatus(agentSessionId, status, data = {}): Promise<AgentSessionRecord> {
+    const session = await prisma.agentSession.update({
+      data: {
+        endedAt: data.endedAt,
+        processId: data.processId,
+        startedAt: data.startedAt,
+        status
+      },
+      where: {
+        id: agentSessionId
+      }
+    });
+
+    return toAgentSessionRecord(session);
+  }
+};
+
 const server = await createApiServer({
+  agentSessionStore,
   config,
   providerStore,
   userStore,

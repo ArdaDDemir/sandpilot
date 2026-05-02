@@ -6,7 +6,7 @@ The goal is to let users install Sandpilot on their own Ubuntu server, log in th
 
 ## Status
 
-Sandpilot is in early alpha. This repository currently contains the initial monorepo scaffold, local email/password authentication, provider settings, runner RPC, a Codex device-auth flow, basic Docker workspace lifecycle management, and repository cloning on workspace creation. Agent sessions, web terminals, preview ports, and Git operations are not implemented yet.
+Sandpilot is in early alpha. This repository currently contains the initial monorepo scaffold, local email/password authentication, provider settings, runner RPC, a Codex device-auth flow, Docker workspace lifecycle management, repository cloning, web terminals, and initial Codex agent sessions. Preview ports and Git review workflows are not implemented yet.
 
 ## Local Development
 
@@ -78,7 +78,7 @@ docker run --rm sandpilot-workspace:local python3 --version
 docker run --rm sandpilot-workspace:local bash -lc "touch /workspace/smoke-test && test -w /workspace"
 ```
 
-The container should run as `agent`. The workspace image does not mount the host Docker socket and does not install Codex CLI or Claude Code yet. The runner uses `SANDPILOT_WORKSPACE_IMAGE` to choose which image to launch, defaulting to `sandpilot-workspace:local`. See `docs/workspaces.md` for details.
+The container should run as `agent`. The workspace image does not mount the host Docker socket. It installs the Codex CLI from the `@openai/codex` npm package by default, and does not install Claude Code yet. The runner uses `SANDPILOT_WORKSPACE_IMAGE` to choose which image to launch, defaulting to `sandpilot-workspace:local`. See `docs/workspaces.md` for details.
 
 ## Database
 
@@ -159,6 +159,9 @@ Runner routes:
 - `POST /rpc/workspaces/stop`
 - `POST /rpc/workspaces/inspect`
 - `POST /rpc/workspaces/start-terminal`
+- `POST /rpc/agent-sessions/codex/start`
+- `POST /rpc/agent-sessions/stop`
+- `WS /rpc/agent-sessions/stream`
 
 API routes:
 
@@ -169,5 +172,10 @@ API routes:
 - `POST /workspaces/:id/start`
 - `POST /workspaces/:id/stop`
 - `WS /workspaces/:id/terminal`
+- `POST /workspaces/:id/agent-sessions`
+- `POST /workspaces/:id/agent-sessions/:sessionId/stop`
+- `WS /workspaces/:id/agent-sessions/:sessionId/stream`
 
-`GET /health` on the runner includes whether the Codex CLI is available, the configured secrets directory, and the runner version. `/system/runner-health` is protected by Sandpilot auth and proxies that health response through the API. Workspace lifecycle RPC routes create Docker volumes and containers from the workspace image, then start, stop, and inspect those containers. If a workspace is created with a valid HTTP(S) or Git SSH repo URL, the runner clones it into `/workspace` and stores the detected default branch. Workspace detail pages include an authenticated xterm.js terminal that proxies through the API into a runner-managed `/bin/bash` exec session inside the container.
+`GET /health` on the runner includes whether the Codex CLI is available, the configured secrets directory, and the runner version. `/system/runner-health` is protected by Sandpilot auth and proxies that health response through the API. Workspace lifecycle RPC routes create Docker volumes and containers from the workspace image, then start, stop, and inspect those containers. If a workspace is created with a valid HTTP(S) or Git SSH repo URL, the runner clones it into `/workspace` and stores the detected default branch. Workspace detail pages include an authenticated xterm.js terminal that proxies through the API into a runner-managed `/bin/bash` exec session inside the container. The Agent tab can start one Codex session per workspace, proxy live output over WebSocket, and send user input back to the Codex process.
+
+Codex credentials are mounted read-only into newly created workspace containers at `/home/agent/.sandpilot/codex`. Existing containers created before Codex credential mounts were added must be recreated before starting Codex sessions.

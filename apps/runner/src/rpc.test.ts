@@ -113,6 +113,7 @@ test("runner exposes typed codex auth and workspace RPC stubs", async () => {
     method: "POST",
     url: "/rpc/workspaces/create",
     payload: {
+      userId: "user_1",
       workspaceId: "workspace_1"
     }
   });

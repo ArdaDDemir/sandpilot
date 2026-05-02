@@ -68,8 +68,10 @@ export type RpcErrorCode =
   | "RUNNER_UNAVAILABLE"
   | "RUNNER_BAD_RESPONSE"
   | "CODEX_CLI_NOT_FOUND"
+  | "CODEX_CREDENTIAL_MOUNT_MISSING"
   | "DOCKER_OPERATION_FAILED"
   | "GIT_CLONE_FAILED"
+  | "AGENT_SESSION_ALREADY_RUNNING"
   | "INVALID_REPO_URL"
   | "INVALID_WORKSPACE_ID"
   | "RPC_NOT_IMPLEMENTED"
@@ -143,6 +145,7 @@ export type CodexAuthEvent =
     };
 
 export type WorkspaceCreateRequest = {
+  userId: string;
   workspaceId: string;
   repoUrl?: string | null;
 };
@@ -303,6 +306,58 @@ export type TerminalServerMessage =
       type: "error";
       message: string;
     };
+
+export type AgentProvider = "CODEX" | "CLAUDE" | "OPENCODE";
+
+export type AgentSessionStatus =
+  | "STARTING"
+  | "RUNNING"
+  | "STOPPED"
+  | "ERROR";
+
+export type AgentSessionCard = {
+  id: string;
+  workspaceId: string;
+  provider: AgentProvider;
+  status: AgentSessionStatus;
+  branchName: string | null;
+  worktreePath: string | null;
+  processId: string | null;
+  startedAt: string | null;
+  endedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type AgentSessionResponse = {
+  agentSession: AgentSessionCard;
+};
+
+export type AgentSessionCreateRequest = {
+  provider: "CODEX";
+};
+
+export type RunnerCodexSessionStartRequest = {
+  agentSessionId: string;
+  containerId: string;
+  workspaceId: string;
+};
+
+export type RunnerCodexSessionStartResponse = {
+  status: "RUNNING";
+  processId: string;
+};
+
+export type RunnerAgentSessionStopRequest = {
+  agentSessionId: string;
+};
+
+export type RunnerAgentSessionStopResponse = {
+  status: "STOPPED";
+};
+
+export type AgentSessionClientMessage = TerminalClientMessage;
+export type AgentSessionServerMessage = TerminalServerMessage;
 
 export const providerCatalog = [
   {

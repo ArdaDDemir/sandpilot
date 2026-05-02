@@ -4,6 +4,8 @@ import websocket from "@fastify/websocket";
 import Fastify from "fastify";
 import type { RuntimeConfig } from "@sandpilot/config";
 import type { HealthResponse } from "@sandpilot/shared";
+import { registerAgentSessionRoutes } from "./agent-sessions/routes.js";
+import type { AgentSessionStore } from "./agent-sessions/types.js";
 import { registerAuthRoutes } from "./auth/routes.js";
 import type { AuthUserStore } from "./auth/types.js";
 import { registerProviderRoutes } from "./providers/routes.js";
@@ -14,6 +16,7 @@ import { registerWorkspaceRoutes } from "./workspaces/routes.js";
 import type { WorkspaceStore } from "./workspaces/types.js";
 
 export type CreateApiServerOptions = {
+  agentSessionStore?: AgentSessionStore;
   config: RuntimeConfig;
   providerStore?: ProviderAccountStore;
   runnerClient?: RunnerClient;
@@ -64,7 +67,28 @@ const createDefaultWorkspaceStore = (): WorkspaceStore => {
   };
 };
 
+const createDefaultAgentSessionStore = (): AgentSessionStore => {
+  return {
+    async create() {
+      throw new Error("Agent session store is not configured");
+    },
+    async findActiveForWorkspace() {
+      throw new Error("Agent session store is not configured");
+    },
+    async findForWorkspace() {
+      throw new Error("Agent session store is not configured");
+    },
+    async listForWorkspace() {
+      throw new Error("Agent session store is not configured");
+    },
+    async updateStatus() {
+      throw new Error("Agent session store is not configured");
+    }
+  };
+};
+
 export const createApiServer = async ({
+  agentSessionStore = createDefaultAgentSessionStore(),
   config,
   providerStore = createDefaultProviderStore(),
   runnerClient = createRunnerClient(
@@ -116,6 +140,17 @@ export const createApiServer = async ({
   await registerWorkspaceRoutes(server, {
     authSecret: config.authSecret,
     isProduction: process.env.NODE_ENV === "production",
+    runnerClient,
+    runnerUrl: config.runnerUrl,
+    userStore,
+    workspaceStore
+  });
+
+  await registerAgentSessionRoutes(server, {
+    agentSessionStore,
+    authSecret: config.authSecret,
+    isProduction: process.env.NODE_ENV === "production",
+    providerStore,
     runnerClient,
     runnerUrl: config.runnerUrl,
     userStore,
