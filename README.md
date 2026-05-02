@@ -103,3 +103,23 @@ Current provider API routes:
 - `POST /providers/:provider/disconnect`
 
 Supported providers are `CODEX`, `CLAUDE`, `OPENCODE`, and `GITHUB`. For now, connect only moves the user-specific provider account to `CONNECTING`, and disconnect moves it to `DISCONNECTED` while removing any stored credential row.
+
+## API And Runner
+
+`apps/api` is the main backend and control plane. `apps/runner` is the host-operations service that will eventually own Docker, PTY, provider auth, and workspace execution.
+
+The API talks to the runner over HTTP using `RUNNER_URL`.
+
+Runner routes currently implemented as typed stubs:
+
+- `GET /health`
+- `POST /rpc/codex/auth/start`
+- `POST /rpc/codex/auth/status`
+- `POST /rpc/workspaces/create`
+- `POST /rpc/workspaces/start-terminal`
+
+API route:
+
+- `GET /system/runner-health`
+
+`/system/runner-health` is protected by Sandpilot auth and proxies runner health through the API. The RPC routes do not spawn processes, start Docker, or run provider auth yet.

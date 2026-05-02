@@ -53,6 +53,73 @@ export type ProviderActionResponse = {
   provider: ProviderSummary;
 };
 
+export type RpcErrorCode =
+  | "RUNNER_UNAVAILABLE"
+  | "RUNNER_BAD_RESPONSE"
+  | "RPC_NOT_IMPLEMENTED";
+
+export type RpcError = {
+  code: RpcErrorCode;
+  message: string;
+};
+
+export type RpcResult<T> =
+  | T
+  | {
+      error: RpcError;
+    };
+
+export type RunnerHealthResponse = HealthResponse & {
+  service: "runner";
+};
+
+export type RunnerHealthProxyResponse = {
+  runner: RunnerHealthResponse;
+};
+
+export type CodexAuthStartRequest = {
+  providerAccountId: string;
+  userId: string;
+};
+
+export type CodexAuthStartResponse = {
+  status: "PENDING";
+  message: string;
+};
+
+export type CodexAuthStatusRequest = {
+  providerAccountId: string;
+  userId: string;
+};
+
+export type CodexAuthStatusResponse = {
+  status: "NOT_STARTED" | "PENDING" | "COMPLETE" | "ERROR";
+  message: string;
+};
+
+export type WorkspaceCreateRequest = {
+  userId: string;
+  workspaceId: string;
+  repoUrl?: string | null;
+};
+
+export type WorkspaceCreateResponse = {
+  status: "STUBBED";
+  workspaceId: string;
+  message: string;
+};
+
+export type StartTerminalRequest = {
+  workspaceId: string;
+  agentSessionId?: string | null;
+};
+
+export type StartTerminalResponse = {
+  status: "STUBBED";
+  terminalId: string;
+  message: string;
+};
+
 export const providerCatalog = [
   {
     provider: "CODEX",

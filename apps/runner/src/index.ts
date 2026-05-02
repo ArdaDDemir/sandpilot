@@ -1,19 +1,8 @@
-import Fastify from "fastify";
 import { getRuntimeConfig } from "@sandpilot/config";
-import type { HealthResponse } from "@sandpilot/shared";
+import { createRunnerServer } from "./server.js";
 
 const config = getRuntimeConfig();
-
-const server = Fastify({
-  logger: true
-});
-
-server.get("/health", async (): Promise<HealthResponse> => {
-  return {
-    status: "ok",
-    service: "runner"
-  };
-});
+const server = await createRunnerServer();
 
 try {
   await server.listen({

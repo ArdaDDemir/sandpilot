@@ -7,10 +7,13 @@ import { registerAuthRoutes } from "./auth/routes.js";
 import type { AuthUserStore } from "./auth/types.js";
 import { registerProviderRoutes } from "./providers/routes.js";
 import type { ProviderAccountStore } from "./providers/types.js";
+import { createRunnerClient, type RunnerClient } from "./runner/client.js";
+import { registerSystemRoutes } from "./system/routes.js";
 
 export type CreateApiServerOptions = {
   config: RuntimeConfig;
   providerStore?: ProviderAccountStore;
+  runnerClient?: RunnerClient;
   userStore: AuthUserStore;
 };
 
@@ -31,6 +34,9 @@ const createDefaultProviderStore = (): ProviderAccountStore => {
 export const createApiServer = async ({
   config,
   providerStore = createDefaultProviderStore(),
+  runnerClient = createRunnerClient(
+    config.runnerUrl ?? `http://localhost:${config.runnerPort}`
+  ),
   userStore
 }: CreateApiServerOptions) => {
   const server = Fastify({
@@ -61,6 +67,13 @@ export const createApiServer = async ({
     authSecret: config.authSecret,
     isProduction: process.env.NODE_ENV === "production",
     providerStore,
+    userStore
+  });
+
+  await registerSystemRoutes(server, {
+    authSecret: config.authSecret,
+    isProduction: process.env.NODE_ENV === "production",
+    runnerClient,
     userStore
   });
 

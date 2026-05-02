@@ -12,7 +12,8 @@ const config = {
   databaseUrl: "postgresql://example",
   publicApiUrl: "http://localhost:4000",
   redisUrl: "redis://localhost:6379",
-  runnerPort: 4001
+  runnerPort: 4001,
+  runnerUrl: "http://localhost:4001"
 };
 
 const createMemoryStores = () => {

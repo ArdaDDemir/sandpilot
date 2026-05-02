@@ -5,6 +5,7 @@ export type RuntimeConfig = {
   redisUrl: string;
   apiPort: number;
   runnerPort: number;
+  runnerUrl: string;
   publicApiUrl: string;
 };
 
@@ -31,6 +32,7 @@ export const getRuntimeConfig = (): RuntimeConfig => {
     redisUrl: readEnv("REDIS_URL", "redis://localhost:6379"),
     apiPort: readPort("API_PORT", 4000),
     runnerPort: readPort("RUNNER_PORT", 4001),
+    runnerUrl: readEnv("RUNNER_URL", "http://localhost:4001"),
     publicApiUrl: readEnv("NEXT_PUBLIC_API_URL", "http://localhost:4000")
   };
 };
