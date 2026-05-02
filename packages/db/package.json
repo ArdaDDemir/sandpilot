@@ -10,17 +10,22 @@
     }
   },
   "scripts": {
-    "build": "prisma generate --schema=./prisma/schema.prisma && tsc -p tsconfig.json",
-    "db:generate": "prisma generate --schema=./prisma/schema.prisma",
+    "build": "dotenv -e ../../.env -- prisma generate --schema=./prisma/schema.prisma && tsc -p tsconfig.json",
+    "db:migrate": "dotenv -e ../../.env -- prisma migrate dev --schema=./prisma/schema.prisma",
+    "db:migrate:deploy": "dotenv -e ../../.env -- prisma migrate deploy --schema=./prisma/schema.prisma",
+    "db:generate": "dotenv -e ../../.env -- prisma generate --schema=./prisma/schema.prisma",
+    "db:seed": "dotenv -e ../../.env -- tsx prisma/seed.ts",
     "lint": "eslint .",
-    "typecheck": "prisma generate --schema=./prisma/schema.prisma && tsc --noEmit -p tsconfig.json"
+    "typecheck": "dotenv -e ../../.env -- prisma generate --schema=./prisma/schema.prisma && tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.seed.json"
   },
   "dependencies": {
     "@prisma/client": "6.19.3"
   },
   "devDependencies": {
     "@types/node": "24.12.2",
+    "dotenv-cli": "11.0.0",
     "prisma": "6.19.3",
+    "tsx": "4.21.0",
     "typescript": "5.9.3"
   }
 }

@@ -6,3 +6,190 @@ datasource db {
   provider = "postgresql"
   url      = env("DATABASE_URL")
 }
+
+enum Provider {
+  CODEX
+  CLAUDE
+  OPENCODE
+  GITHUB
+}
+
+enum AgentProvider {
+  CODEX
+  CLAUDE
+  OPENCODE
+}
+
+enum ProviderAccountStatus {
+  DISCONNECTED
+  CONNECTING
+  CONNECTED
+  ERROR
+}
+
+enum ProviderAuthMode {
+  DEVICE_AUTH
+  API_KEY
+  SSH_KEY
+  OAUTH_FILE
+  UNKNOWN
+}
+
+enum ProviderCredentialStorageMode {
+  DB_ENCRYPTED
+  LOCAL_SECRET_DIR
+}
+
+enum WorkspaceStatus {
+  CREATING
+  STOPPED
+  RUNNING
+  ERROR
+}
+
+enum AgentSessionStatus {
+  STARTING
+  RUNNING
+  STOPPED
+  ERROR
+}
+
+enum TerminalStream {
+  STDOUT
+  STDERR
+  STDIN
+  SYSTEM
+}
+
+enum PreviewPortStatus {
+  STARTING
+  RUNNING
+  STOPPED
+  ERROR
+}
+
+model User {
+  id               String            @id @default(cuid())
+  email            String            @unique
+  passwordHash     String?
+  name             String?
+  providerAccounts ProviderAccount[]
+  workspaces       Workspace[]
+  createdAt        DateTime          @default(now())
+  updatedAt        DateTime          @updatedAt
+
+  @@index([createdAt])
+}
+
+model ProviderAccount {
+  id             String                @id @default(cuid())
+  userId         String
+  provider       Provider
+  status         ProviderAccountStatus @default(DISCONNECTED)
+  authMode       ProviderAuthMode      @default(UNKNOWN)
+  displayName    String?
+  lastVerifiedAt DateTime?
+  user           User                  @relation(fields: [userId], references: [id], onDelete: Cascade)
+  credential     ProviderCredential?
+  createdAt      DateTime              @default(now())
+  updatedAt      DateTime              @updatedAt
+
+  @@index([userId])
+  @@index([provider])
+  @@index([status])
+  @@index([lastVerifiedAt])
+}
+
+model ProviderCredential {
+  id                String                        @id @default(cuid())
+  providerAccountId String                        @unique
+  encryptedBlob     String
+  storageMode       ProviderCredentialStorageMode @default(DB_ENCRYPTED)
+  secretPath        String?
+  providerAccount   ProviderAccount               @relation(fields: [providerAccountId], references: [id], onDelete: Cascade)
+  createdAt         DateTime                      @default(now())
+  updatedAt         DateTime                      @updatedAt
+
+  @@index([storageMode])
+}
+
+model Workspace {
+  id             String          @id @default(cuid())
+  userId         String
+  name           String
+  repoUrl        String?
+  defaultBranch  String?
+  containerId    String?
+  volumeName     String?
+  status         WorkspaceStatus @default(STOPPED)
+  user           User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  agentSessions  AgentSession[]
+  terminalEvents TerminalEvent[]
+  previewPorts   PreviewPort[]
+  createdAt      DateTime        @default(now())
+  updatedAt      DateTime        @updatedAt
+
+  @@index([userId])
+  @@index([status])
+  @@index([containerId])
+  @@index([volumeName])
+  @@index([createdAt])
+}
+
+model AgentSession {
+  id             String             @id @default(cuid())
+  workspaceId    String
+  provider       AgentProvider
+  status         AgentSessionStatus @default(STARTING)
+  branchName     String?
+  worktreePath   String?
+  processId      String?
+  startedAt      DateTime?
+  endedAt        DateTime?
+  workspace      Workspace          @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  terminalEvents TerminalEvent[]
+  previewPorts   PreviewPort[]
+  createdAt      DateTime           @default(now())
+  updatedAt      DateTime           @updatedAt
+
+  @@index([workspaceId])
+  @@index([provider])
+  @@index([status])
+  @@index([startedAt])
+  @@index([endedAt])
+}
+
+model TerminalEvent {
+  id             String         @id @default(cuid())
+  agentSessionId String?
+  workspaceId    String?
+  stream         TerminalStream
+  data           String
+  agentSession   AgentSession?  @relation(fields: [agentSessionId], references: [id], onDelete: Cascade)
+  workspace      Workspace?     @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  createdAt      DateTime       @default(now())
+
+  @@index([agentSessionId, createdAt])
+  @@index([workspaceId, createdAt])
+  @@index([stream])
+  @@index([createdAt])
+}
+
+model PreviewPort {
+  id             String            @id @default(cuid())
+  workspaceId    String
+  agentSessionId String?
+  internalPort   Int
+  hostname       String?
+  status         PreviewPortStatus @default(STARTING)
+  workspace      Workspace         @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  agentSession   AgentSession?     @relation(fields: [agentSessionId], references: [id], onDelete: SetNull)
+  createdAt      DateTime          @default(now())
+  updatedAt      DateTime          @updatedAt
+
+  @@unique([workspaceId, internalPort])
+  @@index([workspaceId])
+  @@index([agentSessionId])
+  @@index([status])
+  @@index([hostname])
+}

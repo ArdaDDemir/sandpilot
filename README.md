@@ -28,6 +28,13 @@ Start Postgres and Redis:
 docker compose -f infra/docker-compose.yml up -d
 ```
 
+Run database migrations and seed the local admin user:
+
+```bash
+pnpm db:migrate
+pnpm db:seed
+```
+
 Start the web app, API, and runner:
 
 ```bash
@@ -47,3 +54,23 @@ pnpm typecheck
 pnpm lint
 pnpm build
 ```
+
+## Database
+
+Prisma lives in `packages/db`.
+
+Common commands:
+
+```bash
+pnpm db:generate
+pnpm db:migrate
+pnpm db:migrate:deploy
+pnpm db:seed
+```
+
+The seed creates a test user:
+
+- Email: `admin@sandpilot.local`
+- Name: `Admin`
+
+The schema currently models users, provider accounts, encrypted provider credentials, workspaces, agent sessions, terminal events, and preview ports. It does not implement authentication or provider login flows yet.

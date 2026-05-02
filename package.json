@@ -7,6 +7,10 @@
   "scripts": {
     "dev": "turbo run build --filter=./packages/* && turbo run dev --parallel",
     "build": "turbo run build",
+    "db:generate": "pnpm --filter @sandpilot/db db:generate",
+    "db:migrate": "pnpm --filter @sandpilot/db db:migrate",
+    "db:migrate:deploy": "pnpm --filter @sandpilot/db db:migrate:deploy",
+    "db:seed": "pnpm --filter @sandpilot/db db:seed",
     "lint": "turbo run lint",
     "typecheck": "turbo run typecheck"
   },
