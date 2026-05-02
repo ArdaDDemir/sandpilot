@@ -1,0 +1,61 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    name: Static and unit checks
+    runs-on: ubuntu-latest
+
+    env:
+      API_PORT: "4000"
+      AUTH_SECRET: "ci-only-auth-secret"
+      CORS_ORIGIN: "http://localhost:3000"
+      DATABASE_URL: "postgresql://sandpilot:sandpilot@127.0.0.1:15432/sandpilot?schema=public"
+      NEXT_PUBLIC_API_URL: "http://localhost:4000"
+      PREVIEW_BASE_DOMAIN: ""
+      REDIS_URL: "redis://localhost:6379"
+      RUNNER_PORT: "4001"
+      RUNNER_URL: "http://localhost:4001"
+      SANDPILOT_SECRETS_DIR: ".sandpilot/secrets"
+      SANDPILOT_WORKSPACE_IMAGE: "sandpilot-workspace:local"
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js LTS
+        uses: actions/setup-node@v4
+        with:
+          node-version: lts/*
+          cache: pnpm
+
+      - name: Enable pnpm with Corepack
+        run: |
+          corepack enable
+          corepack prepare pnpm@9.15.0 --activate
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Typecheck
+        run: pnpm typecheck
+
+      - name: Lint
+        run: pnpm lint
+
+      - name: API tests
+        run: pnpm --filter @sandpilot/api test
+
+      - name: Runner tests
+        run: pnpm --filter @sandpilot/runner test
+
+      - name: Prisma validate
+        run: pnpm --filter @sandpilot/db exec prisma validate --schema=./prisma/schema.prisma

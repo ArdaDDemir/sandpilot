@@ -120,6 +120,21 @@ printf "hello from sandpilot\n" > smoke.txt
 
 Open the Git tab. `smoke.txt` should appear as changed, and the diff viewer should show the edited line.
 
+## GitHub Actions CI
+
+The default GitHub Actions workflow runs static and unit checks only:
+
+```bash
+pnpm install --frozen-lockfile
+pnpm typecheck
+pnpm lint
+pnpm --filter @sandpilot/api test
+pnpm --filter @sandpilot/runner test
+pnpm --filter @sandpilot/db exec prisma validate --schema=./prisma/schema.prisma
+```
+
+CI does not require Docker, Postgres, Redis, Codex auth, or provider credentials. Docker workspace integration checks are still manual/local for the alpha because they create real containers and volumes.
+
 ## Automated Local Check
 
 Run:
