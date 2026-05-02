@@ -94,6 +94,26 @@ The API verifies the user's session and workspace ownership before opening a run
 
 The shell runs as `agent` with `/workspace` as the working directory. Terminal output is streamed live over WebSocket but is not persisted in full. The API records lightweight system events when a terminal starts and stops.
 
+## File Explorer
+
+The workspace detail page includes a Files tab for v0 file inspection and small edits. The browser calls authenticated API routes:
+
+```text
+GET /workspaces/:id/files?path=
+GET /workspaces/:id/files/read?path=
+PUT /workspaces/:id/files/write
+```
+
+The API verifies the user session and workspace ownership before proxying to the runner. The runner normalizes every requested path under `/workspace`, rejects traversal such as `../secret`, and runs file operations inside the known workspace container as `agent`.
+
+The editor is intentionally small:
+
+- directories can be browsed one level at a time;
+- text files up to 1 MB can be opened;
+- binary files are rejected;
+- saves write the edited text back into `/workspace`;
+- secret directories mounted outside `/workspace` are not exposed through these file APIs.
+
 ## Codex Agent Sessions
 
 The workspace detail page has an Agent tab. Starting a Codex session calls the API, which verifies:

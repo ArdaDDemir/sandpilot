@@ -72,6 +72,10 @@ export type RpcErrorCode =
   | "DOCKER_OPERATION_FAILED"
   | "GIT_CLONE_FAILED"
   | "AGENT_SESSION_ALREADY_RUNNING"
+  | "FILE_TOO_LARGE"
+  | "BINARY_FILE_NOT_SUPPORTED"
+  | "INVALID_FILE_PATH"
+  | "FILE_OPERATION_FAILED"
   | "INVALID_REPO_URL"
   | "INVALID_WORKSPACE_ID"
   | "RPC_NOT_IMPLEMENTED"
@@ -358,6 +362,45 @@ export type RunnerAgentSessionStopResponse = {
 
 export type AgentSessionClientMessage = TerminalClientMessage;
 export type AgentSessionServerMessage = TerminalServerMessage;
+
+export type WorkspaceFileEntry = {
+  name: string;
+  path: string;
+  type: "file" | "directory";
+  size: number | null;
+};
+
+export type WorkspaceFilesListRequest = {
+  containerId: string;
+  path?: string | null;
+};
+
+export type WorkspaceFilesListResponse = {
+  path: string;
+  entries: WorkspaceFileEntry[];
+};
+
+export type WorkspaceFileReadRequest = {
+  containerId: string;
+  path: string;
+};
+
+export type WorkspaceFileReadResponse = {
+  path: string;
+  content: string;
+  size: number;
+};
+
+export type WorkspaceFileWriteRequest = {
+  containerId: string;
+  path: string;
+  content: string;
+};
+
+export type WorkspaceFileWriteResponse = {
+  path: string;
+  size: number;
+};
 
 export const providerCatalog = [
   {

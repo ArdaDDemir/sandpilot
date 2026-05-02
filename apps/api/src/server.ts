@@ -14,6 +14,7 @@ import { createRunnerClient, type RunnerClient } from "./runner/client.js";
 import { registerSystemRoutes } from "./system/routes.js";
 import { registerWorkspaceRoutes } from "./workspaces/routes.js";
 import type { WorkspaceStore } from "./workspaces/types.js";
+import { registerWorkspaceFileRoutes } from "./workspace-files/routes.js";
 
 export type CreateApiServerOptions = {
   agentSessionStore?: AgentSessionStore;
@@ -153,6 +154,14 @@ export const createApiServer = async ({
     providerStore,
     runnerClient,
     runnerUrl: config.runnerUrl,
+    userStore,
+    workspaceStore
+  });
+
+  await registerWorkspaceFileRoutes(server, {
+    authSecret: config.authSecret,
+    isProduction: process.env.NODE_ENV === "production",
+    runnerClient,
     userStore,
     workspaceStore
   });

@@ -17,6 +17,12 @@ import type {
   TerminalClientMessage,
   TerminalServerMessage,
   WorkspaceCreateRequest,
+  WorkspaceFileReadRequest,
+  WorkspaceFileReadResponse,
+  WorkspaceFilesListRequest,
+  WorkspaceFilesListResponse,
+  WorkspaceFileWriteRequest,
+  WorkspaceFileWriteResponse,
   WorkspaceCreateResponse,
   WorkspaceInspectResponse,
   WorkspaceLifecycleRequest,
@@ -34,6 +40,11 @@ import {
   type TerminalService
 } from "./terminal/terminal-service.js";
 import { createDockerWorkspaceClient } from "./workspaces/docker-client.js";
+import { createDockerWorkspaceFileClient } from "./workspace-files/docker-file-client.js";
+import {
+  createWorkspaceFileService,
+  type WorkspaceFileService
+} from "./workspace-files/file-service.js";
 import {
   createWorkspaceLifecycleService,
   type WorkspaceLifecycleService
@@ -48,6 +59,7 @@ type CreateRunnerServerOptions = {
   workspaceImage?: string;
   workspaceLifecycleService?: WorkspaceLifecycleService;
   terminalService?: TerminalService;
+  workspaceFileService?: WorkspaceFileService;
 };
 
 export const createRunnerServer = async (options: CreateRunnerServerOptions = {}) => {
@@ -77,6 +89,11 @@ export const createRunnerServer = async (options: CreateRunnerServerOptions = {}
     options.terminalService ??
     createTerminalService({
       dockerClient: createDockerTerminalClient()
+    });
+  const workspaceFileService =
+    options.workspaceFileService ??
+    createWorkspaceFileService({
+      dockerClient: createDockerWorkspaceFileClient()
     });
 
   server.get("/health", async (): Promise<RunnerHealthResponse> => {
@@ -340,6 +357,64 @@ export const createRunnerServer = async (options: CreateRunnerServerOptions = {}
         terminalId: "stub-terminal",
         message: "Terminal startup is not implemented yet"
       };
+    }
+  );
+
+  server.post<{ Body: WorkspaceFilesListRequest }>(
+    "/rpc/workspaces/files/list",
+    async (request): Promise<RpcResult<WorkspaceFilesListResponse>> => {
+      request.log.info(
+        {
+          containerId: request.body.containerId,
+          path: request.body.path,
+          rpc: "workspaces.files.list"
+        },
+        "runner workspace file list requested"
+      );
+
+      return workspaceFileService.listFiles(
+        request.body.containerId,
+        request.body.path
+      );
+    }
+  );
+
+  server.post<{ Body: WorkspaceFileReadRequest }>(
+    "/rpc/workspaces/files/read",
+    async (request): Promise<RpcResult<WorkspaceFileReadResponse>> => {
+      request.log.info(
+        {
+          containerId: request.body.containerId,
+          path: request.body.path,
+          rpc: "workspaces.files.read"
+        },
+        "runner workspace file read requested"
+      );
+
+      return workspaceFileService.readFile(
+        request.body.containerId,
+        request.body.path
+      );
+    }
+  );
+
+  server.post<{ Body: WorkspaceFileWriteRequest }>(
+    "/rpc/workspaces/files/write",
+    async (request): Promise<RpcResult<WorkspaceFileWriteResponse>> => {
+      request.log.info(
+        {
+          containerId: request.body.containerId,
+          path: request.body.path,
+          rpc: "workspaces.files.write"
+        },
+        "runner workspace file write requested"
+      );
+
+      return workspaceFileService.writeFile(
+        request.body.containerId,
+        request.body.path,
+        request.body.content
+      );
     }
   );
 

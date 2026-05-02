@@ -12,6 +12,12 @@ import type {
   RpcResult,
   WorkspaceCreateRequest,
   WorkspaceCreateResponse,
+  WorkspaceFileReadRequest,
+  WorkspaceFileReadResponse,
+  WorkspaceFilesListRequest,
+  WorkspaceFilesListResponse,
+  WorkspaceFileWriteRequest,
+  WorkspaceFileWriteResponse,
   WorkspaceInspectResponse,
   WorkspaceLifecycleRequest,
   WorkspaceLifecycleResponse
@@ -48,6 +54,15 @@ export type RunnerClient = {
   stopAgentSession?(
     request: RunnerAgentSessionStopRequest
   ): Promise<RpcResult<RunnerAgentSessionStopResponse>>;
+  listWorkspaceFiles?(
+    request: WorkspaceFilesListRequest
+  ): Promise<RpcResult<WorkspaceFilesListResponse>>;
+  readWorkspaceFile?(
+    request: WorkspaceFileReadRequest
+  ): Promise<RpcResult<WorkspaceFileReadResponse>>;
+  writeWorkspaceFile?(
+    request: WorkspaceFileWriteRequest
+  ): Promise<RpcResult<WorkspaceFileWriteResponse>>;
 };
 
 export const createRunnerClient = (runnerUrl: string): RunnerClient => {
@@ -154,6 +169,18 @@ export const createRunnerClient = (runnerUrl: string): RunnerClient => {
     async inspectWorkspace(request) {
       return postJson<WorkspaceInspectResponse>("/rpc/workspaces/inspect", request);
     },
+    async listWorkspaceFiles(request) {
+      return postJson<WorkspaceFilesListResponse>(
+        "/rpc/workspaces/files/list",
+        request
+      );
+    },
+    async readWorkspaceFile(request) {
+      return postJson<WorkspaceFileReadResponse>(
+        "/rpc/workspaces/files/read",
+        request
+      );
+    },
     async startCodexAuth(request) {
       return postJson<CodexAuthStartResponse>("/rpc/codex/auth/start", request);
     },
@@ -174,6 +201,12 @@ export const createRunnerClient = (runnerUrl: string): RunnerClient => {
     },
     async stopWorkspace(request) {
       return postJson<WorkspaceLifecycleResponse>("/rpc/workspaces/stop", request);
+    },
+    async writeWorkspaceFile(request) {
+      return postJson<WorkspaceFileWriteResponse>(
+        "/rpc/workspaces/files/write",
+        request
+      );
     },
     async streamCodexAuthEvents(userId, onEvent, signal) {
       try {
