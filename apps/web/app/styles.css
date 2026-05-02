@@ -293,6 +293,68 @@ a {
   color: #17201b;
 }
 
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  overflow-y: auto;
+  background: rgb(23 32 27 / 0.42);
+  padding: 24px;
+}
+
+.auth-modal {
+  display: grid;
+  gap: 18px;
+  width: min(100%, 720px);
+  border: 1px solid #d9d5cb;
+  border-radius: 8px;
+  background: #fffdf8;
+  box-shadow: 0 18px 48px rgb(23 32 27 / 0.2);
+  padding: 24px;
+}
+
+.modal-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 18px;
+}
+
+.modal-header h2 {
+  margin-top: 10px;
+  font-size: 1.8rem;
+}
+
+.modal-status {
+  color: #4e5f55;
+  line-height: 1.5;
+}
+
+.terminal-output {
+  display: grid;
+  gap: 6px;
+  min-height: 180px;
+  max-height: 280px;
+  overflow: auto;
+  border: 1px solid #c7cfc5;
+  border-radius: 8px;
+  background: #17201b;
+  color: #f7f4ee;
+  font-family: "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+  font-size: 0.88rem;
+  line-height: 1.5;
+  padding: 14px;
+}
+
+.terminal-output p {
+  overflow-wrap: anywhere;
+}
+
+.stream-stderr {
+  color: #ffd4d4;
+}
+
 @media (max-width: 760px) {
   .shell {
     padding: 28px;
@@ -320,5 +382,18 @@ a {
   .provider-grid {
     grid-template-columns: 1fr;
     margin-top: 34px;
+  }
+
+  .modal-backdrop {
+    align-items: start;
+    padding: 14px;
+  }
+
+  .auth-modal {
+    padding: 18px;
+  }
+
+  .modal-header {
+    flex-direction: column;
   }
 }

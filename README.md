@@ -6,7 +6,7 @@ The goal is to let users install Sandpilot on their own Ubuntu server, log in th
 
 ## Status
 
-Sandpilot is in early alpha. This repository currently contains the initial monorepo scaffold, local email/password authentication, provider settings, and typed API/runner stubs. Provider credential capture, agent sessions, Docker workspace execution, preview ports, and Git operations are not implemented yet.
+Sandpilot is in early alpha. This repository currently contains the initial monorepo scaffold, local email/password authentication, provider settings, runner RPC, and a Codex device-auth flow. Agent sessions, Docker workspace execution, preview ports, and Git operations are not implemented yet.
 
 ## Local Development
 
@@ -90,7 +90,7 @@ Passwords are hashed with bcrypt before storage. Browser sessions use an HTTP-on
 
 The dashboard at `/dashboard` is protected. Unauthenticated users are redirected to `/login`.
 
-Provider auth is not implemented yet. The provider settings page only tracks user-specific connection state for now.
+Codex device auth is implemented through the runner. Claude Code, OpenCode, GitHub credential capture, and external OAuth flows are not implemented yet.
 
 ## Provider Settings
 
@@ -102,7 +102,21 @@ Current provider API routes:
 - `POST /providers/:provider/connect/start`
 - `POST /providers/:provider/disconnect`
 
-Supported providers are `CODEX`, `CLAUDE`, `OPENCODE`, and `GITHUB`. Connect creates or updates the authenticated user's provider account and moves it to `CONNECTING` with the provider's planned auth mode. Disconnect moves it to `DISCONNECTED` and removes any stored credential row. No real provider auth flow is started yet.
+Supported providers are `CODEX`, `CLAUDE`, `OPENCODE`, and `GITHUB`. Codex connect starts `codex login --device-auth` in the runner, with `CODEX_HOME` scoped to the current Sandpilot user. Disconnect moves the provider to `DISCONNECTED`, removes any stored credential row, and removes that user's local Codex secret directory. Other providers only track connection state for now.
+
+If the runner cannot find the Codex CLI on `PATH`, Codex connect returns `CODEX_CLI_NOT_FOUND` and the web UI shows: `Codex CLI is not installed or not available to the runner.`
+
+### Codex Smoke Test
+
+1. Install the Codex CLI and make sure `codex --version` works for the same shell/user that runs `apps/runner`.
+2. Start Postgres and Redis: `docker compose -f infra/docker-compose.yml up -d`.
+3. Run migrations: `pnpm db:migrate`.
+4. Start web, API, and runner: `pnpm dev`.
+5. Register or log in to Sandpilot.
+6. Open `Settings -> Providers`.
+7. Click `Connect` on Codex.
+8. Complete the external device-auth flow shown by the Codex CLI output.
+9. Verify the Codex provider status becomes `CONNECTED`.
 
 ## API And Runner
 
@@ -115,6 +129,8 @@ Runner routes:
 - `GET /health`
 - `POST /rpc/codex/auth/start`
 - `POST /rpc/codex/auth/status`
+- `GET /rpc/codex/auth/events`
+- `POST /rpc/codex/auth/disconnect`
 - `POST /rpc/workspaces/create`
 - `POST /rpc/workspaces/start-terminal`
 
@@ -122,4 +138,4 @@ API route:
 
 - `GET /system/runner-health`
 
-`/system/runner-health` is protected by Sandpilot auth and proxies runner health through the API. The RPC routes remain typed stubs and do not spawn processes, start provider auth, or run Docker.
+`GET /health` on the runner includes whether the Codex CLI is available, the configured secrets directory, and the runner version. `/system/runner-health` is protected by Sandpilot auth and proxies that health response through the API. Workspace RPC routes remain typed stubs and do not start Docker or terminal sessions yet.

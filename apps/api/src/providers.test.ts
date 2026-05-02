@@ -4,6 +4,7 @@ import { createApiServer } from "./server.js";
 import { createSessionToken, sessionCookieName } from "./auth/session.js";
 import type { AuthUserRecord } from "./auth/types.js";
 import type { ProviderAccountRecord, ProviderAccountStore } from "./providers/types.js";
+import type { RunnerClient } from "./runner/client.js";
 
 const config = {
   apiPort: 4000,
@@ -13,7 +14,8 @@ const config = {
   publicApiUrl: "http://localhost:4000",
   redisUrl: "redis://localhost:6379",
   runnerPort: 4001,
-  runnerUrl: "http://localhost:4001"
+  runnerUrl: "http://localhost:4001",
+  sandpilotSecretsDir: ".sandpilot/test-secrets"
 };
 
 const createMemoryStores = () => {
@@ -99,6 +101,19 @@ const createMemoryStores = () => {
       };
       providerAccounts.push(account);
       return account;
+    },
+    async updateStatus(userId, provider, status) {
+      const existing = providerAccounts.find(
+        (account) => account.userId === userId && account.provider === provider
+      );
+
+      if (!existing) {
+        throw new Error("Provider account not found");
+      }
+
+      existing.status = status;
+      existing.updatedAt = new Date();
+      return existing;
     }
   };
 
@@ -239,9 +254,29 @@ test("connect start creates or updates the current user's provider account", asy
 
 test("connect start sets the provider-specific auth mode", async () => {
   const memory = createMemoryStores();
+  const runnerClient: RunnerClient = {
+    async getHealth() {
+      return {
+        codexCli: {
+          available: true
+        },
+        secretsDir: "C:/sandpilot-test-secrets",
+        service: "runner",
+        status: "ok",
+        version: "test"
+      };
+    },
+    async startCodexAuth() {
+      return {
+        status: "PENDING",
+        message: "Codex auth started"
+      };
+    }
+  };
   const server = await createApiServer({
     config,
     providerStore: memory.providerStore,
+    runnerClient,
     userStore: memory.userStore
   });
 
@@ -264,6 +299,56 @@ test("connect start sets the provider-specific auth mode", async () => {
     assert.equal(response.statusCode, 200);
     assert.equal(response.json().provider.authMode, authMode);
   }
+
+  await server.close();
+});
+
+test("codex connect returns a friendly typed error when the runner cannot find Codex CLI", async () => {
+  const memory = createMemoryStores();
+  const runnerClient: RunnerClient = {
+    async getHealth() {
+      return {
+        codexCli: {
+          available: false
+        },
+        secretsDir: "C:/sandpilot-test-secrets",
+        service: "runner",
+        status: "ok",
+        version: "test"
+      };
+    },
+    async startCodexAuth() {
+      return {
+        error: {
+          code: "CODEX_CLI_NOT_FOUND",
+          message: "Codex CLI is not installed or not available to the runner."
+        }
+      };
+    }
+  };
+  const server = await createApiServer({
+    config,
+    providerStore: memory.providerStore,
+    runnerClient,
+    userStore: memory.userStore
+  });
+
+  const response = await server.inject({
+    method: "POST",
+    url: "/providers/codex/connect/start",
+    headers: {
+      cookie: await authCookieFor("user_1")
+    }
+  });
+
+  assert.equal(response.statusCode, 502);
+  assert.deepEqual(response.json(), {
+    error: {
+      code: "CODEX_CLI_NOT_FOUND",
+      message: "Codex CLI is not installed or not available to the runner."
+    }
+  });
+  assert.equal(memory.providerAccounts[0]?.status, "ERROR");
 
   await server.close();
 });

@@ -1,9 +1,34 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { EventEmitter } from "node:events";
+import { access, mkdir, mkdtemp, writeFile } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
 import { createRunnerServer } from "./server.js";
+import {
+  CodexAuthManager,
+  sanitizeCodexAuthLine
+} from "./provider-auth/codex-auth-manager.js";
+import { createSecretPathResolver } from "./secrets/secret-paths.js";
+
+class FakeChildProcess extends EventEmitter {
+  stdout = new EventEmitter();
+  stderr = new EventEmitter();
+  killed = false;
+
+  kill() {
+    this.killed = true;
+    this.emit("exit", null, "SIGTERM");
+    return true;
+  }
+}
 
 test("runner exposes health", async () => {
-  const server = await createRunnerServer();
+  const server = await createRunnerServer({
+    codexCliAvailable: async () => true,
+    runnerVersion: "test-version",
+    secretsRoot: "C:/sandpilot-test-secrets"
+  });
 
   const response = await server.inject({
     method: "GET",
@@ -12,15 +37,23 @@ test("runner exposes health", async () => {
 
   assert.equal(response.statusCode, 200);
   assert.deepEqual(response.json(), {
+    codexCli: {
+      available: true
+    },
+    secretsDir: path.resolve("C:/sandpilot-test-secrets"),
     status: "ok",
-    service: "runner"
+    service: "runner",
+    version: "test-version"
   });
 
   await server.close();
 });
 
 test("runner exposes typed codex auth and workspace RPC stubs", async () => {
-  const server = await createRunnerServer();
+  const server = await createRunnerServer({
+    codexCliAvailable: async () => false,
+    secretsRoot: "C:/sandpilot-test-secrets"
+  });
 
   const codexStart = await server.inject({
     method: "POST",
@@ -31,8 +64,12 @@ test("runner exposes typed codex auth and workspace RPC stubs", async () => {
     }
   });
   assert.equal(codexStart.statusCode, 200);
-  assert.equal(codexStart.json().status, "STUBBED");
-  assert.equal(codexStart.json().message, "Codex auth start is not implemented yet");
+  assert.deepEqual(codexStart.json(), {
+    error: {
+      code: "CODEX_CLI_NOT_FOUND",
+      message: "Codex CLI is not installed or not available to the runner."
+    }
+  });
 
   const codexStatus = await server.inject({
     method: "POST",
@@ -43,7 +80,7 @@ test("runner exposes typed codex auth and workspace RPC stubs", async () => {
     }
   });
   assert.equal(codexStatus.statusCode, 200);
-  assert.equal(codexStatus.json().status, "STUBBED");
+  assert.equal(codexStatus.json().status, "NOT_STARTED");
 
   const workspace = await server.inject({
     method: "POST",
@@ -70,3 +107,88 @@ test("runner exposes typed codex auth and workspace RPC stubs", async () => {
 
   await server.close();
 });
+
+test("codex auth manager allows one active job per user", async () => {
+  const children: FakeChildProcess[] = [];
+  const manager = new CodexAuthManager({
+    codexCliAvailable: async () => true,
+    secretsRoot: "C:/sandpilot-test-secrets",
+    spawnProcess() {
+      const child = new FakeChildProcess();
+      children.push(child);
+      return child;
+    }
+  });
+
+  const first = await manager.start({
+    providerAccountId: "provider_1",
+    userId: "user_1"
+  });
+  const second = await manager.start({
+    providerAccountId: "provider_1",
+    userId: "user_1"
+  });
+
+  assert.equal("error" in first, false);
+  assert.equal("error" in second, false);
+  assert.equal(children.length, 1);
+
+  if (!("error" in second)) {
+    assert.equal(second.status, "PENDING");
+    assert.equal(second.message, "Codex auth is already running");
+  }
+
+  children[0]?.kill();
+});
+
+test("codex auth manager sanitizes sensitive output", () => {
+  assert.equal(
+    sanitizeCodexAuthLine('{"access_token":"secret","refresh_token":"secret"}'),
+    "[redacted sensitive auth output]"
+  );
+  assert.equal(
+    sanitizeCodexAuthLine("Open https://auth.openai.com/device and enter ABCD-EFGH"),
+    "Open https://auth.openai.com/device and enter ABCD-EFGH"
+  );
+});
+
+test("disconnect removes only that user's Codex secret directory", async () => {
+  const secretsRoot = await makeTempSecretsRoot();
+  const resolver = createSecretPathResolver({ secretsRoot });
+  const firstUserDir = resolver.providerDir("user_1", "codex");
+  const secondUserDir = resolver.providerDir("user_2", "codex");
+  await mkdir(firstUserDir, { recursive: true });
+  await mkdir(secondUserDir, { recursive: true });
+  await writeFile(path.join(firstUserDir, "auth.json"), "{}");
+  await writeFile(path.join(secondUserDir, "auth.json"), "{}");
+
+  const manager = new CodexAuthManager({
+    codexCliAvailable: async () => true,
+    secretsRoot,
+    spawnProcess() {
+      return new FakeChildProcess();
+    }
+  });
+
+  await manager.disconnect("user_1");
+
+  await assert.rejects(access(firstUserDir));
+  await assert.doesNotReject(access(secondUserDir));
+});
+
+test("secret path resolver prevents userId path traversal", async () => {
+  const secretsRoot = await makeTempSecretsRoot();
+  const resolver = createSecretPathResolver({ secretsRoot });
+  const maliciousDir = resolver.providerDir("../../outside", "codex");
+  const relative = path.relative(secretsRoot, maliciousDir);
+
+  assert.equal(path.isAbsolute(relative), false);
+  assert.equal(relative.startsWith(".."), false);
+  assert.doesNotMatch(relative, /\.\./);
+  assert.match(relative, /^users/);
+});
+
+const makeTempSecretsRoot = async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "sandpilot-secrets-"));
+  return path.resolve(root);
+};

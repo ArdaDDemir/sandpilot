@@ -1,5 +1,7 @@
 import Fastify from "fastify";
 import type {
+  CodexAuthDisconnectRequest,
+  CodexAuthDisconnectResponse,
   CodexAuthStartRequest,
   CodexAuthStartResponse,
   CodexAuthStatusRequest,
@@ -8,10 +10,25 @@ import type {
   StartTerminalRequest,
   StartTerminalResponse,
   WorkspaceCreateRequest,
-  WorkspaceCreateResponse
+  WorkspaceCreateResponse,
+  RpcResult
 } from "@sandpilot/shared";
+import { CodexAuthManager } from "./provider-auth/codex-auth-manager.js";
 
-export const createRunnerServer = async () => {
+type CreateRunnerServerOptions = {
+  codexAuthManager?: CodexAuthManager;
+  codexCliAvailable?: () => Promise<boolean>;
+  runnerVersion?: string;
+  secretsRoot?: string;
+};
+
+export const createRunnerServer = async (options: CreateRunnerServerOptions = {}) => {
+  const codexAuthManager =
+    options.codexAuthManager ??
+    new CodexAuthManager({
+      codexCliAvailable: options.codexCliAvailable,
+      secretsRoot: options.secretsRoot ?? ".sandpilot/secrets"
+    });
   const server = Fastify({
     logger: true
   });
@@ -19,14 +36,19 @@ export const createRunnerServer = async () => {
   server.get("/health", async (): Promise<RunnerHealthResponse> => {
     server.log.info({ rpc: "health" }, "runner health requested");
     return {
+      codexCli: {
+        available: await codexAuthManager.isCodexCliAvailable()
+      },
+      secretsDir: codexAuthManager.secretsRoot,
       status: "ok",
-      service: "runner"
+      service: "runner",
+      version: options.runnerVersion ?? process.env.npm_package_version ?? "0.0.0"
     };
   });
 
   server.post<{ Body: CodexAuthStartRequest }>(
     "/rpc/codex/auth/start",
-    async (request): Promise<CodexAuthStartResponse> => {
+    async (request): Promise<RpcResult<CodexAuthStartResponse>> => {
       request.log.info(
         {
           providerAccountId: request.body.providerAccountId,
@@ -36,10 +58,7 @@ export const createRunnerServer = async () => {
         "runner RPC stub invoked"
       );
 
-      return {
-        status: "STUBBED",
-        message: "Codex auth start is not implemented yet"
-      };
+      return codexAuthManager.start(request.body);
     }
   );
 
@@ -55,10 +74,63 @@ export const createRunnerServer = async () => {
         "runner RPC stub invoked"
       );
 
-      return {
-        status: "STUBBED",
-        message: "Codex auth status is not implemented yet"
-      };
+      return codexAuthManager.status(request.body.userId);
+    }
+  );
+
+  server.get<{ Querystring: { userId?: string } }>(
+    "/rpc/codex/auth/events",
+    async (request, reply) => {
+      const userId = request.query.userId;
+
+      if (!userId) {
+        return reply.code(400).send({
+          error: {
+            code: "RUNNER_BAD_RESPONSE",
+            message: "userId is required"
+          }
+        });
+      }
+
+      request.log.info(
+        {
+          rpc: "codex.auth.events",
+          userId
+        },
+        "runner Codex auth event stream opened"
+      );
+
+      reply.raw.writeHead(200, {
+        "Cache-Control": "no-cache, no-transform",
+        Connection: "keep-alive",
+        "Content-Type": "text/event-stream"
+      });
+
+      const unsubscribe = codexAuthManager.subscribe(userId, (event) => {
+        reply.raw.write("event: codex-auth\n");
+        reply.raw.write(`data: ${JSON.stringify(event)}\n\n`);
+
+        if (event.type === "status" && event.status !== "CONNECTING") {
+          reply.raw.end();
+        }
+      });
+
+      request.raw.on("close", unsubscribe);
+    }
+  );
+
+  server.post<{ Body: CodexAuthDisconnectRequest }>(
+    "/rpc/codex/auth/disconnect",
+    async (request): Promise<CodexAuthDisconnectResponse> => {
+      request.log.info(
+        {
+          rpc: "codex.auth.disconnect",
+          userId: request.body.userId
+        },
+        "runner Codex auth disconnect requested"
+      );
+
+      return codexAuthManager.disconnect(request.body.userId);
     }
   );
 
