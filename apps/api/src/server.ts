@@ -8,6 +8,8 @@ import { registerAgentSessionRoutes } from "./agent-sessions/routes.js";
 import type { AgentSessionStore } from "./agent-sessions/types.js";
 import { registerAuthRoutes } from "./auth/routes.js";
 import type { AuthUserStore } from "./auth/types.js";
+import { registerPreviewPortRoutes } from "./preview-ports/routes.js";
+import type { PreviewPortStore } from "./preview-ports/types.js";
 import { registerProviderRoutes } from "./providers/routes.js";
 import type { ProviderAccountStore } from "./providers/types.js";
 import { createRunnerClient, type RunnerClient } from "./runner/client.js";
@@ -20,6 +22,7 @@ import { registerWorkspaceGitRoutes } from "./workspace-git/routes.js";
 export type CreateApiServerOptions = {
   agentSessionStore?: AgentSessionStore;
   config: RuntimeConfig;
+  previewPortStore?: PreviewPortStore;
   providerStore?: ProviderAccountStore;
   runnerClient?: RunnerClient;
   userStore: AuthUserStore;
@@ -89,9 +92,27 @@ const createDefaultAgentSessionStore = (): AgentSessionStore => {
   };
 };
 
+const createDefaultPreviewPortStore = (): PreviewPortStore => {
+  return {
+    async create() {
+      throw new Error("Preview port store is not configured");
+    },
+    async deleteForWorkspace() {
+      throw new Error("Preview port store is not configured");
+    },
+    async findForUser() {
+      throw new Error("Preview port store is not configured");
+    },
+    async listForWorkspace() {
+      throw new Error("Preview port store is not configured");
+    }
+  };
+};
+
 export const createApiServer = async ({
   agentSessionStore = createDefaultAgentSessionStore(),
   config,
+  previewPortStore = createDefaultPreviewPortStore(),
   providerStore = createDefaultProviderStore(),
   runnerClient = createRunnerClient(
     config.runnerUrl ?? `http://localhost:${config.runnerPort}`
@@ -170,6 +191,16 @@ export const createApiServer = async ({
   await registerWorkspaceGitRoutes(server, {
     authSecret: config.authSecret,
     isProduction: process.env.NODE_ENV === "production",
+    runnerClient,
+    userStore,
+    workspaceStore
+  });
+
+  await registerPreviewPortRoutes(server, {
+    authSecret: config.authSecret,
+    config,
+    isProduction: process.env.NODE_ENV === "production",
+    previewPortStore,
     runnerClient,
     userStore,
     workspaceStore

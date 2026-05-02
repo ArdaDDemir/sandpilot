@@ -3,6 +3,7 @@ export type RuntimeConfig = {
   corsOrigin: string;
   databaseUrl: string;
   redisUrl: string;
+  previewBaseDomain?: string | null;
   sandpilotSecretsDir: string;
   workspaceImage: string;
   apiPort: number;
@@ -32,6 +33,7 @@ export const getRuntimeConfig = (): RuntimeConfig => {
       "postgresql://sandpilot:sandpilot@localhost:5432/sandpilot?schema=public"
     ),
     redisUrl: readEnv("REDIS_URL", "redis://localhost:6379"),
+    previewBaseDomain: readEnv("PREVIEW_BASE_DOMAIN", "").trim() || null,
     sandpilotSecretsDir: readEnv("SANDPILOT_SECRETS_DIR", ".sandpilot/secrets"),
     workspaceImage: readEnv("SANDPILOT_WORKSPACE_IMAGE", "sandpilot-workspace:local"),
     apiPort: readPort("API_PORT", 4000),

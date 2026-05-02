@@ -22,6 +22,10 @@ import type {
   WorkspaceGitDiffResponse,
   WorkspaceGitStatusRequest,
   WorkspaceGitStatusResponse,
+  WorkspacePreviewProxyRequest,
+  WorkspacePreviewProxyResponse,
+  WorkspacePreviewVerifyRequest,
+  WorkspacePreviewVerifyResponse,
   WorkspaceInspectResponse,
   WorkspaceLifecycleRequest,
   WorkspaceLifecycleResponse
@@ -73,6 +77,12 @@ export type RunnerClient = {
   getWorkspaceGitDiff?(
     request: WorkspaceGitDiffRequest
   ): Promise<RpcResult<WorkspaceGitDiffResponse>>;
+  verifyWorkspacePreviewPort?(
+    request: WorkspacePreviewVerifyRequest
+  ): Promise<RpcResult<WorkspacePreviewVerifyResponse>>;
+  proxyWorkspacePreview?(
+    request: WorkspacePreviewProxyRequest
+  ): Promise<RpcResult<WorkspacePreviewProxyResponse>>;
 };
 
 export const createRunnerClient = (runnerUrl: string): RunnerClient => {
@@ -227,6 +237,18 @@ export const createRunnerClient = (runnerUrl: string): RunnerClient => {
     async getWorkspaceGitDiff(request) {
       return postJson<WorkspaceGitDiffResponse>(
         "/rpc/workspaces/git/diff",
+        request
+      );
+    },
+    async verifyWorkspacePreviewPort(request) {
+      return postJson<WorkspacePreviewVerifyResponse>(
+        "/rpc/workspaces/preview/verify",
+        request
+      );
+    },
+    async proxyWorkspacePreview(request) {
+      return postJson<WorkspacePreviewProxyResponse>(
+        "/rpc/workspaces/preview/proxy",
         request
       );
     },

@@ -7,6 +7,11 @@ import type {
 } from "./agent-sessions/types.js";
 import type { AuthUserRecord, AuthUserStore } from "./auth/types.js";
 import type {
+  PreviewPortRecord,
+  PreviewPortStore,
+  PreviewPortWithContainerRecord
+} from "./preview-ports/types.js";
+import type {
   ProviderAccountRecord,
   ProviderAccountStore
 } from "./providers/types.js";
@@ -14,6 +19,7 @@ import type {
   AgentProvider,
   AgentSessionStatus,
   AiProvider,
+  PreviewPortStatus,
   WorkspaceStatus
 } from "@sandpilot/shared";
 import type { WorkspaceRecord, WorkspaceStore } from "./workspaces/types.js";
@@ -369,9 +375,109 @@ const agentSessionStore: AgentSessionStore = {
   }
 };
 
+const toPreviewPortRecord = (
+  previewPort: Awaited<ReturnType<typeof prisma.previewPort.findFirst>>
+): PreviewPortRecord => {
+  if (!previewPort) {
+    throw new Error("Preview port was not found");
+  }
+
+  return {
+    id: previewPort.id,
+    workspaceId: previewPort.workspaceId,
+    internalPort: previewPort.internalPort,
+    hostname: previewPort.hostname,
+    status: previewPort.status as PreviewPortStatus,
+    createdAt: previewPort.createdAt,
+    updatedAt: previewPort.updatedAt
+  };
+};
+
+const previewPortStore: PreviewPortStore = {
+  async create(input): Promise<PreviewPortRecord> {
+    const previewPort = await prisma.previewPort.upsert({
+      where: {
+        workspaceId_internalPort: {
+          workspaceId: input.workspaceId,
+          internalPort: input.internalPort
+        }
+      },
+      update: {
+        hostname: input.hostname,
+        status: input.status
+      },
+      create: {
+        hostname: input.hostname,
+        internalPort: input.internalPort,
+        status: input.status,
+        workspaceId: input.workspaceId
+      }
+    });
+
+    return toPreviewPortRecord(previewPort);
+  },
+  async deleteForWorkspace(workspaceId, previewPortId): Promise<PreviewPortRecord | null> {
+    const previewPort = await prisma.previewPort.findFirst({
+      where: {
+        id: previewPortId,
+        workspaceId
+      }
+    });
+
+    if (!previewPort) {
+      return null;
+    }
+
+    await prisma.previewPort.delete({
+      where: {
+        id: previewPort.id
+      }
+    });
+
+    return toPreviewPortRecord(previewPort);
+  },
+  async findForUser(userId, previewPortId): Promise<PreviewPortWithContainerRecord | null> {
+    const previewPort = await prisma.previewPort.findFirst({
+      where: {
+        id: previewPortId,
+        workspace: {
+          userId
+        }
+      },
+      include: {
+        workspace: {
+          select: {
+            containerId: true
+          }
+        }
+      }
+    });
+
+    return previewPort
+      ? {
+          ...toPreviewPortRecord(previewPort),
+          containerId: previewPort.workspace.containerId
+        }
+      : null;
+  },
+  async listForWorkspace(workspaceId): Promise<PreviewPortRecord[]> {
+    const previewPorts = await prisma.previewPort.findMany({
+      orderBy: {
+        createdAt: "desc"
+      },
+      where: {
+        workspaceId
+      }
+    });
+
+    return previewPorts.map(toPreviewPortRecord);
+  }
+};
+
 const server = await createApiServer({
   agentSessionStore,
   config,
+  previewPortStore,
   providerStore,
   userStore,
   workspaceStore

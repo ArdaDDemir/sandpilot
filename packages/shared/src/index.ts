@@ -77,6 +77,8 @@ export type RpcErrorCode =
   | "INVALID_FILE_PATH"
   | "FILE_OPERATION_FAILED"
   | "GIT_OPERATION_FAILED"
+  | "INVALID_PREVIEW_PORT"
+  | "PREVIEW_PROXY_FAILED"
   | "INVALID_REPO_URL"
   | "INVALID_WORKSPACE_ID"
   | "RPC_NOT_IMPLEMENTED"
@@ -426,6 +428,73 @@ export type WorkspaceGitDiffRequest = {
 export type WorkspaceGitDiffResponse = {
   path: string | null;
   diff: string;
+};
+
+export type PreviewPortStatus = "STARTING" | "RUNNING" | "STOPPED" | "ERROR";
+
+export type PreviewPortCard = {
+  id: string;
+  workspaceId: string;
+  internalPort: number;
+  hostname: string | null;
+  status: PreviewPortStatus;
+  previewUrl: string;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type PreviewPortsResponse = {
+  previewPorts: PreviewPortCard[];
+};
+
+export type PreviewPortResponse = {
+  previewPort: PreviewPortCard;
+};
+
+export type PreviewPortCreateRequest = {
+  internalPort: number;
+};
+
+export type WorkspacePreviewVerifyRequest = {
+  containerId: string;
+  internalPort: number;
+};
+
+export type WorkspacePreviewVerifyResponse = {
+  internalPort: number;
+  status: "RUNNING" | "ERROR";
+  message?: string;
+};
+
+export type WorkspacePreviewProxyRequest = {
+  containerId: string;
+  internalPort: number;
+  path: string;
+};
+
+export type WorkspacePreviewProxyResponse = {
+  statusCode: number;
+  headers: Record<string, string>;
+  bodyBase64: string;
+};
+
+export const validatePreviewInternalPort = (
+  value: unknown
+): { ok: true; internalPort: number } | { ok: false; error: string } => {
+  const internalPort =
+    typeof value === "number" && Number.isInteger(value) ? value : Number.NaN;
+
+  if (internalPort < 1 || internalPort > 65535) {
+    return {
+      ok: false,
+      error: "Preview port must be between 1 and 65535"
+    };
+  }
+
+  return {
+    ok: true,
+    internalPort
+  };
 };
 
 export const providerCatalog = [

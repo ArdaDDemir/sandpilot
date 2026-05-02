@@ -6,7 +6,7 @@ The goal is to let users install Sandpilot on their own Ubuntu server, log in th
 
 ## Status
 
-Sandpilot is in early alpha. This repository currently contains the initial monorepo scaffold, local email/password authentication, provider settings, runner RPC, a Codex device-auth flow, Docker workspace lifecycle management, repository cloning, web terminals, initial Codex agent sessions, a basic workspace file explorer/editor, and Git status/diff review. Preview ports are not implemented yet.
+Sandpilot is in early alpha. This repository currently contains the initial monorepo scaffold, local email/password authentication, provider settings, runner RPC, a Codex device-auth flow, Docker workspace lifecycle management, repository cloning, web terminals, initial Codex agent sessions, a basic workspace file explorer/editor, Git status/diff review, and manual preview ports.
 
 ## Local Development
 
@@ -167,6 +167,8 @@ Runner routes:
 - `POST /rpc/workspaces/files/write`
 - `POST /rpc/workspaces/git/status`
 - `POST /rpc/workspaces/git/diff`
+- `POST /rpc/workspaces/preview/verify`
+- `POST /rpc/workspaces/preview/proxy`
 
 API routes:
 
@@ -185,9 +187,15 @@ API routes:
 - `PUT /workspaces/:id/files/write`
 - `GET /workspaces/:id/git/status`
 - `GET /workspaces/:id/git/diff?path=`
+- `POST /workspaces/:id/preview-ports`
+- `GET /workspaces/:id/preview-ports`
+- `DELETE /workspaces/:id/preview-ports/:previewPortId`
+- `GET /previews/:previewPortId/*`
 
 `GET /health` on the runner includes whether the Codex CLI is available, the configured secrets directory, and the runner version. `/system/runner-health` is protected by Sandpilot auth and proxies that health response through the API. Workspace lifecycle RPC routes create Docker volumes and containers from the workspace image, then start, stop, and inspect those containers. If a workspace is created with a valid HTTP(S) or Git SSH repo URL, the runner clones it into `/workspace` and stores the detected default branch. Workspace detail pages include an authenticated xterm.js terminal that proxies through the API into a runner-managed `/bin/bash` exec session inside the container. The Agent tab can start one Codex session per workspace, proxy live output over WebSocket, and send user input back to the Codex process. The Files tab can list directories, read text files up to 1 MB, and save edits back into `/workspace`.
 
 The Git tab shows changed files from `git status --porcelain=v1` and can render unified diffs for all tracked changes or one selected file. Git commands run inside the workspace container as `agent`, in `/workspace`, with argv arrays rather than shell strings.
+
+The Preview tab lets a user manually expose a server already running inside the workspace, such as `pnpm dev --host 0.0.0.0` on port `3000`. Local previews use authenticated API URLs like `http://localhost:4000/previews/<previewPortId>/`. Set `PREVIEW_BASE_DOMAIN` for production-style preview hostnames. See `docs/preview.md`.
 
 Codex credentials are mounted read-only into newly created workspace containers at `/home/agent/.sandpilot/codex`. Existing containers created before Codex credential mounts were added must be recreated before starting Codex sessions.

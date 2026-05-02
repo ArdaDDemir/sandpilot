@@ -761,6 +761,91 @@ a {
   color: #fff1bd;
 }
 
+.preview-panel {
+  display: grid;
+  grid-template-columns: minmax(240px, 340px) 1fr;
+  gap: 14px;
+  margin-top: 18px;
+}
+
+.preview-controls,
+.preview-frame-panel {
+  display: grid;
+  align-content: start;
+  gap: 12px;
+  border: 1px solid #d9d5cb;
+  border-radius: 8px;
+  background: #fffdf8;
+  padding: 16px;
+}
+
+.preview-port-field {
+  display: grid;
+  gap: 8px;
+  color: #44584d;
+  font-size: 0.92rem;
+  font-weight: 700;
+}
+
+.preview-port-field input {
+  width: 100%;
+  min-height: 44px;
+  border: 1px solid #c7cfc5;
+  border-radius: 8px;
+  background: #fdfbf6;
+  color: #17201b;
+  font: inherit;
+  padding: 0 12px;
+}
+
+.preview-list {
+  display: grid;
+  gap: 6px;
+}
+
+.preview-row {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 40px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: #17201b;
+  font-weight: 700;
+  text-align: left;
+  padding: 8px;
+}
+
+.preview-row:hover,
+.preview-row.active {
+  border-color: #c7cfc5;
+  background: #f7f4ee;
+}
+
+.preview-row small {
+  color: #5d6b62;
+  font-size: 0.76rem;
+  font-weight: 700;
+  text-transform: uppercase;
+}
+
+.preview-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  justify-content: flex-end;
+}
+
+.preview-frame {
+  width: 100%;
+  min-height: 620px;
+  border: 1px solid #c7cfc5;
+  border-radius: 8px;
+  background: #fff;
+}
+
 @media (max-width: 760px) {
   .shell {
     padding: 28px;
@@ -827,6 +912,18 @@ a {
 
   .git-panel {
     grid-template-columns: 1fr;
+  }
+
+  .preview-panel {
+    grid-template-columns: 1fr;
+  }
+
+  .preview-actions {
+    justify-content: flex-start;
+  }
+
+  .preview-frame {
+    min-height: 420px;
   }
 
   .files-toolbar {

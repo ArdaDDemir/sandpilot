@@ -27,6 +27,10 @@ import type {
   WorkspaceGitDiffResponse,
   WorkspaceGitStatusRequest,
   WorkspaceGitStatusResponse,
+  WorkspacePreviewProxyRequest,
+  WorkspacePreviewProxyResponse,
+  WorkspacePreviewVerifyRequest,
+  WorkspacePreviewVerifyResponse,
   WorkspaceCreateResponse,
   WorkspaceInspectResponse,
   WorkspaceLifecycleRequest,
@@ -54,6 +58,11 @@ import {
   createWorkspaceGitService,
   type WorkspaceGitService
 } from "./workspace-git/git-service.js";
+import { createDockerWorkspacePreviewClient } from "./workspace-preview/docker-preview-client.js";
+import {
+  createWorkspacePreviewService,
+  type WorkspacePreviewService
+} from "./workspace-preview/preview-service.js";
 import {
   createWorkspaceLifecycleService,
   type WorkspaceLifecycleService
@@ -70,6 +79,7 @@ type CreateRunnerServerOptions = {
   terminalService?: TerminalService;
   workspaceFileService?: WorkspaceFileService;
   workspaceGitService?: WorkspaceGitService;
+  workspacePreviewService?: WorkspacePreviewService;
 };
 
 export const createRunnerServer = async (options: CreateRunnerServerOptions = {}) => {
@@ -109,6 +119,11 @@ export const createRunnerServer = async (options: CreateRunnerServerOptions = {}
     options.workspaceGitService ??
     createWorkspaceGitService({
       dockerClient: createDockerWorkspaceGitClient()
+    });
+  const workspacePreviewService =
+    options.workspacePreviewService ??
+    createWorkspacePreviewService({
+      dockerClient: createDockerWorkspacePreviewClient()
     });
 
   server.get("/health", async (): Promise<RunnerHealthResponse> => {
@@ -461,6 +476,46 @@ export const createRunnerServer = async (options: CreateRunnerServerOptions = {}
       );
 
       return workspaceGitService.diff(request.body.containerId, request.body.path);
+    }
+  );
+
+  server.post<{ Body: WorkspacePreviewVerifyRequest }>(
+    "/rpc/workspaces/preview/verify",
+    async (request): Promise<RpcResult<WorkspacePreviewVerifyResponse>> => {
+      request.log.info(
+        {
+          containerId: request.body.containerId,
+          internalPort: request.body.internalPort,
+          rpc: "workspaces.preview.verify"
+        },
+        "runner workspace preview port verify requested"
+      );
+
+      return workspacePreviewService.verifyPort(
+        request.body.containerId,
+        request.body.internalPort
+      );
+    }
+  );
+
+  server.post<{ Body: WorkspacePreviewProxyRequest }>(
+    "/rpc/workspaces/preview/proxy",
+    async (request): Promise<RpcResult<WorkspacePreviewProxyResponse>> => {
+      request.log.info(
+        {
+          containerId: request.body.containerId,
+          internalPort: request.body.internalPort,
+          path: request.body.path,
+          rpc: "workspaces.preview.proxy"
+        },
+        "runner workspace preview proxy requested"
+      );
+
+      return workspacePreviewService.fetchPreview(
+        request.body.containerId,
+        request.body.internalPort,
+        request.body.path
+      );
     }
   );
 

@@ -140,6 +140,24 @@ git diff --cached
 
 When a file path is selected, the runner normalizes the path under `/workspace` before passing it after `--` to Git. Traversal attempts such as `../secret` are rejected before Docker is called. The Git tab intentionally does not expose commit, push, or credential workflows yet.
 
+## Preview Ports
+
+The workspace detail page includes a Preview tab for manual dev-server exposure. A user starts a server inside the workspace, for example:
+
+```bash
+pnpm dev --host 0.0.0.0
+```
+
+Then they expose the internal port through Sandpilot. The API persists a `PreviewPort` row and verifies workspace ownership before proxying preview traffic. The runner checks that the container is running and whether the internal port is listening.
+
+Local preview URLs use the API path proxy:
+
+```text
+/previews/<previewPortId>/
+```
+
+For production, configure `PREVIEW_BASE_DOMAIN` and put a wildcard-capable reverse proxy such as Caddy in front of Sandpilot. See `docs/preview.md`.
+
 ## Codex Agent Sessions
 
 The workspace detail page has an Agent tab. Starting a Codex session calls the API, which verifies:
@@ -177,4 +195,4 @@ Expected user output is `agent`.
 
 ## Future Work
 
-Future runner work will add stage, unstage, commit, push, preview ports, and richer session metadata.
+Future runner work will add stage, unstage, commit, push, stronger production preview routing, and richer session metadata.

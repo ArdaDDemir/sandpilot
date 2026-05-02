@@ -5,6 +5,7 @@ import type { WorkspaceCard } from "@sandpilot/shared";
 import { AgentPanel } from "./agent-panel";
 import { FilesPanel } from "./files-panel";
 import { GitPanel } from "./git-panel";
+import { PreviewPanel } from "./preview-panel";
 import { TerminalPanel } from "./terminal-panel";
 
 type WorkspaceTabsProps = {
@@ -53,7 +54,7 @@ export function WorkspaceTabs({ workspace }: WorkspaceTabsProps) {
       {activeTab === "Files" ? <FilesPanel workspaceId={workspace.id} /> : null}
       {activeTab === "Git" ? <GitPanel workspaceId={workspace.id} /> : null}
       {activeTab === "Preview" ? (
-        <Placeholder title="Preview" text="Preview port controls land here next." />
+        <PreviewPanel workspaceId={workspace.id} />
       ) : null}
     </section>
   );
