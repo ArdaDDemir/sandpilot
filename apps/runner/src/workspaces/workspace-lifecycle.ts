@@ -4,11 +4,15 @@ import type {
   WorkspaceLifecycleResponse,
   RpcResult
 } from "@sandpilot/shared";
+import { validateWorkspaceRepoUrl } from "@sandpilot/shared";
 import type { DockerWorkspaceClient } from "./docker-client.js";
 import { createWorkspaceDockerNames, validateWorkspaceId } from "./docker-names.js";
 
 export type WorkspaceLifecycleService = {
-  createWorkspaceContainer(workspaceId: string): Promise<RpcResult<WorkspaceCreateResponse>>;
+  createWorkspaceContainer(
+    workspaceId: string,
+    repoUrl?: string | null
+  ): Promise<RpcResult<WorkspaceCreateResponse>>;
   inspectWorkspaceContainer(
     containerId: string
   ): Promise<RpcResult<WorkspaceInspectResponse>>;
@@ -36,7 +40,7 @@ export const createWorkspaceLifecycleService = ({
   });
 
   return {
-    async createWorkspaceContainer(workspaceId) {
+    async createWorkspaceContainer(workspaceId, repoUrl) {
       const validation = validateWorkspaceId(workspaceId);
 
       if (!validation.ok) {
@@ -48,6 +52,17 @@ export const createWorkspaceLifecycleService = ({
         };
       }
 
+      const parsedRepoUrl = repoUrl ? validateWorkspaceRepoUrl(repoUrl) : null;
+
+      if (parsedRepoUrl && !parsedRepoUrl.ok) {
+        return {
+          error: {
+            code: "INVALID_REPO_URL",
+            message: parsedRepoUrl.error
+          }
+        };
+      }
+
       try {
         const names = createWorkspaceDockerNames(workspaceId);
         const created = await dockerClient.createWorkspaceContainer({
@@ -55,9 +70,44 @@ export const createWorkspaceLifecycleService = ({
           names,
           workspaceId
         });
+        let defaultBranch: string | null = null;
+
+        if (parsedRepoUrl?.ok) {
+          const isWorkspaceEmpty = await dockerClient.isWorkspaceEmpty(
+            created.containerId
+          );
+
+          if (!isWorkspaceEmpty) {
+            return {
+              error: {
+                code: "WORKSPACE_NOT_EMPTY",
+                message: "/workspace is not empty"
+              }
+            };
+          }
+
+          try {
+            await dockerClient.cloneRepository({
+              containerId: created.containerId,
+              repoUrl: parsedRepoUrl.repoUrl
+            });
+          } catch {
+            return {
+              error: {
+                code: "GIT_CLONE_FAILED",
+                message: "Repository clone failed"
+              }
+            };
+          }
+
+          defaultBranch = await dockerClient.detectCurrentBranch(
+            created.containerId
+          );
+        }
 
         return {
           containerId: created.containerId,
+          defaultBranch,
           status: "RUNNING",
           volumeName: created.volumeName,
           workspaceId
@@ -99,4 +149,3 @@ export const createWorkspaceLifecycleService = ({
     }
   };
 };
-

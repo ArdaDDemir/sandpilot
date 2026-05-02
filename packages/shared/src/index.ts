@@ -69,8 +69,11 @@ export type RpcErrorCode =
   | "RUNNER_BAD_RESPONSE"
   | "CODEX_CLI_NOT_FOUND"
   | "DOCKER_OPERATION_FAILED"
+  | "GIT_CLONE_FAILED"
+  | "INVALID_REPO_URL"
   | "INVALID_WORKSPACE_ID"
-  | "RPC_NOT_IMPLEMENTED";
+  | "RPC_NOT_IMPLEMENTED"
+  | "WORKSPACE_NOT_EMPTY";
 
 export type RpcError = {
   code: RpcErrorCode;
@@ -148,6 +151,7 @@ export type WorkspaceCreateResponse = {
   status: "RUNNING";
   workspaceId: string;
   containerId: string;
+  defaultBranch: string | null;
   volumeName: string;
 };
 
@@ -187,6 +191,78 @@ export type WorkspacesResponse = {
 
 export type WorkspaceResponse = {
   workspace: WorkspaceCard;
+};
+
+const unsafeRepoUrlPattern = /[\s;&|`$<>(){}[\]\\]/;
+const gitSshStylePattern =
+  /^[A-Za-z0-9._-]+@[A-Za-z0-9.-]+:[A-Za-z0-9._~/-]+(?:\.git)?$/;
+const safeRepoPathPattern = /^\/?[A-Za-z0-9._~/-]+(?:\.git)?$/;
+
+export const validateWorkspaceRepoUrl = (
+  value: string
+): { ok: true; repoUrl: string } | { ok: false; error: string } => {
+  const repoUrl = value.trim();
+
+  if (!repoUrl || repoUrl.startsWith("-") || unsafeRepoUrlPattern.test(repoUrl)) {
+    return {
+      ok: false,
+      error: "Repository URL is not allowed"
+    };
+  }
+
+  if (gitSshStylePattern.test(repoUrl) && !repoUrl.includes("..")) {
+    return {
+      ok: true,
+      repoUrl
+    };
+  }
+
+  try {
+    const parsed = new URL(repoUrl);
+    const allowedProtocol =
+      parsed.protocol === "http:" ||
+      parsed.protocol === "https:" ||
+      parsed.protocol === "ssh:";
+
+    if (
+      !allowedProtocol ||
+      !parsed.hostname ||
+      parsed.username.includes(":") ||
+      parsed.password ||
+      parsed.pathname.includes("..") ||
+      !safeRepoPathPattern.test(parsed.pathname)
+    ) {
+      return {
+        ok: false,
+        error: "Repository URL is not allowed"
+      };
+    }
+
+    return {
+      ok: true,
+      repoUrl
+    };
+  } catch {
+    return {
+      ok: false,
+      error: "Repository URL is not allowed"
+    };
+  }
+};
+
+export const parseGitBranchName = (output: string): string | null => {
+  const branchName = output.trim();
+
+  if (
+    !branchName ||
+    branchName === "HEAD" ||
+    branchName.length > 255 ||
+    /[\r\n\0]/.test(branchName)
+  ) {
+    return null;
+  }
+
+  return branchName;
 };
 
 export type StartTerminalRequest = {

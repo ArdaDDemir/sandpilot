@@ -51,6 +51,9 @@ const createDefaultWorkspaceStore = (): WorkspaceStore => {
     async markError() {
       throw new Error("Workspace store is not configured");
     },
+    async recordSystemEvent() {
+      throw new Error("Workspace store is not configured");
+    },
     async updateAfterCreate() {
       throw new Error("Workspace store is not configured");
     },

@@ -162,7 +162,8 @@ export const createRunnerServer = async (options: CreateRunnerServerOptions = {}
       );
 
       return workspaceLifecycleService.createWorkspaceContainer(
-        request.body.workspaceId
+        request.body.workspaceId,
+        request.body.repoUrl
       );
     }
   );

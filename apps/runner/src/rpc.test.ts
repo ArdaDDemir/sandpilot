@@ -57,6 +57,7 @@ test("runner exposes typed codex auth and workspace RPC stubs", async () => {
       async createWorkspaceContainer(workspaceId) {
         return {
           containerId: "container_1",
+          defaultBranch: null,
           status: "RUNNING",
           volumeName: `sandpilot_vol_${workspaceId}`,
           workspaceId

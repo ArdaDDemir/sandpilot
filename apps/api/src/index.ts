@@ -236,10 +236,20 @@ const workspaceStore: WorkspaceStore = {
 
     return toWorkspaceRecord(workspace);
   },
+  async recordSystemEvent(workspaceId, data): Promise<void> {
+    await prisma.terminalEvent.create({
+      data: {
+        data,
+        stream: "SYSTEM",
+        workspaceId
+      }
+    });
+  },
   async updateAfterCreate(workspaceId, data): Promise<WorkspaceRecord> {
     const workspace = await prisma.workspace.update({
       data: {
         containerId: data.containerId,
+        defaultBranch: data.defaultBranch,
         status: data.status,
         volumeName: data.volumeName
       },

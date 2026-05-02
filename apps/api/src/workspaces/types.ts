@@ -24,10 +24,12 @@ export type WorkspaceStore = {
   findForUser(userId: string, workspaceId: string): Promise<WorkspaceRecord | null>;
   listForUser(userId: string): Promise<WorkspaceRecord[]>;
   markError(workspaceId: string): Promise<WorkspaceRecord>;
+  recordSystemEvent(workspaceId: string, data: string): Promise<void>;
   updateAfterCreate(
     workspaceId: string,
     data: {
       containerId: string;
+      defaultBranch: string | null;
       volumeName: string;
       status: WorkspaceStatus;
     }
@@ -37,4 +39,3 @@ export type WorkspaceStore = {
     status: WorkspaceStatus
   ): Promise<WorkspaceRecord>;
 };
-

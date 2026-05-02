@@ -6,7 +6,7 @@ The goal is to let users install Sandpilot on their own Ubuntu server, log in th
 
 ## Status
 
-Sandpilot is in early alpha. This repository currently contains the initial monorepo scaffold, local email/password authentication, provider settings, runner RPC, a Codex device-auth flow, and basic Docker workspace lifecycle management. Agent sessions, web terminals, preview ports, repo cloning, and Git operations are not implemented yet.
+Sandpilot is in early alpha. This repository currently contains the initial monorepo scaffold, local email/password authentication, provider settings, runner RPC, a Codex device-auth flow, basic Docker workspace lifecycle management, and repository cloning on workspace creation. Agent sessions, web terminals, preview ports, and Git operations are not implemented yet.
 
 ## Local Development
 
@@ -169,4 +169,4 @@ API routes:
 - `POST /workspaces/:id/start`
 - `POST /workspaces/:id/stop`
 
-`GET /health` on the runner includes whether the Codex CLI is available, the configured secrets directory, and the runner version. `/system/runner-health` is protected by Sandpilot auth and proxies that health response through the API. Workspace lifecycle RPC routes create Docker volumes and containers from the workspace image, then start, stop, and inspect those containers. Terminal startup remains a typed stub.
+`GET /health` on the runner includes whether the Codex CLI is available, the configured secrets directory, and the runner version. `/system/runner-health` is protected by Sandpilot auth and proxies that health response through the API. Workspace lifecycle RPC routes create Docker volumes and containers from the workspace image, then start, stop, and inspect those containers. If a workspace is created with a valid HTTP(S) or Git SSH repo URL, the runner clones it into `/workspace` and stores the detected default branch. Terminal startup remains a typed stub.

@@ -40,6 +40,7 @@ const createMemoryStores = () => {
     }
   ];
   const workspaces: WorkspaceRecord[] = [];
+  const systemEvents: Array<{ data: string; workspaceId: string }> = [];
 
   const workspaceStore: WorkspaceStore = {
     async create(input) {
@@ -76,12 +77,19 @@ const createMemoryStores = () => {
       workspace.status = "ERROR";
       return workspace;
     },
+    async recordSystemEvent(workspaceId, data) {
+      systemEvents.push({
+        data,
+        workspaceId
+      });
+    },
     async updateAfterCreate(workspaceId, data) {
       const workspace = workspaces.find((item) => item.id === workspaceId);
       if (!workspace) {
         throw new Error("Workspace not found");
       }
       workspace.containerId = data.containerId;
+      workspace.defaultBranch = data.defaultBranch;
       workspace.volumeName = data.volumeName;
       workspace.status = data.status;
       workspace.updatedAt = new Date();
@@ -100,6 +108,7 @@ const createMemoryStores = () => {
 
   return {
     workspaceStore,
+    systemEvents,
     workspaces,
     userStore: {
       async createUser(): Promise<AuthUserRecord> {
@@ -124,6 +133,7 @@ const runnerClient: RunnerClient = {
   async createWorkspace(request) {
     return {
       containerId: `container_${request.workspaceId}`,
+      defaultBranch: request.repoUrl ? "main" : null,
       status: "RUNNING",
       volumeName: `sandpilot_vol_${request.workspaceId}`,
       workspaceId: request.workspaceId
@@ -188,7 +198,23 @@ test("authenticated users can create and list their own workspaces", async () =>
   assert.equal(createResponse.statusCode, 201);
   assert.equal(createResponse.json().workspace.name, "Sandpilot Core");
   assert.equal(createResponse.json().workspace.status, "RUNNING");
+  assert.equal(createResponse.json().workspace.defaultBranch, "main");
   assert.equal(memory.workspaces[0]?.containerId, "container_workspace_1");
+  assert.equal(memory.workspaces[0]?.defaultBranch, "main");
+  assert.deepEqual(memory.systemEvents, [
+    {
+      data: "Workspace container created",
+      workspaceId: "workspace_1"
+    },
+    {
+      data: "Repository cloned into /workspace",
+      workspaceId: "workspace_1"
+    },
+    {
+      data: "Detected default branch: main",
+      workspaceId: "workspace_1"
+    }
+  ]);
 
   const listResponse = await server.inject({
     method: "GET",
@@ -235,6 +261,45 @@ test("workspace access is scoped to the current user", async () => {
 
   assert.equal(response.statusCode, 404);
   assert.equal(memory.workspaces[0]?.status, "RUNNING");
+
+  await server.close();
+});
+
+test("workspace creation rejects dangerous repository URLs before calling runner", async () => {
+  const memory = createMemoryStores();
+  let runnerCalled = false;
+  const rejectingRunnerClient: RunnerClient = {
+    async createWorkspace() {
+      runnerCalled = true;
+      throw new Error("Runner should not be called");
+    },
+    async getHealth() {
+      throw new Error("Runner health is not used in workspace tests");
+    }
+  };
+  const server = await createApiServer({
+    config,
+    runnerClient: rejectingRunnerClient,
+    userStore: memory.userStore,
+    workspaceStore: memory.workspaceStore
+  });
+
+  const response = await server.inject({
+    method: "POST",
+    url: "/workspaces",
+    headers: {
+      cookie: await authCookieFor("user_1")
+    },
+    payload: {
+      name: "Bad repo",
+      repoUrl: "https://github.com/example/repo.git;rm -rf /"
+    }
+  });
+
+  assert.equal(response.statusCode, 400);
+  assert.equal(response.json().error, "Repository URL is not allowed");
+  assert.equal(runnerCalled, false);
+  assert.equal(memory.workspaces.length, 0);
 
   await server.close();
 });

@@ -59,6 +59,22 @@ Workspace IDs are validated before they are used in Docker names. The runner tal
 
 The API owns database state and user scoping. The runner owns Docker operations. Creating a workspace starts the container immediately, while start, stop, and inspect operate on the stored container ID.
 
+## Repository Clone
+
+If a workspace has a repository URL, the runner validates the URL and then runs this command inside the workspace container:
+
+```bash
+git clone <repoUrl> .
+```
+
+The command is executed as an argv array, not through a shell. Local file paths and injection-shaped values are rejected before the runner calls Git. The runner checks that `/workspace` is empty before cloning, then detects the branch with:
+
+```bash
+git branch --show-current
+```
+
+The API stores the detected branch on the `Workspace.defaultBranch` field and records simple system terminal events for container creation, repository clone, and branch detection.
+
 ## Smoke Test
 
 After building, verify the image manually:
@@ -76,4 +92,4 @@ Expected user output is `agent`.
 
 ## Future Work
 
-Future runner work will exec commands into these containers, stream terminal output, inspect files, expose preview ports, clone repositories, and manage coding-agent sessions.
+Future runner work will exec agent commands into these containers, stream terminal output live, inspect files, expose preview ports, and manage coding-agent sessions.

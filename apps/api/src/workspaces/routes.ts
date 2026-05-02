@@ -4,6 +4,7 @@ import type {
   WorkspaceResponse,
   WorkspacesResponse
 } from "@sandpilot/shared";
+import { validateWorkspaceRepoUrl } from "@sandpilot/shared";
 import { createAuthMiddleware } from "../auth/routes.js";
 import type { AuthUserStore } from "../auth/types.js";
 import type { RunnerClient } from "../runner/client.js";
@@ -84,6 +85,17 @@ const parseCreateWorkspaceBody = (
   }
 
   const repoUrl = typeof input.repoUrl === "string" ? input.repoUrl.trim() : "";
+
+  if (repoUrl.length > 0) {
+    const parsedRepoUrl = validateWorkspaceRepoUrl(repoUrl);
+
+    if (!parsedRepoUrl.ok) {
+      return {
+        ok: false,
+        error: parsedRepoUrl.error
+      };
+    }
+  }
 
   return {
     ok: true,
@@ -178,9 +190,28 @@ export const registerWorkspaceRoutes = async (
 
       const updated = await options.workspaceStore.updateAfterCreate(workspace.id, {
         containerId: runnerResponse.containerId,
+        defaultBranch: runnerResponse.defaultBranch,
         status: runnerResponse.status,
         volumeName: runnerResponse.volumeName
       });
+      await options.workspaceStore.recordSystemEvent(
+        workspace.id,
+        "Workspace container created"
+      );
+
+      if (workspace.repoUrl) {
+        await options.workspaceStore.recordSystemEvent(
+          workspace.id,
+          "Repository cloned into /workspace"
+        );
+      }
+
+      if (runnerResponse.defaultBranch) {
+        await options.workspaceStore.recordSystemEvent(
+          workspace.id,
+          `Detected default branch: ${runnerResponse.defaultBranch}`
+        );
+      }
 
       return reply.code(201).send({
         workspace: toWorkspaceCard(updated)

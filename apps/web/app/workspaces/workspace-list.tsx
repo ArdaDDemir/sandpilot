@@ -2,6 +2,7 @@
 
 import type { FormEvent } from "react";
 import { useState } from "react";
+import Link from "next/link";
 import type { WorkspaceCard, WorkspaceResponse } from "@sandpilot/shared";
 
 type WorkspaceListProps = {
@@ -122,8 +123,8 @@ export function WorkspaceList({ initialWorkspaces }: WorkspaceListProps) {
           Repository URL
           <input
             onChange={(event) => setRepoUrl(event.target.value)}
-            placeholder="Optional"
-            type="url"
+            placeholder="https://github.com/org/repo.git or git@github.com:org/repo.git"
+            type="text"
             value={repoUrl}
           />
         </label>
@@ -158,10 +159,14 @@ export function WorkspaceList({ initialWorkspaces }: WorkspaceListProps) {
                   </span>
                 </div>
                 <div className="workspace-meta">
+                  <span>{workspace.defaultBranch ?? "Branch not detected"}</span>
                   <span>{workspace.containerId ?? "Container pending"}</span>
                   <span>{workspace.volumeName ?? "Volume pending"}</span>
                 </div>
                 <div className="provider-actions">
+                  <Link className="text-button" href={`/workspaces/${workspace.id}`}>
+                    Details
+                  </Link>
                   {canStart ? (
                     <button
                       disabled={isPending}

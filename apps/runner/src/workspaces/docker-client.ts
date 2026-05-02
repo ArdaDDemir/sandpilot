@@ -1,8 +1,14 @@
 import Docker from "dockerode";
+import { PassThrough } from "node:stream";
 import type { WorkspaceStatus } from "@sandpilot/shared";
+import { parseGitBranchName } from "@sandpilot/shared";
 import type { WorkspaceDockerNames } from "./docker-names.js";
 
 export type DockerWorkspaceClient = {
+  cloneRepository(input: {
+    containerId: string;
+    repoUrl: string;
+  }): Promise<void>;
   createWorkspaceContainer(input: {
     image: string;
     names: WorkspaceDockerNames;
@@ -11,7 +17,9 @@ export type DockerWorkspaceClient = {
     containerId: string;
     volumeName: string;
   }>;
+  detectCurrentBranch(containerId: string): Promise<string | null>;
   inspectContainer(containerId: string): Promise<WorkspaceStatus>;
+  isWorkspaceEmpty(containerId: string): Promise<boolean>;
   startContainer(containerId: string): Promise<void>;
   stopContainer(containerId: string): Promise<void>;
 };
@@ -35,7 +43,63 @@ const mapContainerStatus = (inspect: Docker.ContainerInspectInfo): WorkspaceStat
 export const createDockerWorkspaceClient = (
   docker = new Docker()
 ): DockerWorkspaceClient => {
+  const runContainerCommand = async (
+    containerId: string,
+    command: string[]
+  ): Promise<{
+    exitCode: number;
+    stdout: string;
+    stderr: string;
+  }> => {
+    const container = docker.getContainer(containerId);
+    const exec = await container.exec({
+      AttachStderr: true,
+      AttachStdout: true,
+      Cmd: command,
+      Tty: false,
+      User: "agent",
+      WorkingDir: "/workspace"
+    });
+    const stream = await exec.start({
+      Detach: false,
+      Tty: false
+    });
+    const stdout = new PassThrough();
+    const stderr = new PassThrough();
+    const stdoutChunks: Buffer[] = [];
+    const stderrChunks: Buffer[] = [];
+
+    stdout.on("data", (chunk: Buffer) => stdoutChunks.push(chunk));
+    stderr.on("data", (chunk: Buffer) => stderrChunks.push(chunk));
+    docker.modem.demuxStream(stream, stdout, stderr);
+
+    await new Promise<void>((resolve, reject) => {
+      stream.on("end", resolve);
+      stream.on("error", reject);
+    });
+
+    const inspect = await exec.inspect();
+
+    return {
+      exitCode: inspect.ExitCode ?? 1,
+      stdout: Buffer.concat(stdoutChunks).toString("utf8"),
+      stderr: Buffer.concat(stderrChunks).toString("utf8")
+    };
+  };
+
   return {
+    async cloneRepository({ containerId, repoUrl }) {
+      const result = await runContainerCommand(containerId, [
+        "git",
+        "clone",
+        repoUrl,
+        "."
+      ]);
+
+      if (result.exitCode !== 0) {
+        throw new Error("git clone failed");
+      }
+    },
     async createWorkspaceContainer({ image, names, workspaceId }) {
       await docker.createVolume({
         Labels: {
@@ -74,9 +138,40 @@ export const createDockerWorkspaceClient = (
         volumeName: names.volumeName
       };
     },
+    async detectCurrentBranch(containerId) {
+      const result = await runContainerCommand(containerId, [
+        "git",
+        "branch",
+        "--show-current"
+      ]);
+
+      if (result.exitCode !== 0) {
+        return null;
+      }
+
+      return parseGitBranchName(result.stdout);
+    },
     async inspectContainer(containerId) {
       const inspect = await docker.getContainer(containerId).inspect();
       return mapContainerStatus(inspect);
+    },
+    async isWorkspaceEmpty(containerId) {
+      const result = await runContainerCommand(containerId, [
+        "find",
+        "/workspace",
+        "-mindepth",
+        "1",
+        "-maxdepth",
+        "1",
+        "-print",
+        "-quit"
+      ]);
+
+      if (result.exitCode !== 0) {
+        throw new Error("Unable to inspect /workspace");
+      }
+
+      return result.stdout.trim().length === 0;
     },
     async startContainer(containerId) {
       await docker.getContainer(containerId).start();
@@ -86,4 +181,3 @@ export const createDockerWorkspaceClient = (
     }
   };
 };
-
