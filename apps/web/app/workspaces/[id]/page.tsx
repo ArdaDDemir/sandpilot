@@ -3,6 +3,7 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import type { WorkspaceResponse } from "@sandpilot/shared";
 import { LogoutButton } from "../../logout-button";
+import { DeleteWorkspaceButton } from "./delete-workspace-button";
 import { WorkspaceTabs } from "./workspace-tabs";
 
 export const dynamic = "force-dynamic";
@@ -53,6 +54,10 @@ export default async function WorkspaceDetailPage({
           <Link className="text-button" href="/workspaces">
             Workspaces
           </Link>
+          <DeleteWorkspaceButton
+            workspaceId={workspace.id}
+            workspaceName={workspace.name}
+          />
           <LogoutButton />
         </div>
       </section>

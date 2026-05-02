@@ -2,6 +2,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import WebSocket from "ws";
 import type {
   TerminalServerMessage,
+  WorkspaceDeleteApiResponse,
   WorkspaceCard,
   WorkspaceExecResponse,
   WorkspaceResponse,
@@ -124,6 +125,14 @@ const sendRunnerError = (
   reply.code(502).send({
     error
   });
+};
+
+const statusForDeleteRunnerError = (code: string) => {
+  if (code === "INVALID_WORKSPACE_ID") {
+    return 400;
+  }
+
+  return 502;
 };
 
 const statusForExecRunnerError = (code: string) => {
@@ -288,6 +297,70 @@ export const registerWorkspaceRoutes = async (
 
       return {
         workspace: toWorkspaceCard(workspace)
+      };
+    }
+  );
+
+  server.delete<{ Params: { id: string }; Querystring: { force?: string } }>(
+    "/workspaces/:id",
+    {
+      preHandler: authenticate
+    },
+    async (
+      request,
+      reply
+    ): Promise<WorkspaceDeleteApiResponse | undefined> => {
+      const userId = currentUserId(request, reply);
+
+      if (!userId) {
+        return undefined;
+      }
+
+      const workspace = await options.workspaceStore.findForUser(
+        userId,
+        request.params.id
+      );
+
+      if (!workspace) {
+        reply.code(404).send({
+          error: "Workspace not found"
+        });
+        return undefined;
+      }
+
+      if (!options.runnerClient.deleteWorkspace) {
+        sendRunnerError(reply, {
+          code: "RUNNER_UNAVAILABLE",
+          message: "Runner workspace delete RPC is not configured"
+        });
+        return undefined;
+      }
+
+      const runnerResponse = await options.runnerClient.deleteWorkspace({
+        removeVolume: true,
+        volumeName: workspace.volumeName,
+        workspaceId: workspace.id
+      });
+
+      if ("error" in runnerResponse) {
+        reply.code(statusForDeleteRunnerError(runnerResponse.error.code)).send({
+          error: runnerResponse.error
+        });
+        return undefined;
+      }
+
+      const deleted = await options.workspaceStore.delete(workspace.id);
+
+      if (!deleted) {
+        reply.code(404).send({
+          error: "Workspace not found"
+        });
+        return undefined;
+      }
+
+      return {
+        cleanup: runnerResponse,
+        deleted: true
       };
     }
   );

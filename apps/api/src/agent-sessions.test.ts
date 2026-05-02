@@ -89,6 +89,9 @@ const createMemory = () => {
     async create() {
       throw new Error("not used");
     },
+    async delete() {
+      throw new Error("not used");
+    },
     async findForUser(userId, workspaceId) {
       return (
         workspaces.find(

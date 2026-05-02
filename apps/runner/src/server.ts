@@ -37,6 +37,8 @@ import type {
   WorkspaceGitStatusResponse,
   WorkspaceGitUnstageRequest,
   WorkspaceGitUnstageResponse,
+  WorkspaceDeleteRequest,
+  WorkspaceDeleteResponse,
   WorkspacePreviewProxyRequest,
   WorkspacePreviewProxyResponse,
   WorkspacePreviewVerifyRequest,
@@ -301,6 +303,26 @@ export const createRunnerServer = async (options: CreateRunnerServerOptions = {}
 
       return workspaceLifecycleService.startWorkspaceContainer(
         request.body.containerId
+      );
+    }
+  );
+
+  server.post<{ Body: WorkspaceDeleteRequest }>(
+    "/rpc/workspaces/delete",
+    async (request): Promise<RpcResult<WorkspaceDeleteResponse>> => {
+      request.log.info(
+        {
+          removeVolume: request.body.removeVolume ?? true,
+          rpc: "workspaces.delete",
+          workspaceId: request.body.workspaceId
+        },
+        "runner workspace delete requested"
+      );
+
+      return workspaceLifecycleService.deleteWorkspace(
+        request.body.workspaceId,
+        request.body.volumeName,
+        request.body.removeVolume ?? true
       );
     }
   );

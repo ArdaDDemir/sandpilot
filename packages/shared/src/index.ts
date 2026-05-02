@@ -71,6 +71,7 @@ export type RpcErrorCode =
   | "CODEX_CREDENTIAL_MOUNT_MISSING"
   | "CODEX_CREDENTIALS_NOT_FOUND"
   | "DOCKER_OPERATION_FAILED"
+  | "WORKSPACE_DELETE_FAILED"
   | "GIT_CLONE_FAILED"
   | "AGENT_SESSION_ALREADY_RUNNING"
   | "AGENT_SESSION_START_FAILED"
@@ -196,6 +197,22 @@ export type WorkspaceCreateResponse = {
 
 export type WorkspaceLifecycleRequest = {
   containerId: string;
+};
+
+export type WorkspaceDeleteRequest = {
+  removeVolume?: boolean;
+  volumeName?: string | null;
+  workspaceId: string;
+};
+
+export type WorkspaceDeleteResponse = {
+  containerRemoved: boolean;
+  volumeRemoved: boolean;
+};
+
+export type WorkspaceDeleteApiResponse = {
+  deleted: true;
+  cleanup: WorkspaceDeleteResponse;
 };
 
 export type WorkspaceStatus =

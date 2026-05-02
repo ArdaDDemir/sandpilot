@@ -53,6 +53,9 @@ const createDefaultWorkspaceStore = (): WorkspaceStore => {
     async create() {
       throw new Error("Workspace store is not configured");
     },
+    async delete() {
+      throw new Error("Workspace store is not configured");
+    },
     async findForUser() {
       throw new Error("Workspace store is not configured");
     },

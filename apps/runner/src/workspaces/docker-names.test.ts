@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   createWorkspaceDockerNames,
+  isSandpilotWorkspaceContainerName,
+  isSandpilotWorkspaceVolumeName,
   validateWorkspaceId
 } from "./docker-names.js";
 
@@ -20,3 +22,11 @@ test("workspace ID validation rejects traversal and Docker-name unsafe values", 
   }
 });
 
+test("workspace Docker delete guards only allow Sandpilot-owned names", () => {
+  assert.equal(isSandpilotWorkspaceContainerName("sandpilot_ws_workspace_1"), true);
+  assert.equal(isSandpilotWorkspaceContainerName("redis"), false);
+  assert.equal(isSandpilotWorkspaceContainerName("../sandpilot_ws_bad"), false);
+  assert.equal(isSandpilotWorkspaceVolumeName("sandpilot_vol_workspace_1"), true);
+  assert.equal(isSandpilotWorkspaceVolumeName("postgres-data"), false);
+  assert.equal(isSandpilotWorkspaceVolumeName("sandpilot_ws_workspace_1"), false);
+});

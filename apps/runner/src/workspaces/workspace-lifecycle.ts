@@ -1,5 +1,6 @@
 import type {
   WorkspaceCreateResponse,
+  WorkspaceDeleteResponse,
   WorkspaceInspectResponse,
   WorkspaceLifecycleResponse,
   RpcResult
@@ -16,6 +17,11 @@ export type WorkspaceLifecycleService = {
     userId: string,
     repoUrl?: string | null
   ): Promise<RpcResult<WorkspaceCreateResponse>>;
+  deleteWorkspace(
+    workspaceId: string,
+    volumeName: string | null | undefined,
+    removeVolume: boolean
+  ): Promise<RpcResult<WorkspaceDeleteResponse>>;
   inspectWorkspaceContainer(
     containerId: string
   ): Promise<RpcResult<WorkspaceInspectResponse>>;
@@ -44,6 +50,13 @@ export const createWorkspaceLifecycleService = ({
       code: "DOCKER_OPERATION_FAILED" as const,
       message:
         error instanceof Error ? error.message : "Docker workspace operation failed"
+    }
+  });
+  const toDeleteError = (error: unknown) => ({
+    error: {
+      code: "WORKSPACE_DELETE_FAILED" as const,
+      message:
+        error instanceof Error ? error.message : "Workspace cleanup failed"
     }
   });
 
@@ -127,6 +140,29 @@ export const createWorkspaceLifecycleService = ({
         };
       } catch (error) {
         return toDockerError(error);
+      }
+    },
+    async deleteWorkspace(workspaceId, volumeName, removeVolume) {
+      const validation = validateWorkspaceId(workspaceId);
+
+      if (!validation.ok) {
+        return {
+          error: {
+            code: "INVALID_WORKSPACE_ID",
+            message: validation.message
+          }
+        };
+      }
+
+      try {
+        const names = createWorkspaceDockerNames(workspaceId);
+        return await dockerClient.deleteWorkspace({
+          containerName: names.containerName,
+          removeVolume,
+          volumeName: volumeName ?? names.volumeName
+        });
+      } catch (error) {
+        return toDeleteError(error);
       }
     },
     async inspectWorkspaceContainer(containerId) {

@@ -15,6 +15,8 @@ import type {
   RpcResult,
   WorkspaceCreateRequest,
   WorkspaceCreateResponse,
+  WorkspaceDeleteRequest,
+  WorkspaceDeleteResponse,
   WorkspaceExecRequest,
   WorkspaceExecResponse,
   WorkspaceFileReadRequest,
@@ -61,6 +63,9 @@ export type RunnerClient = {
   createWorkspace?(
     request: WorkspaceCreateRequest
   ): Promise<RpcResult<WorkspaceCreateResponse>>;
+  deleteWorkspace?(
+    request: WorkspaceDeleteRequest
+  ): Promise<RpcResult<WorkspaceDeleteResponse>>;
   inspectWorkspace?(
     request: WorkspaceLifecycleRequest
   ): Promise<RpcResult<WorkspaceInspectResponse>>;
@@ -260,6 +265,9 @@ export const createRunnerClient = (runnerUrl: string): RunnerClient => {
     getDiagnostics,
     async createWorkspace(request) {
       return postJson<WorkspaceCreateResponse>("/rpc/workspaces/create", request);
+    },
+    async deleteWorkspace(request) {
+      return postJson<WorkspaceDeleteResponse>("/rpc/workspaces/delete", request);
     },
     getHealth,
     async inspectWorkspace(request) {

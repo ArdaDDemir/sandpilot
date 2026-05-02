@@ -54,6 +54,9 @@ test("workspace creation clones repo and returns detected branch", async () => {
         volumeName: "sandpilot_vol_workspace_1"
       };
     },
+    async deleteWorkspace() {
+      throw new Error("not used");
+    },
     async detectCurrentBranch() {
       calls.push("branch:container_1");
       return "main";
@@ -102,6 +105,9 @@ test("workspace creation rejects cloning into a non-empty workspace", async () =
         containerId: "container_1",
         volumeName: "sandpilot_vol_workspace_1"
       };
+    },
+    async deleteWorkspace() {
+      throw new Error("not used");
     },
     async detectCurrentBranch() {
       return null;

@@ -152,6 +152,17 @@ a {
   justify-content: flex-end;
 }
 
+.danger-action {
+  display: grid;
+  gap: 6px;
+}
+
+.danger-button {
+  border: 1px solid #b4382c;
+  background: #9d2b2b;
+  color: #fffdf8;
+}
+
 .auth-shell {
   display: grid;
   min-height: 100vh;

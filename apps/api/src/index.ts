@@ -275,6 +275,51 @@ const workspaceStore: WorkspaceStore = {
 
     return toWorkspaceRecord(workspace);
   },
+  async delete(workspaceId): Promise<WorkspaceRecord | null> {
+    const workspace = await prisma.workspace.findUnique({
+      where: {
+        id: workspaceId
+      }
+    });
+
+    if (!workspace) {
+      return null;
+    }
+
+    await prisma.$transaction(async (transaction) => {
+      await transaction.terminalEvent.deleteMany({
+        where: {
+          OR: [
+            {
+              workspaceId
+            },
+            {
+              agentSession: {
+                workspaceId
+              }
+            }
+          ]
+        }
+      });
+      await transaction.previewPort.deleteMany({
+        where: {
+          workspaceId
+        }
+      });
+      await transaction.agentSession.deleteMany({
+        where: {
+          workspaceId
+        }
+      });
+      await transaction.workspace.delete({
+        where: {
+          id: workspaceId
+        }
+      });
+    });
+
+    return toWorkspaceRecord(workspace);
+  },
   async findForUser(userId, workspaceId): Promise<WorkspaceRecord | null> {
     const workspace = await prisma.workspace.findFirst({
       where: {

@@ -67,6 +67,15 @@ const createMemoryStores = () => {
         ) ?? null
       );
     },
+    async delete(workspaceId) {
+      const index = workspaces.findIndex((workspace) => workspace.id === workspaceId);
+
+      if (index === -1) {
+        return null;
+      }
+
+      return workspaces.splice(index, 1)[0] ?? null;
+    },
     async listForUser(userId) {
       return workspaces.filter((workspace) => workspace.userId === userId);
     },
@@ -158,6 +167,12 @@ const runnerClient: RunnerClient = {
       exitCode: 0,
       stderr: "",
       stdout: `ran ${request.argv.join(" ")} in ${request.containerId}`
+    };
+  },
+  async deleteWorkspace() {
+    return {
+      containerRemoved: true,
+      volumeRemoved: true
     };
   }
 };
@@ -269,6 +284,121 @@ test("workspace access is scoped to the current user", async () => {
 
   assert.equal(response.statusCode, 404);
   assert.equal(memory.workspaces[0]?.status, "RUNNING");
+
+  const deleteResponse = await server.inject({
+    method: "DELETE",
+    url: "/workspaces/workspace_1",
+    headers: {
+      cookie: await authCookieFor("user_1")
+    }
+  });
+
+  assert.equal(deleteResponse.statusCode, 404);
+  assert.equal(memory.workspaces.length, 1);
+
+  await server.close();
+});
+
+test("authenticated users can delete their own workspace and remove it from the store", async () => {
+  const memory = createMemoryStores();
+  memory.workspaces.push({
+    id: "workspace_1",
+    userId: "user_1",
+    name: "Owned workspace",
+    repoUrl: null,
+    defaultBranch: null,
+    containerId: "container_1",
+    volumeName: "sandpilot_vol_workspace_1",
+    status: "RUNNING",
+    createdAt: new Date(),
+    updatedAt: new Date()
+  });
+  let runnerPayload: unknown = null;
+  const deleteRunnerClient: RunnerClient = {
+    ...runnerClient,
+    async deleteWorkspace(request) {
+      runnerPayload = request;
+      return {
+        containerRemoved: true,
+        volumeRemoved: true
+      };
+    }
+  };
+  const server = await createApiServer({
+    config,
+    runnerClient: deleteRunnerClient,
+    userStore: memory.userStore,
+    workspaceStore: memory.workspaceStore
+  });
+
+  const response = await server.inject({
+    method: "DELETE",
+    url: "/workspaces/workspace_1",
+    headers: {
+      cookie: await authCookieFor("user_1")
+    }
+  });
+
+  assert.equal(response.statusCode, 200);
+  assert.deepEqual(response.json(), {
+    deleted: true,
+    cleanup: {
+      containerRemoved: true,
+      volumeRemoved: true
+    }
+  });
+  assert.deepEqual(runnerPayload, {
+    removeVolume: true,
+    volumeName: "sandpilot_vol_workspace_1",
+    workspaceId: "workspace_1"
+  });
+  assert.equal(memory.workspaces.length, 0);
+
+  await server.close();
+});
+
+test("workspace delete returns typed cleanup errors and keeps the database row", async () => {
+  const memory = createMemoryStores();
+  memory.workspaces.push({
+    id: "workspace_1",
+    userId: "user_1",
+    name: "Owned workspace",
+    repoUrl: null,
+    defaultBranch: null,
+    containerId: "container_1",
+    volumeName: "sandpilot_vol_workspace_1",
+    status: "RUNNING",
+    createdAt: new Date(),
+    updatedAt: new Date()
+  });
+  const server = await createApiServer({
+    config,
+    runnerClient: {
+      ...runnerClient,
+      async deleteWorkspace() {
+        return {
+          error: {
+            code: "WORKSPACE_DELETE_FAILED",
+            message: "Volume removal failed"
+          }
+        };
+      }
+    },
+    userStore: memory.userStore,
+    workspaceStore: memory.workspaceStore
+  });
+
+  const response = await server.inject({
+    method: "DELETE",
+    url: "/workspaces/workspace_1",
+    headers: {
+      cookie: await authCookieFor("user_1")
+    }
+  });
+
+  assert.equal(response.statusCode, 502);
+  assert.equal(response.json().error.code, "WORKSPACE_DELETE_FAILED");
+  assert.equal(memory.workspaces.length, 1);
 
   await server.close();
 });

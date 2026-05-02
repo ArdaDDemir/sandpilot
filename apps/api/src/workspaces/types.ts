@@ -21,6 +21,7 @@ export type CreateWorkspaceInput = {
 
 export type WorkspaceStore = {
   create(input: CreateWorkspaceInput): Promise<WorkspaceRecord>;
+  delete(workspaceId: string): Promise<WorkspaceRecord | null>;
   findForUser(userId: string, workspaceId: string): Promise<WorkspaceRecord | null>;
   listForUser(userId: string): Promise<WorkspaceRecord[]>;
   markError(workspaceId: string): Promise<WorkspaceRecord>;

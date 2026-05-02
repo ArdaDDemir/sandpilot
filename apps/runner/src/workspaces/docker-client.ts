@@ -2,7 +2,11 @@ import Docker from "dockerode";
 import { PassThrough } from "node:stream";
 import type { WorkspaceStatus } from "@sandpilot/shared";
 import { parseGitBranchName } from "@sandpilot/shared";
-import type { WorkspaceDockerNames } from "./docker-names.js";
+import {
+  isSandpilotWorkspaceContainerName,
+  isSandpilotWorkspaceVolumeName,
+  type WorkspaceDockerNames
+} from "./docker-names.js";
 
 export type DockerWorkspaceClient = {
   cloneRepository(input: {
@@ -17,6 +21,14 @@ export type DockerWorkspaceClient = {
   }): Promise<{
     containerId: string;
     volumeName: string;
+  }>;
+  deleteWorkspace(input: {
+    containerName: string;
+    removeVolume: boolean;
+    volumeName: string | null;
+  }): Promise<{
+    containerRemoved: boolean;
+    volumeRemoved: boolean;
   }>;
   detectCurrentBranch(containerId: string): Promise<string | null>;
   inspectContainer(containerId: string): Promise<WorkspaceStatus>;
@@ -148,6 +160,62 @@ export const createDockerWorkspaceClient = (
       return {
         containerId: container.id,
         volumeName: names.volumeName
+      };
+    },
+    async deleteWorkspace({ containerName, removeVolume, volumeName }) {
+      if (!isSandpilotWorkspaceContainerName(containerName)) {
+        throw new Error("Refusing to remove a non-Sandpilot workspace container");
+      }
+
+      if (
+        removeVolume &&
+        volumeName &&
+        !isSandpilotWorkspaceVolumeName(volumeName)
+      ) {
+        throw new Error("Refusing to remove a non-Sandpilot workspace volume");
+      }
+
+      let containerRemoved = false;
+      let volumeRemoved = false;
+      const container = docker.getContainer(containerName);
+
+      try {
+        const inspect = await container.inspect();
+
+        if (inspect.State?.Running) {
+          await container.stop();
+        }
+
+        await container.remove({
+          force: true
+        });
+        containerRemoved = true;
+      } catch (error) {
+        const statusCode = (error as { statusCode?: number }).statusCode;
+
+        if (statusCode !== 404) {
+          throw error;
+        }
+      }
+
+      if (removeVolume && volumeName) {
+        const volume = docker.getVolume(volumeName);
+
+        try {
+          await volume.remove();
+          volumeRemoved = true;
+        } catch (error) {
+          const statusCode = (error as { statusCode?: number }).statusCode;
+
+          if (statusCode !== 404) {
+            throw error;
+          }
+        }
+      }
+
+      return {
+        containerRemoved,
+        volumeRemoved
       };
     },
     async detectCurrentBranch(containerId) {

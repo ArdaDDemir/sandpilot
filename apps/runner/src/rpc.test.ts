@@ -125,6 +125,12 @@ test("runner exposes typed codex auth and workspace RPC stubs", async () => {
           workspaceId
         };
       },
+      async deleteWorkspace() {
+        return {
+          containerRemoved: true,
+          volumeRemoved: true
+        };
+      },
       async inspectWorkspaceContainer(containerId) {
         return {
           containerId,
@@ -222,6 +228,21 @@ test("runner exposes typed codex auth and workspace RPC stubs", async () => {
   });
   assert.equal(inspect.statusCode, 200);
   assert.equal(inspect.json().status, "RUNNING");
+
+  const deleted = await server.inject({
+    method: "POST",
+    url: "/rpc/workspaces/delete",
+    payload: {
+      removeVolume: true,
+      volumeName: "sandpilot_vol_workspace_1",
+      workspaceId: "workspace_1"
+    }
+  });
+  assert.equal(deleted.statusCode, 200);
+  assert.deepEqual(deleted.json(), {
+    containerRemoved: true,
+    volumeRemoved: true
+  });
 
   const terminal = await server.inject({
     method: "POST",

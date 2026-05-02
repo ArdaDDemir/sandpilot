@@ -1,4 +1,6 @@
 const safeWorkspaceIdPattern = /^[A-Za-z0-9_-]{1,80}$/;
+const sandpilotWorkspaceContainerPattern = /^sandpilot_ws_[A-Za-z0-9_-]{1,80}$/;
+const sandpilotWorkspaceVolumePattern = /^sandpilot_vol_[A-Za-z0-9_-]{1,80}$/;
 
 export type WorkspaceDockerNames = {
   containerName: string;
@@ -35,3 +37,10 @@ export const createWorkspaceDockerNames = (
   };
 };
 
+export const isSandpilotWorkspaceContainerName = (value: string) => {
+  return sandpilotWorkspaceContainerPattern.test(value);
+};
+
+export const isSandpilotWorkspaceVolumeName = (value: string) => {
+  return sandpilotWorkspaceVolumePattern.test(value);
+};
