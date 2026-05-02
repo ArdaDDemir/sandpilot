@@ -1,4 +1,6 @@
 export type RuntimeConfig = {
+  authSecret: string;
+  corsOrigin: string;
   databaseUrl: string;
   redisUrl: string;
   apiPort: number;
@@ -17,6 +19,11 @@ const readPort = (name: string, fallback: number): number => {
 
 export const getRuntimeConfig = (): RuntimeConfig => {
   return {
+    authSecret: readEnv(
+      "AUTH_SECRET",
+      "dev-only-change-this-secret-before-running-sandpilot"
+    ),
+    corsOrigin: readEnv("CORS_ORIGIN", "http://localhost:3000"),
     databaseUrl: readEnv(
       "DATABASE_URL",
       "postgresql://sandpilot:sandpilot@localhost:5432/sandpilot?schema=public"

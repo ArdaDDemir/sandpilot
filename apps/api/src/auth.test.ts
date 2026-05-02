@@ -1,0 +1,267 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import bcrypt from "bcrypt";
+import { createApiServer } from "./server.js";
+import type { AuthUserRecord } from "./auth/types.js";
+
+const config = {
+  apiPort: 4000,
+  authSecret: "test-secret-with-at-least-32-characters",
+  corsOrigin: "http://localhost:3000",
+  databaseUrl: "postgresql://example",
+  publicApiUrl: "http://localhost:4000",
+  redisUrl: "redis://localhost:6379",
+  runnerPort: 4001
+};
+
+const createMemoryStore = () => {
+  const users: AuthUserRecord[] = [];
+
+  return {
+    users,
+    store: {
+      async createUser(input: {
+        email: string;
+        name: string | null;
+        passwordHash: string;
+      }): Promise<AuthUserRecord> {
+        const now = new Date();
+        const user = {
+          id: `user_${users.length + 1}`,
+          email: input.email,
+          name: input.name,
+          passwordHash: input.passwordHash,
+          createdAt: now,
+          updatedAt: now
+        };
+        users.push(user);
+        return user;
+      },
+      async findUserByEmail(email: string): Promise<AuthUserRecord | null> {
+        return users.find((user) => user.email === email) ?? null;
+      },
+      async findUserById(id: string): Promise<AuthUserRecord | null> {
+        return users.find((user) => user.id === id) ?? null;
+      }
+    }
+  };
+};
+
+const sessionCookieFrom = (setCookie: string | string[] | undefined) => {
+  const cookies = Array.isArray(setCookie) ? setCookie : [setCookie ?? ""];
+  const sessionCookie = cookies.find((cookie) =>
+    cookie.startsWith("sandpilot_session=")
+  );
+
+  assert.ok(sessionCookie, "expected sandpilot_session cookie");
+  assert.match(sessionCookie, /HttpOnly/i);
+
+  return sessionCookie.split(";")[0];
+};
+
+test("register creates a user with a hashed password and returns a session cookie", async () => {
+  const memory = createMemoryStore();
+  const server = await createApiServer({
+    config,
+    userStore: memory.store
+  });
+
+  const response = await server.inject({
+    method: "POST",
+    url: "/auth/register",
+    payload: {
+      email: "Admin@Sandpilot.Local",
+      password: "correct horse battery staple",
+      name: "Admin"
+    }
+  });
+
+  assert.equal(response.statusCode, 201);
+  assert.equal(response.json().user.email, "admin@sandpilot.local");
+  assert.notEqual(memory.users[0]?.passwordHash, "correct horse battery staple");
+  assert.equal(
+    await bcrypt.compare(
+      "correct horse battery staple",
+      memory.users[0]?.passwordHash ?? ""
+    ),
+    true
+  );
+  sessionCookieFrom(response.headers["set-cookie"]);
+
+  await server.close();
+});
+
+test("register rejects duplicate email addresses", async () => {
+  const memory = createMemoryStore();
+  const server = await createApiServer({
+    config,
+    userStore: memory.store
+  });
+
+  const payload = {
+    email: "admin@sandpilot.local",
+    password: "correct horse battery staple"
+  };
+
+  assert.equal(
+    (
+      await server.inject({
+        method: "POST",
+        url: "/auth/register",
+        payload
+      })
+    ).statusCode,
+    201
+  );
+
+  const duplicate = await server.inject({
+    method: "POST",
+    url: "/auth/register",
+    payload
+  });
+
+  assert.equal(duplicate.statusCode, 409);
+  assert.equal(duplicate.json().error, "Email is already registered");
+
+  await server.close();
+});
+
+test("login issues a cookie and me returns the current user", async () => {
+  const memory = createMemoryStore();
+  const passwordHash = await bcrypt.hash("correct horse battery staple", 12);
+  await memory.store.createUser({
+    email: "admin@sandpilot.local",
+    name: "Admin",
+    passwordHash
+  });
+
+  const server = await createApiServer({
+    config,
+    userStore: memory.store
+  });
+
+  const login = await server.inject({
+    method: "POST",
+    url: "/auth/login",
+    payload: {
+      email: "admin@sandpilot.local",
+      password: "correct horse battery staple"
+    }
+  });
+
+  assert.equal(login.statusCode, 200);
+  const cookie = sessionCookieFrom(login.headers["set-cookie"]);
+
+  const me = await server.inject({
+    method: "GET",
+    url: "/auth/me",
+    headers: {
+      cookie
+    }
+  });
+
+  assert.equal(me.statusCode, 200);
+  assert.equal(me.json().user.email, "admin@sandpilot.local");
+
+  await server.close();
+});
+
+test("login rejects bad credentials", async () => {
+  const memory = createMemoryStore();
+  const passwordHash = await bcrypt.hash("correct horse battery staple", 12);
+  await memory.store.createUser({
+    email: "admin@sandpilot.local",
+    name: "Admin",
+    passwordHash
+  });
+
+  const server = await createApiServer({
+    config,
+    userStore: memory.store
+  });
+
+  const response = await server.inject({
+    method: "POST",
+    url: "/auth/login",
+    payload: {
+      email: "admin@sandpilot.local",
+      password: "wrong password"
+    }
+  });
+
+  assert.equal(response.statusCode, 401);
+  assert.equal(response.json().error, "Invalid email or password");
+
+  await server.close();
+});
+
+test("me requires an authenticated request", async () => {
+  const memory = createMemoryStore();
+  const server = await createApiServer({
+    config,
+    userStore: memory.store
+  });
+
+  const response = await server.inject({
+    method: "GET",
+    url: "/auth/me"
+  });
+
+  assert.equal(response.statusCode, 401);
+  assert.equal(response.json().error, "Authentication required");
+
+  await server.close();
+});
+
+test("logout clears the session cookie", async () => {
+  const memory = createMemoryStore();
+  const server = await createApiServer({
+    config,
+    userStore: memory.store
+  });
+
+  const response = await server.inject({
+    method: "POST",
+    url: "/auth/logout"
+  });
+
+  assert.equal(response.statusCode, 200);
+  const setCookie = response.headers["set-cookie"];
+  const cookie = Array.isArray(setCookie) ? setCookie[0] : setCookie;
+  assert.match(cookie ?? "", /sandpilot_session=/);
+  assert.match(cookie ?? "", /Max-Age=0/i);
+
+  await server.close();
+});
+
+test("auth payloads require a valid email and password length", async () => {
+  const memory = createMemoryStore();
+  const server = await createApiServer({
+    config,
+    userStore: memory.store
+  });
+
+  const badEmail = await server.inject({
+    method: "POST",
+    url: "/auth/register",
+    payload: {
+      email: "not-an-email",
+      password: "correct horse battery staple"
+    }
+  });
+  assert.equal(badEmail.statusCode, 400);
+  assert.equal(badEmail.json().error, "Enter a valid email address");
+
+  const shortPassword = await server.inject({
+    method: "POST",
+    url: "/auth/login",
+    payload: {
+      email: "admin@sandpilot.local",
+      password: "short"
+    }
+  });
+  assert.equal(shortPassword.statusCode, 400);
+  assert.equal(shortPassword.json().error, "Password must be at least 8 characters");
+
+  await server.close();
+});

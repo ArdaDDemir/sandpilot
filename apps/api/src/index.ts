@@ -1,18 +1,35 @@
-import Fastify from "fastify";
 import { getRuntimeConfig } from "@sandpilot/config";
-import type { HealthResponse } from "@sandpilot/shared";
+import { prisma } from "@sandpilot/db";
+import { createApiServer } from "./server.js";
+import type { AuthUserRecord, AuthUserStore } from "./auth/types.js";
 
 const config = getRuntimeConfig();
 
-const server = Fastify({
-  logger: true
-});
+const userStore: AuthUserStore = {
+  async createUser(input): Promise<AuthUserRecord> {
+    return prisma.user.create({
+      data: input
+    });
+  },
+  async findUserByEmail(email): Promise<AuthUserRecord | null> {
+    return prisma.user.findUnique({
+      where: {
+        email
+      }
+    });
+  },
+  async findUserById(id): Promise<AuthUserRecord | null> {
+    return prisma.user.findUnique({
+      where: {
+        id
+      }
+    });
+  }
+};
 
-server.get("/health", async (): Promise<HealthResponse> => {
-  return {
-    status: "ok",
-    service: "api"
-  };
+const server = await createApiServer({
+  config,
+  userStore
 });
 
 try {

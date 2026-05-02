@@ -1,0 +1,19 @@
+import type { AuthUser } from "@sandpilot/shared";
+
+export type AuthUserRecord = AuthUser & {
+  passwordHash: string | null;
+  createdAt: Date;
+  updatedAt: Date;
+};
+
+export type CreateUserInput = {
+  email: string;
+  name: string | null;
+  passwordHash: string;
+};
+
+export type AuthUserStore = {
+  createUser(input: CreateUserInput): Promise<AuthUserRecord>;
+  findUserByEmail(email: string): Promise<AuthUserRecord | null>;
+  findUserById(id: string): Promise<AuthUserRecord | null>;
+};

@@ -46,6 +46,8 @@ Default local services:
 - Web dashboard: `http://localhost:3000`
 - API health: `http://localhost:4000/health`
 - Runner health: `http://localhost:4001/health`
+- Login: `http://localhost:3000/login`
+- Register: `http://localhost:3000/register`
 
 Useful checks:
 
@@ -74,3 +76,18 @@ The seed creates a test user:
 - Name: `Admin`
 
 The schema currently models users, provider accounts, encrypted provider credentials, workspaces, agent sessions, terminal events, and preview ports. It does not implement authentication or provider login flows yet.
+
+## Authentication
+
+Sandpilot v0 uses local email/password authentication.
+
+- `POST /auth/register`
+- `POST /auth/login`
+- `POST /auth/logout`
+- `GET /auth/me`
+
+Passwords are hashed with bcrypt before storage. Browser sessions use an HTTP-only `sandpilot_session` cookie containing a signed JWT. Set `AUTH_SECRET` in `.env` to a long random value before using Sandpilot outside local development.
+
+The dashboard at `/dashboard` is protected. Unauthenticated users are redirected to `/login`.
+
+Provider auth, Codex auth, and external OAuth flows are not implemented yet.
