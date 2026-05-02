@@ -13,6 +13,7 @@
     "db:seed": "pnpm --filter @sandpilot/db db:seed",
     "lint": "turbo run lint",
     "smoke:local": "node scripts/smoke-local.mjs",
+    "smoke:workspace": "tsx scripts/smoke-workspace.ts",
     "typecheck": "pnpm db:generate && turbo run typecheck",
     "workspace:image:build": "docker build -t sandpilot-workspace:local -f images/workspace/Dockerfile images/workspace"
   },
@@ -20,6 +21,7 @@
     "@eslint/js": "9.39.4",
     "dotenv-cli": "11.0.0",
     "eslint": "9.39.4",
+    "tsx": "4.21.0",
     "turbo": "2.9.7",
     "typescript": "5.9.3",
     "typescript-eslint": "8.59.1"

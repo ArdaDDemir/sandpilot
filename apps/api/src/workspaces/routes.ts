@@ -3,10 +3,14 @@ import WebSocket from "ws";
 import type {
   TerminalServerMessage,
   WorkspaceCard,
+  WorkspaceExecResponse,
   WorkspaceResponse,
   WorkspacesResponse
 } from "@sandpilot/shared";
-import { validateWorkspaceRepoUrl } from "@sandpilot/shared";
+import {
+  validateWorkspaceExecArgv,
+  validateWorkspaceRepoUrl
+} from "@sandpilot/shared";
 import { createAuthMiddleware } from "../auth/routes.js";
 import {
   getSessionCookie,
@@ -120,6 +124,36 @@ const sendRunnerError = (
   reply.code(502).send({
     error
   });
+};
+
+const statusForExecRunnerError = (code: string) => {
+  if (code === "WORKSPACE_EXEC_NOT_ALLOWED") {
+    return 400;
+  }
+
+  return 502;
+};
+
+const parseExecBody = (
+  body: unknown
+): { ok: true; argv: string[] } | { ok: false; error: string } => {
+  if (!body || typeof body !== "object") {
+    return {
+      ok: false,
+      error: "Command is not allowed"
+    };
+  }
+
+  const parsed = validateWorkspaceExecArgv((body as { argv?: unknown }).argv);
+
+  if (!parsed.ok) {
+    return parsed;
+  }
+
+  return {
+    argv: parsed.argv,
+    ok: true
+  };
 };
 
 export const registerWorkspaceRoutes = async (
@@ -336,6 +370,73 @@ export const registerWorkspaceRoutes = async (
       preHandler: authenticate
     },
     async (request, reply) => runLifecycleAction(request, reply, "stop")
+  );
+
+  server.post<{ Params: { id: string } }>(
+    "/workspaces/:id/exec",
+    {
+      preHandler: authenticate
+    },
+    async (request, reply): Promise<WorkspaceExecResponse | undefined> => {
+      const userId = currentUserId(request, reply);
+
+      if (!userId) {
+        return undefined;
+      }
+
+      const params = request.params as { id?: string };
+      const workspace = await options.workspaceStore.findForUser(
+        userId,
+        params.id ?? ""
+      );
+
+      if (!workspace) {
+        reply.code(404).send({
+          error: "Workspace not found"
+        });
+        return undefined;
+      }
+
+      if (!workspace.containerId) {
+        reply.code(409).send({
+          error: "Workspace container has not been created"
+        });
+        return undefined;
+      }
+
+      const parsed = parseExecBody(request.body);
+
+      if (!parsed.ok) {
+        reply.code(400).send({
+          error: parsed.error
+        });
+        return undefined;
+      }
+
+      if (!options.runnerClient.execWorkspaceCommand) {
+        reply.code(502).send({
+          error: {
+            code: "RUNNER_UNAVAILABLE",
+            message: "Runner workspace exec RPC is not configured"
+          }
+        });
+        return undefined;
+      }
+
+      const runnerResponse = await options.runnerClient.execWorkspaceCommand({
+        argv: parsed.argv,
+        containerId: workspace.containerId
+      });
+
+      if ("error" in runnerResponse) {
+        reply.code(statusForExecRunnerError(runnerResponse.error.code)).send({
+          error: runnerResponse.error
+        });
+        return undefined;
+      }
+
+      return runnerResponse;
+    }
   );
 
   server.get<{ Params: { id: string } }>(

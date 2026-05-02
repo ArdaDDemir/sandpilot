@@ -134,7 +134,11 @@ export class CodexAuthManager {
   }
 
   async isCodexCliAvailable() {
-    return this.codexCliAvailable();
+    try {
+      return await this.codexCliAvailable();
+    } catch {
+      return false;
+    }
   }
 
   async start(

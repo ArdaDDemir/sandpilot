@@ -13,6 +13,8 @@ import type {
   RpcResult,
   WorkspaceCreateRequest,
   WorkspaceCreateResponse,
+  WorkspaceExecRequest,
+  WorkspaceExecResponse,
   WorkspaceFileReadRequest,
   WorkspaceFileReadResponse,
   WorkspaceFilesListRequest,
@@ -73,6 +75,9 @@ export type RunnerClient = {
   writeWorkspaceFile?(
     request: WorkspaceFileWriteRequest
   ): Promise<RpcResult<WorkspaceFileWriteResponse>>;
+  execWorkspaceCommand?(
+    request: WorkspaceExecRequest
+  ): Promise<RpcResult<WorkspaceExecResponse>>;
   getWorkspaceGitStatus?(
     request: WorkspaceGitStatusRequest
   ): Promise<RpcResult<WorkspaceGitStatusResponse>>;
@@ -273,6 +278,9 @@ export const createRunnerClient = (runnerUrl: string): RunnerClient => {
         "/rpc/workspaces/files/write",
         request
       );
+    },
+    async execWorkspaceCommand(request) {
+      return postJson<WorkspaceExecResponse>("/rpc/workspaces/exec", request);
     },
     async getWorkspaceGitStatus(request) {
       return postJson<WorkspaceGitStatusResponse>(

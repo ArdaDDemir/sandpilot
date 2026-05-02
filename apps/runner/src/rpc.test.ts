@@ -49,6 +49,26 @@ test("runner exposes health", async () => {
   await server.close();
 });
 
+test("runner health treats Codex availability probe errors as unavailable", async () => {
+  const server = await createRunnerServer({
+    codexCliAvailable: async () => {
+      throw new Error("spawn EPERM");
+    },
+    runnerVersion: "test-version",
+    secretsRoot: "C:/sandpilot-test-secrets"
+  });
+
+  const response = await server.inject({
+    method: "GET",
+    url: "/health"
+  });
+
+  assert.equal(response.statusCode, 200);
+  assert.equal(response.json().codexCli.available, false);
+
+  await server.close();
+});
+
 test("runner exposes diagnostics", async () => {
   const server = await createRunnerServer({
     diagnosticsService: {
@@ -119,6 +139,15 @@ test("runner exposes typed codex auth and workspace RPC stubs", async () => {
       async stopWorkspaceContainer() {
         return {
           status: "STOPPED"
+        };
+      }
+    },
+    workspaceExecService: {
+      async execCommand(containerId, argv) {
+        return {
+          exitCode: 0,
+          stderr: "",
+          stdout: `ran ${argv.join(" ")} in ${containerId}`
         };
       }
     }
@@ -204,6 +233,21 @@ test("runner exposes typed codex auth and workspace RPC stubs", async () => {
   assert.equal(terminal.statusCode, 200);
   assert.equal(terminal.json().status, "STUBBED");
   assert.equal(terminal.json().terminalId, "stub-terminal");
+
+  const exec = await server.inject({
+    method: "POST",
+    url: "/rpc/workspaces/exec",
+    payload: {
+      argv: ["whoami"],
+      containerId: "container_1"
+    }
+  });
+  assert.equal(exec.statusCode, 200);
+  assert.deepEqual(exec.json(), {
+    exitCode: 0,
+    stderr: "",
+    stdout: "ran whoami in container_1"
+  });
 
   await server.close();
 });

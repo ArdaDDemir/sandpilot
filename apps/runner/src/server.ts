@@ -32,6 +32,8 @@ import type {
   WorkspacePreviewVerifyRequest,
   WorkspacePreviewVerifyResponse,
   WorkspaceCreateResponse,
+  WorkspaceExecRequest,
+  WorkspaceExecResponse,
   WorkspaceInspectResponse,
   WorkspaceLifecycleRequest,
   WorkspaceLifecycleResponse,
@@ -51,6 +53,7 @@ import {
 import { createDockerWorkspaceClient } from "./workspaces/docker-client.js";
 import { createDockerWorkspaceFileClient } from "./workspace-files/docker-file-client.js";
 import { createDockerWorkspaceGitClient } from "./workspace-git/docker-git-client.js";
+import { createDockerWorkspaceExecClient } from "./workspace-exec/docker-exec-client.js";
 import {
   createWorkspaceFileService,
   type WorkspaceFileService
@@ -59,6 +62,10 @@ import {
   createWorkspaceGitService,
   type WorkspaceGitService
 } from "./workspace-git/git-service.js";
+import {
+  createWorkspaceExecService,
+  type WorkspaceExecService
+} from "./workspace-exec/exec-service.js";
 import { createDockerWorkspacePreviewClient } from "./workspace-preview/docker-preview-client.js";
 import {
   createWorkspacePreviewService,
@@ -83,6 +90,7 @@ type CreateRunnerServerOptions = {
   workspaceLifecycleService?: WorkspaceLifecycleService;
   terminalService?: TerminalService;
   workspaceFileService?: WorkspaceFileService;
+  workspaceExecService?: WorkspaceExecService;
   workspaceGitService?: WorkspaceGitService;
   workspacePreviewService?: WorkspacePreviewService;
   diagnosticsService?: RunnerDiagnosticsService;
@@ -120,6 +128,11 @@ export const createRunnerServer = async (options: CreateRunnerServerOptions = {}
     options.workspaceFileService ??
     createWorkspaceFileService({
       dockerClient: createDockerWorkspaceFileClient()
+    });
+  const workspaceExecService =
+    options.workspaceExecService ??
+    createWorkspaceExecService({
+      dockerClient: createDockerWorkspaceExecClient()
     });
   const workspaceGitService =
     options.workspaceGitService ??
@@ -462,6 +475,25 @@ export const createRunnerServer = async (options: CreateRunnerServerOptions = {}
         request.body.containerId,
         request.body.path,
         request.body.content
+      );
+    }
+  );
+
+  server.post<{ Body: WorkspaceExecRequest }>(
+    "/rpc/workspaces/exec",
+    async (request): Promise<RpcResult<WorkspaceExecResponse>> => {
+      request.log.info(
+        {
+          argv0: request.body.argv[0],
+          containerId: request.body.containerId,
+          rpc: "workspaces.exec"
+        },
+        "runner workspace exec requested"
+      );
+
+      return workspaceExecService.execCommand(
+        request.body.containerId,
+        request.body.argv
       );
     }
   );

@@ -152,6 +152,13 @@ const runnerClient: RunnerClient = {
     return {
       status: "STOPPED"
     };
+  },
+  async execWorkspaceCommand(request) {
+    return {
+      exitCode: 0,
+      stderr: "",
+      stdout: `ran ${request.argv.join(" ")} in ${request.containerId}`
+    };
   }
 };
 
@@ -347,6 +354,122 @@ test("workspace start and stop persist status changes", async () => {
 
   assert.equal(stopResponse.statusCode, 200);
   assert.equal(stopResponse.json().workspace.status, "STOPPED");
+
+  await server.close();
+});
+
+test("workspace exec requires workspace ownership and proxies argv to runner", async () => {
+  const memory = createMemoryStores();
+  memory.workspaces.push({
+    id: "workspace_1",
+    userId: "user_1",
+    name: "Owned workspace",
+    repoUrl: null,
+    defaultBranch: null,
+    containerId: "container_1",
+    volumeName: "sandpilot_vol_workspace_1",
+    status: "RUNNING",
+    createdAt: new Date(),
+    updatedAt: new Date()
+  });
+  let runnerPayload: { argv: string[]; containerId: string } | null = null;
+  const execRunnerClient: RunnerClient = {
+    ...runnerClient,
+    async execWorkspaceCommand(request) {
+      runnerPayload = request;
+      return {
+        exitCode: 0,
+        stderr: "",
+        stdout: "agent\n"
+      };
+    }
+  };
+  const server = await createApiServer({
+    config,
+    runnerClient: execRunnerClient,
+    userStore: memory.userStore,
+    workspaceStore: memory.workspaceStore
+  });
+
+  const response = await server.inject({
+    method: "POST",
+    url: "/workspaces/workspace_1/exec",
+    headers: {
+      cookie: await authCookieFor("user_1")
+    },
+    payload: {
+      argv: ["whoami"]
+    }
+  });
+
+  assert.equal(response.statusCode, 200);
+  assert.deepEqual(response.json(), {
+    exitCode: 0,
+    stderr: "",
+    stdout: "agent\n"
+  });
+  assert.deepEqual(runnerPayload, {
+    argv: ["whoami"],
+    containerId: "container_1"
+  });
+
+  await server.close();
+});
+
+test("workspace exec rejects unauthenticated users, other owners, and bad argv", async () => {
+  const memory = createMemoryStores();
+  memory.workspaces.push({
+    id: "workspace_1",
+    userId: "user_2",
+    name: "Other workspace",
+    repoUrl: null,
+    defaultBranch: null,
+    containerId: "container_1",
+    volumeName: "sandpilot_vol_workspace_1",
+    status: "RUNNING",
+    createdAt: new Date(),
+    updatedAt: new Date()
+  });
+  const server = await createApiServer({
+    config,
+    runnerClient,
+    userStore: memory.userStore,
+    workspaceStore: memory.workspaceStore
+  });
+
+  const unauthenticated = await server.inject({
+    method: "POST",
+    url: "/workspaces/workspace_1/exec",
+    payload: {
+      argv: ["whoami"]
+    }
+  });
+  assert.equal(unauthenticated.statusCode, 401);
+
+  const otherOwner = await server.inject({
+    method: "POST",
+    url: "/workspaces/workspace_1/exec",
+    headers: {
+      cookie: await authCookieFor("user_1")
+    },
+    payload: {
+      argv: ["whoami"]
+    }
+  });
+  assert.equal(otherOwner.statusCode, 404);
+
+  const badArgv = await server.inject({
+    method: "POST",
+    url: "/workspaces/workspace_1/exec",
+    headers: {
+      cookie: await authCookieFor("user_2")
+    },
+    payload: {
+      argv: ["bash", "-lc", "cat /etc/passwd"]
+    }
+  });
+  assert.equal(badArgv.statusCode, 400);
+  assert.equal(badArgv.json().error, "Command is not allowed");
 
   await server.close();
 });

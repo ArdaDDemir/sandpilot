@@ -63,7 +63,14 @@ pnpm typecheck
 pnpm lint
 pnpm build
 pnpm smoke:local
+pnpm smoke:workspace
 ```
+
+`pnpm smoke:workspace` logs in through the API, creates a real Docker workspace,
+runs non-interactive tool checks inside the container, writes and commits a
+README, verifies Git status/diff plumbing, then stops the workspace. It does not
+require a browser or Codex auth. Live preview process startup is still a manual
+smoke-test step.
 
 ## Workspace Image
 
@@ -193,6 +200,7 @@ Runner routes:
 - `POST /rpc/workspaces/git/diff`
 - `POST /rpc/workspaces/preview/verify`
 - `POST /rpc/workspaces/preview/proxy`
+- `POST /rpc/workspaces/exec`
 
 API routes:
 
@@ -212,6 +220,7 @@ API routes:
 - `PUT /workspaces/:id/files/write`
 - `GET /workspaces/:id/git/status`
 - `GET /workspaces/:id/git/diff?path=`
+- `POST /workspaces/:id/exec`
 - `POST /workspaces/:id/preview-ports`
 - `GET /workspaces/:id/preview-ports`
 - `DELETE /workspaces/:id/preview-ports/:previewPortId`

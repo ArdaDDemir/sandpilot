@@ -79,6 +79,8 @@ export type RpcErrorCode =
   | "GIT_OPERATION_FAILED"
   | "INVALID_PREVIEW_PORT"
   | "PREVIEW_PROXY_FAILED"
+  | "WORKSPACE_EXEC_FAILED"
+  | "WORKSPACE_EXEC_NOT_ALLOWED"
   | "INVALID_REPO_URL"
   | "INVALID_WORKSPACE_ID"
   | "RPC_NOT_IMPLEMENTED"
@@ -204,6 +206,94 @@ export type WorkspaceLifecycleResponse = {
 
 export type WorkspaceInspectResponse = WorkspaceLifecycleResponse & {
   containerId: string;
+};
+
+export type WorkspaceExecRequest = {
+  containerId: string;
+  argv: string[];
+};
+
+export type WorkspaceExecResponse = {
+  stdout: string;
+  stderr: string;
+  exitCode: number;
+};
+
+const safeGitPathPattern = /^[A-Za-z0-9._~/-]+$/;
+
+export const validateWorkspaceExecArgv = (
+  value: unknown
+): { ok: true; argv: string[] } | { ok: false; error: string } => {
+  if (
+    !Array.isArray(value) ||
+    value.length < 1 ||
+    value.length > 12 ||
+    !value.every((item) => typeof item === "string" && item.length > 0)
+  ) {
+    return {
+      ok: false,
+      error: "Command is not allowed"
+    };
+  }
+
+  const argv = value.map((item) => item.trim());
+  const command = argv[0];
+
+  if (command === "whoami" && argv.length === 1) {
+    return { ok: true, argv };
+  }
+
+  if (command === "pwd" && argv.length === 1) {
+    return { ok: true, argv };
+  }
+
+  if (
+    (command === "python3" || command === "node") &&
+    argv.length === 2 &&
+    argv[1] === "--version"
+  ) {
+    return { ok: true, argv };
+  }
+
+  if (command === "git") {
+    const subcommand = argv[1];
+
+    if (argv.length === 2 && (subcommand === "--version" || subcommand === "init")) {
+      return { ok: true, argv };
+    }
+
+    if (
+      argv.length === 4 &&
+      subcommand === "config" &&
+      (argv[2] === "user.email" || argv[2] === "user.name") &&
+      !/[\r\n\0]/.test(argv[3] ?? "")
+    ) {
+      return { ok: true, argv };
+    }
+
+    if (
+      argv.length === 3 &&
+      subcommand === "add" &&
+      safeGitPathPattern.test(argv[2] ?? "") &&
+      !argv[2]?.includes("..")
+    ) {
+      return { ok: true, argv };
+    }
+
+    if (
+      argv.length === 4 &&
+      subcommand === "commit" &&
+      argv[2] === "-m" &&
+      !/[\r\n\0]/.test(argv[3] ?? "")
+    ) {
+      return { ok: true, argv };
+    }
+  }
+
+  return {
+    ok: false,
+    error: "Command is not allowed"
+  };
 };
 
 export type WorkspaceCard = {

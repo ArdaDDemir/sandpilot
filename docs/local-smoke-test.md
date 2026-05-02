@@ -129,3 +129,15 @@ pnpm smoke:local
 ```
 
 This runs typecheck, lint, API tests, runner tests, Prisma validation, and a Docker image existence check when Docker is available. If Docker is not available, the script prints a warning instead of failing the whole smoke check.
+
+To run the core workspace flow without a browser:
+
+```bash
+pnpm smoke:workspace
+```
+
+This logs in as the seeded user, creates a Docker workspace, runs `whoami`,
+`pwd`, `python3 --version`, `node --version`, and `git --version` inside the
+container, creates a small Git repo, verifies `README.md` appears modified in
+the Git status API, and stops the workspace. It skips starting the long-running
+preview server; use step 10 above for the manual preview check.
