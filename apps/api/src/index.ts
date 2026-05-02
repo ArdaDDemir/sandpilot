@@ -6,7 +6,8 @@ import type {
   ProviderAccountRecord,
   ProviderAccountStore
 } from "./providers/types.js";
-import type { AiProvider } from "@sandpilot/shared";
+import type { AiProvider, WorkspaceStatus } from "@sandpilot/shared";
+import type { WorkspaceRecord, WorkspaceStore } from "./workspaces/types.js";
 
 const config = getRuntimeConfig();
 
@@ -167,10 +168,107 @@ const providerStore: ProviderAccountStore = {
   }
 };
 
+const toWorkspaceRecord = (
+  workspace: Awaited<ReturnType<typeof prisma.workspace.findFirst>>
+): WorkspaceRecord => {
+  if (!workspace) {
+    throw new Error("Workspace was not found");
+  }
+
+  return {
+    id: workspace.id,
+    userId: workspace.userId,
+    name: workspace.name,
+    repoUrl: workspace.repoUrl,
+    defaultBranch: workspace.defaultBranch,
+    containerId: workspace.containerId,
+    volumeName: workspace.volumeName,
+    status: workspace.status as WorkspaceStatus,
+    createdAt: workspace.createdAt,
+    updatedAt: workspace.updatedAt
+  };
+};
+
+const workspaceStore: WorkspaceStore = {
+  async create(input): Promise<WorkspaceRecord> {
+    const workspace = await prisma.workspace.create({
+      data: {
+        name: input.name,
+        repoUrl: input.repoUrl,
+        status: "CREATING",
+        userId: input.userId
+      }
+    });
+
+    return toWorkspaceRecord(workspace);
+  },
+  async findForUser(userId, workspaceId): Promise<WorkspaceRecord | null> {
+    const workspace = await prisma.workspace.findFirst({
+      where: {
+        id: workspaceId,
+        userId
+      }
+    });
+
+    return workspace ? toWorkspaceRecord(workspace) : null;
+  },
+  async listForUser(userId): Promise<WorkspaceRecord[]> {
+    const workspaces = await prisma.workspace.findMany({
+      orderBy: {
+        createdAt: "desc"
+      },
+      where: {
+        userId
+      }
+    });
+
+    return workspaces.map(toWorkspaceRecord);
+  },
+  async markError(workspaceId): Promise<WorkspaceRecord> {
+    const workspace = await prisma.workspace.update({
+      data: {
+        status: "ERROR"
+      },
+      where: {
+        id: workspaceId
+      }
+    });
+
+    return toWorkspaceRecord(workspace);
+  },
+  async updateAfterCreate(workspaceId, data): Promise<WorkspaceRecord> {
+    const workspace = await prisma.workspace.update({
+      data: {
+        containerId: data.containerId,
+        status: data.status,
+        volumeName: data.volumeName
+      },
+      where: {
+        id: workspaceId
+      }
+    });
+
+    return toWorkspaceRecord(workspace);
+  },
+  async updateStatus(workspaceId, status): Promise<WorkspaceRecord> {
+    const workspace = await prisma.workspace.update({
+      data: {
+        status
+      },
+      where: {
+        id: workspaceId
+      }
+    });
+
+    return toWorkspaceRecord(workspace);
+  }
+};
+
 const server = await createApiServer({
   config,
   providerStore,
-  userStore
+  userStore,
+  workspaceStore
 });
 
 try {

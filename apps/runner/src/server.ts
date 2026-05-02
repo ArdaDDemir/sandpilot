@@ -11,15 +11,25 @@ import type {
   StartTerminalResponse,
   WorkspaceCreateRequest,
   WorkspaceCreateResponse,
+  WorkspaceInspectResponse,
+  WorkspaceLifecycleRequest,
+  WorkspaceLifecycleResponse,
   RpcResult
 } from "@sandpilot/shared";
 import { CodexAuthManager } from "./provider-auth/codex-auth-manager.js";
+import { createDockerWorkspaceClient } from "./workspaces/docker-client.js";
+import {
+  createWorkspaceLifecycleService,
+  type WorkspaceLifecycleService
+} from "./workspaces/workspace-lifecycle.js";
 
 type CreateRunnerServerOptions = {
   codexAuthManager?: CodexAuthManager;
   codexCliAvailable?: () => Promise<boolean>;
   runnerVersion?: string;
   secretsRoot?: string;
+  workspaceImage?: string;
+  workspaceLifecycleService?: WorkspaceLifecycleService;
 };
 
 export const createRunnerServer = async (options: CreateRunnerServerOptions = {}) => {
@@ -32,6 +42,12 @@ export const createRunnerServer = async (options: CreateRunnerServerOptions = {}
   const server = Fastify({
     logger: true
   });
+  const workspaceLifecycleService =
+    options.workspaceLifecycleService ??
+    createWorkspaceLifecycleService({
+      dockerClient: createDockerWorkspaceClient(),
+      image: options.workspaceImage ?? "sandpilot-workspace:local"
+    });
 
   server.get("/health", async (): Promise<RunnerHealthResponse> => {
     server.log.info({ rpc: "health" }, "runner health requested");
@@ -136,21 +152,69 @@ export const createRunnerServer = async (options: CreateRunnerServerOptions = {}
 
   server.post<{ Body: WorkspaceCreateRequest }>(
     "/rpc/workspaces/create",
-    async (request): Promise<WorkspaceCreateResponse> => {
+    async (request): Promise<RpcResult<WorkspaceCreateResponse>> => {
       request.log.info(
         {
           rpc: "workspaces.create",
-          userId: request.body.userId,
           workspaceId: request.body.workspaceId
         },
-        "runner RPC stub invoked"
+        "runner workspace create requested"
       );
 
-      return {
-        status: "STUBBED",
-        workspaceId: request.body.workspaceId,
-        message: "Workspace creation is not implemented yet"
-      };
+      return workspaceLifecycleService.createWorkspaceContainer(
+        request.body.workspaceId
+      );
+    }
+  );
+
+  server.post<{ Body: WorkspaceLifecycleRequest }>(
+    "/rpc/workspaces/start",
+    async (request): Promise<RpcResult<WorkspaceLifecycleResponse>> => {
+      request.log.info(
+        {
+          containerId: request.body.containerId,
+          rpc: "workspaces.start"
+        },
+        "runner workspace start requested"
+      );
+
+      return workspaceLifecycleService.startWorkspaceContainer(
+        request.body.containerId
+      );
+    }
+  );
+
+  server.post<{ Body: WorkspaceLifecycleRequest }>(
+    "/rpc/workspaces/stop",
+    async (request): Promise<RpcResult<WorkspaceLifecycleResponse>> => {
+      request.log.info(
+        {
+          containerId: request.body.containerId,
+          rpc: "workspaces.stop"
+        },
+        "runner workspace stop requested"
+      );
+
+      return workspaceLifecycleService.stopWorkspaceContainer(
+        request.body.containerId
+      );
+    }
+  );
+
+  server.post<{ Body: WorkspaceLifecycleRequest }>(
+    "/rpc/workspaces/inspect",
+    async (request): Promise<RpcResult<WorkspaceInspectResponse>> => {
+      request.log.info(
+        {
+          containerId: request.body.containerId,
+          rpc: "workspaces.inspect"
+        },
+        "runner workspace inspect requested"
+      );
+
+      return workspaceLifecycleService.inspectWorkspaceContainer(
+        request.body.containerId
+      );
     }
   );
 

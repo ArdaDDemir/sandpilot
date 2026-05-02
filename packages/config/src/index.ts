@@ -4,6 +4,7 @@ export type RuntimeConfig = {
   databaseUrl: string;
   redisUrl: string;
   sandpilotSecretsDir: string;
+  workspaceImage: string;
   apiPort: number;
   runnerPort: number;
   runnerUrl: string;
@@ -32,6 +33,7 @@ export const getRuntimeConfig = (): RuntimeConfig => {
     ),
     redisUrl: readEnv("REDIS_URL", "redis://localhost:6379"),
     sandpilotSecretsDir: readEnv("SANDPILOT_SECRETS_DIR", ".sandpilot/secrets"),
+    workspaceImage: readEnv("SANDPILOT_WORKSPACE_IMAGE", "sandpilot-workspace:local"),
     apiPort: readPort("API_PORT", 4000),
     runnerPort: readPort("RUNNER_PORT", 4001),
     runnerUrl: readEnv("RUNNER_URL", "http://localhost:4001"),

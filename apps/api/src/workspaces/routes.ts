@@ -1,0 +1,301 @@
+import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
+import type {
+  WorkspaceCard,
+  WorkspaceResponse,
+  WorkspacesResponse
+} from "@sandpilot/shared";
+import { createAuthMiddleware } from "../auth/routes.js";
+import type { AuthUserStore } from "../auth/types.js";
+import type { RunnerClient } from "../runner/client.js";
+import type { WorkspaceRecord, WorkspaceStore } from "./types.js";
+
+type WorkspaceRouteOptions = {
+  authSecret: string;
+  isProduction: boolean;
+  runnerClient: RunnerClient;
+  userStore: AuthUserStore;
+  workspaceStore: WorkspaceStore;
+};
+
+const currentUserId = (request: FastifyRequest, reply: FastifyReply) => {
+  if (!request.currentUser) {
+    reply.code(401).send({
+      error: "Authentication required"
+    });
+    return null;
+  }
+
+  return request.currentUser.id;
+};
+
+const toWorkspaceCard = (workspace: WorkspaceRecord): WorkspaceCard => {
+  return {
+    id: workspace.id,
+    name: workspace.name,
+    repoUrl: workspace.repoUrl,
+    defaultBranch: workspace.defaultBranch,
+    containerId: workspace.containerId,
+    volumeName: workspace.volumeName,
+    status: workspace.status,
+    createdAt: workspace.createdAt.toISOString(),
+    updatedAt: workspace.updatedAt.toISOString()
+  };
+};
+
+const parseCreateWorkspaceBody = (
+  body: unknown
+): { ok: true; value: { name: string; repoUrl: string | null } } | {
+  ok: false;
+  error: string;
+} => {
+  if (!body || typeof body !== "object") {
+    return {
+      ok: false,
+      error: "Workspace name is required"
+    };
+  }
+
+  const input = body as { name?: unknown; repoUrl?: unknown };
+  const name = typeof input.name === "string" ? input.name.trim() : "";
+
+  if (name.length < 1) {
+    return {
+      ok: false,
+      error: "Workspace name is required"
+    };
+  }
+
+  if (name.length > 120) {
+    return {
+      ok: false,
+      error: "Workspace name must be 120 characters or fewer"
+    };
+  }
+
+  if (
+    input.repoUrl !== undefined &&
+    input.repoUrl !== null &&
+    typeof input.repoUrl !== "string"
+  ) {
+    return {
+      ok: false,
+      error: "Repository URL must be a string"
+    };
+  }
+
+  const repoUrl = typeof input.repoUrl === "string" ? input.repoUrl.trim() : "";
+
+  return {
+    ok: true,
+    value: {
+      name,
+      repoUrl: repoUrl.length > 0 ? repoUrl : null
+    }
+  };
+};
+
+const sendRunnerError = (
+  reply: FastifyReply,
+  error: { code: string; message: string }
+) => {
+  reply.code(502).send({
+    error
+  });
+};
+
+export const registerWorkspaceRoutes = async (
+  server: FastifyInstance,
+  options: WorkspaceRouteOptions
+) => {
+  const authenticate = createAuthMiddleware(options);
+
+  server.get(
+    "/workspaces",
+    {
+      preHandler: authenticate
+    },
+    async (request, reply): Promise<WorkspacesResponse | undefined> => {
+      const userId = currentUserId(request, reply);
+
+      if (!userId) {
+        return undefined;
+      }
+
+      const workspaces = await options.workspaceStore.listForUser(userId);
+
+      return {
+        workspaces: workspaces.map(toWorkspaceCard)
+      };
+    }
+  );
+
+  server.post(
+    "/workspaces",
+    {
+      preHandler: authenticate
+    },
+    async (request, reply): Promise<WorkspaceResponse | undefined> => {
+      const userId = currentUserId(request, reply);
+
+      if (!userId) {
+        return undefined;
+      }
+
+      const parsed = parseCreateWorkspaceBody(request.body);
+
+      if (!parsed.ok) {
+        reply.code(400).send({
+          error: parsed.error
+        });
+        return undefined;
+      }
+
+      const workspace = await options.workspaceStore.create({
+        userId,
+        name: parsed.value.name,
+        repoUrl: parsed.value.repoUrl
+      });
+
+      if (!options.runnerClient.createWorkspace) {
+        await options.workspaceStore.markError(workspace.id);
+        sendRunnerError(reply, {
+          code: "RUNNER_UNAVAILABLE",
+          message: "Runner workspace create RPC is not configured"
+        });
+        return undefined;
+      }
+
+      const runnerResponse = await options.runnerClient.createWorkspace({
+        repoUrl: workspace.repoUrl,
+        workspaceId: workspace.id
+      });
+
+      if ("error" in runnerResponse) {
+        await options.workspaceStore.markError(workspace.id);
+        sendRunnerError(reply, runnerResponse.error);
+        return undefined;
+      }
+
+      const updated = await options.workspaceStore.updateAfterCreate(workspace.id, {
+        containerId: runnerResponse.containerId,
+        status: runnerResponse.status,
+        volumeName: runnerResponse.volumeName
+      });
+
+      return reply.code(201).send({
+        workspace: toWorkspaceCard(updated)
+      });
+    }
+  );
+
+  server.get(
+    "/workspaces/:id",
+    {
+      preHandler: authenticate
+    },
+    async (request, reply): Promise<WorkspaceResponse | undefined> => {
+      const userId = currentUserId(request, reply);
+
+      if (!userId) {
+        return undefined;
+      }
+
+      const params = request.params as { id?: string };
+      const workspace = await options.workspaceStore.findForUser(
+        userId,
+        params.id ?? ""
+      );
+
+      if (!workspace) {
+        reply.code(404).send({
+          error: "Workspace not found"
+        });
+        return undefined;
+      }
+
+      return {
+        workspace: toWorkspaceCard(workspace)
+      };
+    }
+  );
+
+  const runLifecycleAction = async (
+    request: FastifyRequest,
+    reply: FastifyReply,
+    action: "start" | "stop"
+  ): Promise<WorkspaceResponse | undefined> => {
+    const userId = currentUserId(request, reply);
+
+    if (!userId) {
+      return undefined;
+    }
+
+    const params = request.params as { id?: string };
+    const workspace = await options.workspaceStore.findForUser(
+      userId,
+      params.id ?? ""
+    );
+
+    if (!workspace) {
+      reply.code(404).send({
+        error: "Workspace not found"
+      });
+      return undefined;
+    }
+
+    if (!workspace.containerId) {
+      reply.code(409).send({
+        error: "Workspace container has not been created"
+      });
+      return undefined;
+    }
+
+    const runnerMethod =
+      action === "start"
+        ? options.runnerClient.startWorkspace
+        : options.runnerClient.stopWorkspace;
+
+    if (!runnerMethod) {
+      sendRunnerError(reply, {
+        code: "RUNNER_UNAVAILABLE",
+        message: `Runner workspace ${action} RPC is not configured`
+      });
+      return undefined;
+    }
+
+    const runnerResponse = await runnerMethod({
+      containerId: workspace.containerId
+    });
+
+    if ("error" in runnerResponse) {
+      await options.workspaceStore.markError(workspace.id);
+      sendRunnerError(reply, runnerResponse.error);
+      return undefined;
+    }
+
+    const updated = await options.workspaceStore.updateStatus(
+      workspace.id,
+      runnerResponse.status
+    );
+
+    return {
+      workspace: toWorkspaceCard(updated)
+    };
+  };
+
+  server.post(
+    "/workspaces/:id/start",
+    {
+      preHandler: authenticate
+    },
+    async (request, reply) => runLifecycleAction(request, reply, "start")
+  );
+
+  server.post(
+    "/workspaces/:id/stop",
+    {
+      preHandler: authenticate
+    },
+    async (request, reply) => runLifecycleAction(request, reply, "stop")
+  );
+};

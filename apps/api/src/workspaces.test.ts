@@ -1,0 +1,286 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { createApiServer } from "./server.js";
+import { createSessionToken, sessionCookieName } from "./auth/session.js";
+import type { AuthUserRecord } from "./auth/types.js";
+import type { RunnerClient } from "./runner/client.js";
+import type { WorkspaceRecord, WorkspaceStore } from "./workspaces/types.js";
+
+const config = {
+  apiPort: 4000,
+  authSecret: "test-secret-with-at-least-32-characters",
+  corsOrigin: "http://localhost:3000",
+  databaseUrl: "postgresql://example",
+  publicApiUrl: "http://localhost:4000",
+  redisUrl: "redis://localhost:6379",
+  runnerPort: 4001,
+  runnerUrl: "http://localhost:4001",
+  sandpilotSecretsDir: ".sandpilot/test-secrets",
+  workspaceImage: "sandpilot-workspace:test"
+};
+
+const createMemoryStores = () => {
+  const now = new Date();
+  const users: AuthUserRecord[] = [
+    {
+      id: "user_1",
+      email: "admin@sandpilot.local",
+      name: "Admin",
+      passwordHash: "hash",
+      createdAt: now,
+      updatedAt: now
+    },
+    {
+      id: "user_2",
+      email: "second@sandpilot.local",
+      name: "Second",
+      passwordHash: "hash",
+      createdAt: now,
+      updatedAt: now
+    }
+  ];
+  const workspaces: WorkspaceRecord[] = [];
+
+  const workspaceStore: WorkspaceStore = {
+    async create(input) {
+      const workspace: WorkspaceRecord = {
+        id: `workspace_${workspaces.length + 1}`,
+        userId: input.userId,
+        name: input.name,
+        repoUrl: input.repoUrl,
+        defaultBranch: null,
+        containerId: null,
+        volumeName: null,
+        status: "CREATING",
+        createdAt: new Date(),
+        updatedAt: new Date()
+      };
+      workspaces.push(workspace);
+      return workspace;
+    },
+    async findForUser(userId, workspaceId) {
+      return (
+        workspaces.find(
+          (workspace) => workspace.userId === userId && workspace.id === workspaceId
+        ) ?? null
+      );
+    },
+    async listForUser(userId) {
+      return workspaces.filter((workspace) => workspace.userId === userId);
+    },
+    async markError(workspaceId) {
+      const workspace = workspaces.find((item) => item.id === workspaceId);
+      if (!workspace) {
+        throw new Error("Workspace not found");
+      }
+      workspace.status = "ERROR";
+      return workspace;
+    },
+    async updateAfterCreate(workspaceId, data) {
+      const workspace = workspaces.find((item) => item.id === workspaceId);
+      if (!workspace) {
+        throw new Error("Workspace not found");
+      }
+      workspace.containerId = data.containerId;
+      workspace.volumeName = data.volumeName;
+      workspace.status = data.status;
+      workspace.updatedAt = new Date();
+      return workspace;
+    },
+    async updateStatus(workspaceId, status) {
+      const workspace = workspaces.find((item) => item.id === workspaceId);
+      if (!workspace) {
+        throw new Error("Workspace not found");
+      }
+      workspace.status = status;
+      workspace.updatedAt = new Date();
+      return workspace;
+    }
+  };
+
+  return {
+    workspaceStore,
+    workspaces,
+    userStore: {
+      async createUser(): Promise<AuthUserRecord> {
+        throw new Error("createUser is not used in workspace tests");
+      },
+      async findUserByEmail(email: string): Promise<AuthUserRecord | null> {
+        return users.find((user) => user.email === email) ?? null;
+      },
+      async findUserById(id: string): Promise<AuthUserRecord | null> {
+        return users.find((user) => user.id === id) ?? null;
+      }
+    }
+  };
+};
+
+const authCookieFor = async (userId: string) => {
+  const token = await createSessionToken(userId, config.authSecret);
+  return `${sessionCookieName}=${token}`;
+};
+
+const runnerClient: RunnerClient = {
+  async createWorkspace(request) {
+    return {
+      containerId: `container_${request.workspaceId}`,
+      status: "RUNNING",
+      volumeName: `sandpilot_vol_${request.workspaceId}`,
+      workspaceId: request.workspaceId
+    };
+  },
+  async getHealth() {
+    throw new Error("Runner health is not used in workspace tests");
+  },
+  async startWorkspace() {
+    return {
+      status: "RUNNING"
+    };
+  },
+  async stopWorkspace() {
+    return {
+      status: "STOPPED"
+    };
+  }
+};
+
+test("workspace endpoints require authentication", async () => {
+  const memory = createMemoryStores();
+  const server = await createApiServer({
+    config,
+    runnerClient,
+    userStore: memory.userStore,
+    workspaceStore: memory.workspaceStore
+  });
+
+  const response = await server.inject({
+    method: "GET",
+    url: "/workspaces"
+  });
+
+  assert.equal(response.statusCode, 401);
+  assert.equal(response.json().error, "Authentication required");
+
+  await server.close();
+});
+
+test("authenticated users can create and list their own workspaces", async () => {
+  const memory = createMemoryStores();
+  const server = await createApiServer({
+    config,
+    runnerClient,
+    userStore: memory.userStore,
+    workspaceStore: memory.workspaceStore
+  });
+
+  const createResponse = await server.inject({
+    method: "POST",
+    url: "/workspaces",
+    headers: {
+      cookie: await authCookieFor("user_1")
+    },
+    payload: {
+      name: "Sandpilot Core",
+      repoUrl: "https://github.com/example/sandpilot.git"
+    }
+  });
+
+  assert.equal(createResponse.statusCode, 201);
+  assert.equal(createResponse.json().workspace.name, "Sandpilot Core");
+  assert.equal(createResponse.json().workspace.status, "RUNNING");
+  assert.equal(memory.workspaces[0]?.containerId, "container_workspace_1");
+
+  const listResponse = await server.inject({
+    method: "GET",
+    url: "/workspaces",
+    headers: {
+      cookie: await authCookieFor("user_1")
+    }
+  });
+
+  assert.equal(listResponse.statusCode, 200);
+  assert.equal(listResponse.json().workspaces.length, 1);
+
+  await server.close();
+});
+
+test("workspace access is scoped to the current user", async () => {
+  const memory = createMemoryStores();
+  memory.workspaces.push({
+    id: "workspace_1",
+    userId: "user_2",
+    name: "Other workspace",
+    repoUrl: null,
+    defaultBranch: null,
+    containerId: "container_1",
+    volumeName: "sandpilot_vol_workspace_1",
+    status: "RUNNING",
+    createdAt: new Date(),
+    updatedAt: new Date()
+  });
+  const server = await createApiServer({
+    config,
+    runnerClient,
+    userStore: memory.userStore,
+    workspaceStore: memory.workspaceStore
+  });
+
+  const response = await server.inject({
+    method: "POST",
+    url: "/workspaces/workspace_1/stop",
+    headers: {
+      cookie: await authCookieFor("user_1")
+    }
+  });
+
+  assert.equal(response.statusCode, 404);
+  assert.equal(memory.workspaces[0]?.status, "RUNNING");
+
+  await server.close();
+});
+
+test("workspace start and stop persist status changes", async () => {
+  const memory = createMemoryStores();
+  memory.workspaces.push({
+    id: "workspace_1",
+    userId: "user_1",
+    name: "Owned workspace",
+    repoUrl: null,
+    defaultBranch: null,
+    containerId: "container_1",
+    volumeName: "sandpilot_vol_workspace_1",
+    status: "STOPPED",
+    createdAt: new Date(),
+    updatedAt: new Date()
+  });
+  const server = await createApiServer({
+    config,
+    runnerClient,
+    userStore: memory.userStore,
+    workspaceStore: memory.workspaceStore
+  });
+
+  const startResponse = await server.inject({
+    method: "POST",
+    url: "/workspaces/workspace_1/start",
+    headers: {
+      cookie: await authCookieFor("user_1")
+    }
+  });
+
+  assert.equal(startResponse.statusCode, 200);
+  assert.equal(startResponse.json().workspace.status, "RUNNING");
+
+  const stopResponse = await server.inject({
+    method: "POST",
+    url: "/workspaces/workspace_1/stop",
+    headers: {
+      cookie: await authCookieFor("user_1")
+    }
+  });
+
+  assert.equal(stopResponse.statusCode, 200);
+  assert.equal(stopResponse.json().workspace.status, "STOPPED");
+
+  await server.close();
+});

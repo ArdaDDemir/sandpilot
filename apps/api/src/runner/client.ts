@@ -5,7 +5,12 @@ import type {
   CodexAuthStartRequest,
   CodexAuthStartResponse,
   RunnerHealthResponse,
-  RpcResult
+  RpcResult,
+  WorkspaceCreateRequest,
+  WorkspaceCreateResponse,
+  WorkspaceInspectResponse,
+  WorkspaceLifecycleRequest,
+  WorkspaceLifecycleResponse
 } from "@sandpilot/shared";
 
 export type RunnerClient = {
@@ -21,6 +26,18 @@ export type RunnerClient = {
     onEvent: (event: CodexAuthEvent) => void,
     signal?: AbortSignal
   ): Promise<RpcResult<{ ok: true }>>;
+  createWorkspace?(
+    request: WorkspaceCreateRequest
+  ): Promise<RpcResult<WorkspaceCreateResponse>>;
+  inspectWorkspace?(
+    request: WorkspaceLifecycleRequest
+  ): Promise<RpcResult<WorkspaceInspectResponse>>;
+  startWorkspace?(
+    request: WorkspaceLifecycleRequest
+  ): Promise<RpcResult<WorkspaceLifecycleResponse>>;
+  stopWorkspace?(
+    request: WorkspaceLifecycleRequest
+  ): Promise<RpcResult<WorkspaceLifecycleResponse>>;
 };
 
 export const createRunnerClient = (runnerUrl: string): RunnerClient => {
@@ -120,9 +137,21 @@ export const createRunnerClient = (runnerUrl: string): RunnerClient => {
         request
       );
     },
+    async createWorkspace(request) {
+      return postJson<WorkspaceCreateResponse>("/rpc/workspaces/create", request);
+    },
     getHealth,
+    async inspectWorkspace(request) {
+      return postJson<WorkspaceInspectResponse>("/rpc/workspaces/inspect", request);
+    },
     async startCodexAuth(request) {
       return postJson<CodexAuthStartResponse>("/rpc/codex/auth/start", request);
+    },
+    async startWorkspace(request) {
+      return postJson<WorkspaceLifecycleResponse>("/rpc/workspaces/start", request);
+    },
+    async stopWorkspace(request) {
+      return postJson<WorkspaceLifecycleResponse>("/rpc/workspaces/stop", request);
     },
     async streamCodexAuthEvents(userId, onEvent, signal) {
       try {

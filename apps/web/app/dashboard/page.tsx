@@ -53,6 +53,9 @@ export default async function DashboardPage() {
           <p>{user.email}</p>
         </div>
         <div className="header-actions">
+          <Link className="text-button" href="/workspaces">
+            Workspaces
+          </Link>
           <Link className="text-button" href="/settings/providers">
             Providers
           </Link>
@@ -73,11 +76,13 @@ export default async function DashboardPage() {
         <div>
           <h2>Workspace runner</h2>
           <p>
-            Docker workspace execution, provider auth, and Codex sessions are
-            intentionally out of scope for this auth slice.
+            Docker workspace containers can now be created, started, and stopped
+            through the runner lifecycle RPC.
           </p>
         </div>
-        <span className="badge">Not implemented yet</span>
+        <Link className="badge" href="/workspaces">
+          Open workspaces
+        </Link>
       </section>
     </main>
   );

@@ -1,6 +1,6 @@
 # Workspaces
 
-Sandpilot workspaces will run coding agents inside isolated Docker containers. The initial workspace image is a base developer environment only; it does not start agents, mount repositories automatically, or expose preview ports yet.
+Sandpilot workspaces run inside isolated Docker containers created by the runner. The initial workspace image is a base developer environment only; it does not start agents, clone repositories automatically, or expose preview ports yet.
 
 ## Image
 
@@ -47,6 +47,18 @@ docker compose -f infra/docker-compose.yml --profile workspace build workspace-i
 
 The compose service is for local image verification only. It does not mount the host Docker socket into the workspace container.
 
+## Lifecycle
+
+The runner creates one Docker volume and one container per workspace:
+
+- Container name: `sandpilot_ws_<workspaceId>`
+- Volume name: `sandpilot_vol_<workspaceId>`
+- Volume mount: `/workspace`
+
+Workspace IDs are validated before they are used in Docker names. The runner talks to Docker on the host; the workspace container itself does not receive the host Docker socket.
+
+The API owns database state and user scoping. The runner owns Docker operations. Creating a workspace starts the container immediately, while start, stop, and inspect operate on the stored container ID.
+
 ## Smoke Test
 
 After building, verify the image manually:
@@ -64,4 +76,4 @@ Expected user output is `agent`.
 
 ## Future Work
 
-Future runner work will create per-workspace containers from this image, attach volumes, stream terminal output, inspect files, expose preview ports, and manage lifecycle state. That behavior is intentionally out of scope for this image slice.
+Future runner work will exec commands into these containers, stream terminal output, inspect files, expose preview ports, clone repositories, and manage coding-agent sessions.

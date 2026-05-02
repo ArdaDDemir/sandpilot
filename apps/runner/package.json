@@ -13,6 +13,7 @@
   "dependencies": {
     "@sandpilot/config": "workspace:*",
     "@sandpilot/shared": "workspace:*",
+    "dockerode": "^5.0.0",
     "fastify": "5.8.5"
   },
   "devDependencies": {

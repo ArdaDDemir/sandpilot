@@ -15,7 +15,8 @@ const config = {
   redisUrl: "redis://localhost:6379",
   runnerPort: 4001,
   runnerUrl: "http://localhost:4001",
-  sandpilotSecretsDir: ".sandpilot/test-secrets"
+  sandpilotSecretsDir: ".sandpilot/test-secrets",
+  workspaceImage: "sandpilot-workspace:test"
 };
 
 const createMemoryStores = () => {

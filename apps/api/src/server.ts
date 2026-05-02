@@ -9,12 +9,15 @@ import { registerProviderRoutes } from "./providers/routes.js";
 import type { ProviderAccountStore } from "./providers/types.js";
 import { createRunnerClient, type RunnerClient } from "./runner/client.js";
 import { registerSystemRoutes } from "./system/routes.js";
+import { registerWorkspaceRoutes } from "./workspaces/routes.js";
+import type { WorkspaceStore } from "./workspaces/types.js";
 
 export type CreateApiServerOptions = {
   config: RuntimeConfig;
   providerStore?: ProviderAccountStore;
   runnerClient?: RunnerClient;
   userStore: AuthUserStore;
+  workspaceStore?: WorkspaceStore;
 };
 
 const createDefaultProviderStore = (): ProviderAccountStore => {
@@ -34,13 +37,37 @@ const createDefaultProviderStore = (): ProviderAccountStore => {
   };
 };
 
+const createDefaultWorkspaceStore = (): WorkspaceStore => {
+  return {
+    async create() {
+      throw new Error("Workspace store is not configured");
+    },
+    async findForUser() {
+      throw new Error("Workspace store is not configured");
+    },
+    async listForUser() {
+      throw new Error("Workspace store is not configured");
+    },
+    async markError() {
+      throw new Error("Workspace store is not configured");
+    },
+    async updateAfterCreate() {
+      throw new Error("Workspace store is not configured");
+    },
+    async updateStatus() {
+      throw new Error("Workspace store is not configured");
+    }
+  };
+};
+
 export const createApiServer = async ({
   config,
   providerStore = createDefaultProviderStore(),
   runnerClient = createRunnerClient(
     config.runnerUrl ?? `http://localhost:${config.runnerPort}`
   ),
-  userStore
+  userStore,
+  workspaceStore = createDefaultWorkspaceStore()
 }: CreateApiServerOptions) => {
   const server = Fastify({
     logger: true
@@ -79,6 +106,14 @@ export const createApiServer = async ({
     isProduction: process.env.NODE_ENV === "production",
     runnerClient,
     userStore
+  });
+
+  await registerWorkspaceRoutes(server, {
+    authSecret: config.authSecret,
+    isProduction: process.env.NODE_ENV === "production",
+    runnerClient,
+    userStore,
+    workspaceStore
   });
 
   return server;

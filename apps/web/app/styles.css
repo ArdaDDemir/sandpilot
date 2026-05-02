@@ -280,6 +280,21 @@ a {
   color: #9d2b2b;
 }
 
+.status-running {
+  border-color: #8cb99d;
+  color: #1f6b42;
+}
+
+.status-stopped {
+  border-color: #c7cfc5;
+  color: #44584d;
+}
+
+.status-creating {
+  border-color: #d0b56c;
+  color: #7a5a10;
+}
+
 .provider-actions {
   align-self: end;
   display: flex;
@@ -355,6 +370,82 @@ a {
   color: #ffd4d4;
 }
 
+.workspace-manager {
+  display: grid;
+  grid-template-columns: minmax(280px, 360px) 1fr;
+  gap: 18px;
+  margin-top: 48px;
+}
+
+.workspace-form,
+.workspace-card,
+.workspace-empty {
+  border: 1px solid #d9d5cb;
+  border-radius: 8px;
+  background: #fffdf8;
+  padding: 22px;
+}
+
+.workspace-form {
+  align-self: start;
+  display: grid;
+  gap: 16px;
+}
+
+.workspace-form label {
+  display: grid;
+  gap: 8px;
+  color: #44584d;
+  font-size: 0.92rem;
+  font-weight: 700;
+}
+
+.workspace-form input {
+  width: 100%;
+  min-height: 44px;
+  border: 1px solid #c7cfc5;
+  border-radius: 8px;
+  background: #fdfbf6;
+  color: #17201b;
+  font: inherit;
+  padding: 0 12px;
+}
+
+.workspace-card-grid {
+  display: grid;
+  gap: 14px;
+}
+
+.workspace-card {
+  display: grid;
+  gap: 22px;
+}
+
+.workspace-card-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 18px;
+}
+
+.workspace-card p,
+.workspace-empty p {
+  margin-top: 10px;
+  color: #4e5f55;
+  font-size: 0.98rem;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.workspace-meta {
+  display: grid;
+  gap: 6px;
+  color: #5d6b62;
+  font-family: "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+  font-size: 0.84rem;
+  overflow-wrap: anywhere;
+}
+
 @media (max-width: 760px) {
   .shell {
     padding: 28px;
@@ -382,6 +473,15 @@ a {
   .provider-grid {
     grid-template-columns: 1fr;
     margin-top: 34px;
+  }
+
+  .workspace-manager {
+    grid-template-columns: 1fr;
+    margin-top: 34px;
+  }
+
+  .workspace-card-header {
+    display: grid;
   }
 
   .modal-backdrop {

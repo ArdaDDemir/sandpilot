@@ -3,7 +3,8 @@ import { createRunnerServer } from "./server.js";
 
 const config = getRuntimeConfig();
 const server = await createRunnerServer({
-  secretsRoot: config.sandpilotSecretsDir
+  secretsRoot: config.sandpilotSecretsDir,
+  workspaceImage: config.workspaceImage
 });
 
 try {

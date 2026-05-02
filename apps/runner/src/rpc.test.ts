@@ -52,7 +52,33 @@ test("runner exposes health", async () => {
 test("runner exposes typed codex auth and workspace RPC stubs", async () => {
   const server = await createRunnerServer({
     codexCliAvailable: async () => false,
-    secretsRoot: "C:/sandpilot-test-secrets"
+    secretsRoot: "C:/sandpilot-test-secrets",
+    workspaceLifecycleService: {
+      async createWorkspaceContainer(workspaceId) {
+        return {
+          containerId: "container_1",
+          status: "RUNNING",
+          volumeName: `sandpilot_vol_${workspaceId}`,
+          workspaceId
+        };
+      },
+      async inspectWorkspaceContainer(containerId) {
+        return {
+          containerId,
+          status: "RUNNING"
+        };
+      },
+      async startWorkspaceContainer() {
+        return {
+          status: "RUNNING"
+        };
+      },
+      async stopWorkspaceContainer() {
+        return {
+          status: "STOPPED"
+        };
+      }
+    }
   });
 
   const codexStart = await server.inject({
@@ -86,13 +112,43 @@ test("runner exposes typed codex auth and workspace RPC stubs", async () => {
     method: "POST",
     url: "/rpc/workspaces/create",
     payload: {
-      userId: "user_1",
       workspaceId: "workspace_1"
     }
   });
   assert.equal(workspace.statusCode, 200);
-  assert.equal(workspace.json().status, "STUBBED");
+  assert.equal(workspace.json().status, "RUNNING");
   assert.equal(workspace.json().workspaceId, "workspace_1");
+  assert.equal(workspace.json().containerId, "container_1");
+
+  const start = await server.inject({
+    method: "POST",
+    url: "/rpc/workspaces/start",
+    payload: {
+      containerId: "container_1"
+    }
+  });
+  assert.equal(start.statusCode, 200);
+  assert.equal(start.json().status, "RUNNING");
+
+  const stop = await server.inject({
+    method: "POST",
+    url: "/rpc/workspaces/stop",
+    payload: {
+      containerId: "container_1"
+    }
+  });
+  assert.equal(stop.statusCode, 200);
+  assert.equal(stop.json().status, "STOPPED");
+
+  const inspect = await server.inject({
+    method: "POST",
+    url: "/rpc/workspaces/inspect",
+    payload: {
+      containerId: "container_1"
+    }
+  });
+  assert.equal(inspect.statusCode, 200);
+  assert.equal(inspect.json().status, "RUNNING");
 
   const terminal = await server.inject({
     method: "POST",

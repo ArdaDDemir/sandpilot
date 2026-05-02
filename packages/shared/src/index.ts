@@ -68,6 +68,8 @@ export type RpcErrorCode =
   | "RUNNER_UNAVAILABLE"
   | "RUNNER_BAD_RESPONSE"
   | "CODEX_CLI_NOT_FOUND"
+  | "DOCKER_OPERATION_FAILED"
+  | "INVALID_WORKSPACE_ID"
   | "RPC_NOT_IMPLEMENTED";
 
 export type RpcError = {
@@ -138,15 +140,53 @@ export type CodexAuthEvent =
     };
 
 export type WorkspaceCreateRequest = {
-  userId: string;
   workspaceId: string;
   repoUrl?: string | null;
 };
 
 export type WorkspaceCreateResponse = {
-  status: "STUBBED";
+  status: "RUNNING";
   workspaceId: string;
-  message: string;
+  containerId: string;
+  volumeName: string;
+};
+
+export type WorkspaceLifecycleRequest = {
+  containerId: string;
+};
+
+export type WorkspaceStatus =
+  | "CREATING"
+  | "STOPPED"
+  | "RUNNING"
+  | "ERROR";
+
+export type WorkspaceLifecycleResponse = {
+  status: WorkspaceStatus;
+};
+
+export type WorkspaceInspectResponse = WorkspaceLifecycleResponse & {
+  containerId: string;
+};
+
+export type WorkspaceCard = {
+  id: string;
+  name: string;
+  repoUrl: string | null;
+  defaultBranch: string | null;
+  containerId: string | null;
+  volumeName: string | null;
+  status: WorkspaceStatus;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type WorkspacesResponse = {
+  workspaces: WorkspaceCard[];
+};
+
+export type WorkspaceResponse = {
+  workspace: WorkspaceCard;
 };
 
 export type StartTerminalRequest = {

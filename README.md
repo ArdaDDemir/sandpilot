@@ -6,7 +6,7 @@ The goal is to let users install Sandpilot on their own Ubuntu server, log in th
 
 ## Status
 
-Sandpilot is in early alpha. This repository currently contains the initial monorepo scaffold, local email/password authentication, provider settings, runner RPC, and a Codex device-auth flow. Agent sessions, Docker workspace execution, preview ports, and Git operations are not implemented yet.
+Sandpilot is in early alpha. This repository currently contains the initial monorepo scaffold, local email/password authentication, provider settings, runner RPC, a Codex device-auth flow, and basic Docker workspace lifecycle management. Agent sessions, web terminals, preview ports, repo cloning, and Git operations are not implemented yet.
 
 ## Local Development
 
@@ -78,7 +78,7 @@ docker run --rm sandpilot-workspace:local python3 --version
 docker run --rm sandpilot-workspace:local bash -lc "touch /workspace/smoke-test && test -w /workspace"
 ```
 
-The container should run as `agent`. The workspace image does not mount the host Docker socket and does not install Codex CLI or Claude Code yet. See `docs/workspaces.md` for details.
+The container should run as `agent`. The workspace image does not mount the host Docker socket and does not install Codex CLI or Claude Code yet. The runner uses `SANDPILOT_WORKSPACE_IMAGE` to choose which image to launch, defaulting to `sandpilot-workspace:local`. See `docs/workspaces.md` for details.
 
 ## Database
 
@@ -155,10 +155,18 @@ Runner routes:
 - `GET /rpc/codex/auth/events`
 - `POST /rpc/codex/auth/disconnect`
 - `POST /rpc/workspaces/create`
+- `POST /rpc/workspaces/start`
+- `POST /rpc/workspaces/stop`
+- `POST /rpc/workspaces/inspect`
 - `POST /rpc/workspaces/start-terminal`
 
-API route:
+API routes:
 
 - `GET /system/runner-health`
+- `GET /workspaces`
+- `POST /workspaces`
+- `GET /workspaces/:id`
+- `POST /workspaces/:id/start`
+- `POST /workspaces/:id/stop`
 
-`GET /health` on the runner includes whether the Codex CLI is available, the configured secrets directory, and the runner version. `/system/runner-health` is protected by Sandpilot auth and proxies that health response through the API. Workspace RPC routes remain typed stubs and do not start Docker or terminal sessions yet.
+`GET /health` on the runner includes whether the Codex CLI is available, the configured secrets directory, and the runner version. `/system/runner-health` is protected by Sandpilot auth and proxies that health response through the API. Workspace lifecycle RPC routes create Docker volumes and containers from the workspace image, then start, stop, and inspect those containers. Terminal startup remains a typed stub.
