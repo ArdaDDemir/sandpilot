@@ -27,9 +27,6 @@ const createDefaultProviderStore = (): ProviderAccountStore => {
     },
     async disconnect() {
       throw new Error("Provider store is not configured");
-    },
-    async updateStatus() {
-      throw new Error("Provider store is not configured");
     }
   };
 };
@@ -70,7 +67,6 @@ export const createApiServer = async ({
     authSecret: config.authSecret,
     isProduction: process.env.NODE_ENV === "production",
     providerStore,
-    runnerClient,
     userStore
   });
 

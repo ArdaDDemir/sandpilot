@@ -247,6 +247,12 @@ a {
   line-height: 1.5;
 }
 
+.provider-card .provider-helper {
+  margin-top: 0;
+  color: #5d6b62;
+  font-size: 0.9rem;
+}
+
 .status-pill {
   width: fit-content;
   border: 1px solid #c7cfc5;
@@ -287,104 +293,6 @@ a {
   color: #17201b;
 }
 
-.modal-backdrop {
-  position: fixed;
-  inset: 0;
-  display: grid;
-  place-items: center;
-  overflow-y: auto;
-  background: rgb(23 32 27 / 0.42);
-  padding: 24px;
-}
-
-.auth-modal {
-  display: grid;
-  gap: 18px;
-  width: min(100%, 720px);
-  border: 1px solid #d9d5cb;
-  border-radius: 8px;
-  background: #fffdf8;
-  box-shadow: 0 18px 48px rgb(23 32 27 / 0.2);
-  padding: 24px;
-}
-
-.modal-header {
-  display: flex;
-  align-items: start;
-  justify-content: space-between;
-  gap: 18px;
-}
-
-.modal-header h2 {
-  margin-top: 10px;
-  font-size: 1.8rem;
-}
-
-.modal-status {
-  color: #4e5f55;
-  line-height: 1.5;
-}
-
-.auth-details {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  gap: 10px 14px;
-  align-items: center;
-  border: 1px solid #d9d5cb;
-  border-radius: 8px;
-  padding: 16px;
-}
-
-.auth-details div {
-  display: grid;
-  gap: 5px;
-  min-width: 0;
-}
-
-.auth-details span {
-  color: #5d6b62;
-  font-size: 0.78rem;
-  font-weight: 700;
-  text-transform: uppercase;
-}
-
-.auth-details strong {
-  overflow-wrap: anywhere;
-  font-size: 0.95rem;
-  line-height: 1.4;
-}
-
-.terminal-output {
-  display: grid;
-  gap: 6px;
-  min-height: 180px;
-  max-height: 280px;
-  overflow: auto;
-  border: 1px solid #c7cfc5;
-  border-radius: 8px;
-  background: #17201b;
-  color: #f7f4ee;
-  font-family: "SFMono-Regular", Consolas, "Liberation Mono", monospace;
-  font-size: 0.88rem;
-  line-height: 1.5;
-  padding: 14px;
-}
-
-.terminal-output p {
-  overflow-wrap: anywhere;
-}
-
-.stream-stderr {
-  color: #ffd4d4;
-}
-
-.modal-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 10px;
-  justify-content: flex-end;
-}
-
 @media (max-width: 760px) {
   .shell {
     padding: 28px;
@@ -412,31 +320,5 @@ a {
   .provider-grid {
     grid-template-columns: 1fr;
     margin-top: 34px;
-  }
-
-  .modal-backdrop {
-    align-items: start;
-    padding: 14px;
-  }
-
-  .auth-modal {
-    padding: 18px;
-  }
-
-  .modal-header {
-    align-items: flex-start;
-    flex-direction: column;
-  }
-
-  .auth-details {
-    grid-template-columns: 1fr;
-  }
-
-  .modal-actions {
-    justify-content: stretch;
-  }
-
-  .modal-actions button {
-    flex: 1 1 140px;
   }
 }

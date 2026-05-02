@@ -19,9 +19,9 @@ export type AuthErrorResponse = {
   error: string;
 };
 
-export type AiProvider = "CODEX" | "CLAUDE" | "OPENCODE" | "GITHUB";
+export type ProviderKind = "CODEX" | "CLAUDE" | "OPENCODE" | "GITHUB";
 
-export type ProviderConnectionStatus =
+export type ProviderStatus =
   | "DISCONNECTED"
   | "CONNECTING"
   | "CONNECTED"
@@ -34,30 +34,37 @@ export type ProviderAuthMode =
   | "OAUTH_FILE"
   | "UNKNOWN";
 
-export type ProviderSummary = {
-  provider: AiProvider;
+export type ProviderCard = {
+  provider: ProviderKind;
   name: string;
   description: string;
-  status: ProviderConnectionStatus;
+  helperText: string;
+  status: ProviderStatus;
   authMode: ProviderAuthMode;
   displayName: string | null;
   lastVerifiedAt: string | null;
   hasCredential: boolean;
 };
 
+export type AiProvider = ProviderKind;
+export type ProviderConnectionStatus = ProviderStatus;
+export type ProviderSummary = ProviderCard;
+
 export type ProvidersResponse = {
-  providers: ProviderSummary[];
+  providers: ProviderCard[];
 };
 
-export type ProviderActionResponse = {
-  provider: ProviderSummary;
+export type ProviderConnectResponse = {
+  provider: ProviderCard;
 };
 
-export type RpcErrorCode =
-  | "RUNNER_UNAVAILABLE"
-  | "RUNNER_BAD_RESPONSE"
-  | "RUNNER_AUTH_FAILED"
-  | "RPC_NOT_IMPLEMENTED";
+export type ProviderDisconnectResponse = {
+  provider: ProviderCard;
+};
+
+export type ProviderActionResponse = ProviderConnectResponse;
+
+export type RpcErrorCode = "RUNNER_UNAVAILABLE" | "RUNNER_BAD_RESPONSE" | "RPC_NOT_IMPLEMENTED";
 
 export type RpcError = {
   code: RpcErrorCode;
@@ -84,7 +91,7 @@ export type CodexAuthStartRequest = {
 };
 
 export type CodexAuthStartResponse = {
-  status: "PENDING";
+  status: "STUBBED";
   message: string;
 };
 
@@ -94,41 +101,9 @@ export type CodexAuthStatusRequest = {
 };
 
 export type CodexAuthStatusResponse = {
-  status: "NOT_STARTED" | "PENDING" | "CONNECTED" | "ERROR" | "TIMEOUT" | "CANCELLED";
+  status: "STUBBED";
   message: string;
 };
-
-export type CodexAuthDisconnectRequest = {
-  userId: string;
-};
-
-export type CodexAuthDisconnectResponse = {
-  status: "DISCONNECTED";
-  message: string;
-};
-
-export type CodexAuthCancelRequest = {
-  userId: string;
-};
-
-export type CodexAuthCancelResponse = {
-  status: "CANCELLED";
-  message: string;
-};
-
-export type CodexAuthEvent =
-  | {
-      type: "output";
-      stream: "stdout" | "stderr";
-      line: string;
-      createdAt: string;
-    }
-  | {
-      type: "status";
-      status: "CONNECTING" | "CONNECTED" | "ERROR" | "TIMEOUT" | "CANCELLED";
-      message: string;
-      createdAt: string;
-    };
 
 export type WorkspaceCreateRequest = {
   userId: string;
@@ -157,25 +132,30 @@ export const providerCatalog = [
   {
     provider: "CODEX",
     name: "Codex",
-    description: "Connect Codex auth for running Codex sessions in workspaces."
+    description: "Connect Codex auth to run Codex sessions inside Sandpilot workspaces.",
+    helperText: "Used for future Codex-powered coding sessions."
   },
   {
     provider: "CLAUDE",
     name: "Claude Code",
-    description: "Prepare Claude Code account access for future agent sessions."
+    description: "Connect Claude Code or API credentials for Claude-powered coding sessions.",
+    helperText: "Used for future Claude Code sessions inside workspaces."
   },
   {
     provider: "OPENCODE",
     name: "OpenCode",
-    description: "Connect OpenCode credentials for self-hosted coding workflows."
+    description: "Connect OpenCode-compatible provider credentials.",
+    helperText: "Used for future OpenCode-compatible coding sessions."
   },
   {
     provider: "GITHUB",
     name: "GitHub",
-    description: "Connect GitHub for repository access and future push workflows."
+    description: "Connect GitHub credentials for clone, push, and pull request workflows.",
+    helperText: "Used for repository clone, push, and pull request workflows."
   }
 ] as const satisfies ReadonlyArray<{
-  provider: AiProvider;
+  provider: ProviderKind;
   name: string;
   description: string;
+  helperText: string;
 }>;

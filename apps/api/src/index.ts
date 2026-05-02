@@ -72,7 +72,7 @@ const providerStore: ProviderAccountStore = {
 
     return accounts.map(toProviderRecord);
   },
-  async startConnect(userId, provider): Promise<ProviderAccountRecord> {
+  async startConnect(userId, provider, authMode): Promise<ProviderAccountRecord> {
     const account = await prisma.providerAccount.upsert({
       where: {
         userId_provider: {
@@ -81,11 +81,11 @@ const providerStore: ProviderAccountStore = {
         }
       },
       update: {
-        authMode: "UNKNOWN",
+        authMode,
         status: "CONNECTING"
       },
       create: {
-        authMode: "UNKNOWN",
+        authMode,
         provider,
         status: "CONNECTING",
         userId
@@ -139,28 +139,6 @@ const providerStore: ProviderAccountStore = {
           }
         }
       });
-    });
-
-    return toProviderRecord(account);
-  },
-  async updateStatus(userId, provider, status): Promise<ProviderAccountRecord> {
-    const account = await prisma.providerAccount.update({
-      where: {
-        userId_provider: {
-          userId,
-          provider
-        }
-      },
-      data: {
-        status
-      },
-      include: {
-        credential: {
-          select: {
-            id: true
-          }
-        }
-      }
     });
 
     return toProviderRecord(account);

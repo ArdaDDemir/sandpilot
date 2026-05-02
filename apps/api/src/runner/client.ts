@@ -1,64 +1,14 @@
 import type {
-  CodexAuthDisconnectRequest,
-  CodexAuthDisconnectResponse,
-  CodexAuthEvent,
-  CodexAuthStartRequest,
-  CodexAuthStartResponse,
   RunnerHealthResponse,
   RpcResult
 } from "@sandpilot/shared";
 
 export type RunnerClient = {
   getHealth(): Promise<RpcResult<RunnerHealthResponse>>;
-  startCodexAuth?(
-    request: CodexAuthStartRequest
-  ): Promise<RpcResult<CodexAuthStartResponse>>;
-  disconnectCodexAuth?(
-    request: CodexAuthDisconnectRequest
-  ): Promise<RpcResult<CodexAuthDisconnectResponse>>;
-  streamCodexAuthEvents?(
-    userId: string,
-    onEvent: (event: CodexAuthEvent) => void,
-    signal?: AbortSignal
-  ): Promise<RpcResult<{ ok: true }>>;
 };
 
 export const createRunnerClient = (runnerUrl: string): RunnerClient => {
   const baseUrl = runnerUrl.replace(/\/+$/, "");
-
-  const postJson = async <TResponse>(
-    path: string,
-    payload: unknown
-  ): Promise<RpcResult<TResponse>> => {
-    try {
-      const response = await fetch(`${baseUrl}${path}`, {
-        body: JSON.stringify(payload),
-        headers: {
-          Accept: "application/json",
-          "Content-Type": "application/json"
-        },
-        method: "POST"
-      });
-
-      if (!response.ok) {
-        return {
-          error: {
-            code: "RUNNER_UNAVAILABLE",
-            message: `Runner RPC ${path} returned HTTP ${response.status}`
-          }
-        };
-      }
-
-      return (await response.json()) as TResponse;
-    } catch (error) {
-      return {
-        error: {
-          code: "RUNNER_UNAVAILABLE",
-          message: error instanceof Error ? error.message : "Runner is unavailable"
-        }
-      };
-    }
-  };
 
   const getHealth = async (): Promise<RpcResult<RunnerHealthResponse>> => {
     try {
@@ -103,80 +53,6 @@ export const createRunnerClient = (runnerUrl: string): RunnerClient => {
   };
 
   return {
-    async disconnectCodexAuth(request) {
-      return postJson<CodexAuthDisconnectResponse>(
-        "/rpc/codex/auth/disconnect",
-        request
-      );
-    },
-    getHealth,
-    async startCodexAuth(request) {
-      return postJson<CodexAuthStartResponse>("/rpc/codex/auth/start", request);
-    },
-    async streamCodexAuthEvents(userId, onEvent, signal) {
-      try {
-        const response = await fetch(
-          `${baseUrl}/rpc/codex/auth/events?userId=${encodeURIComponent(userId)}`,
-          {
-            headers: {
-              Accept: "text/event-stream"
-            },
-            signal
-          }
-        );
-
-        if (!response.ok || !response.body) {
-          return {
-            error: {
-              code: "RUNNER_UNAVAILABLE",
-              message: `Runner event stream returned HTTP ${response.status}`
-            }
-          };
-        }
-
-        const reader = response.body.getReader();
-        const decoder = new TextDecoder();
-        let buffer = "";
-
-        while (true) {
-          const { done, value } = await reader.read();
-
-          if (done) {
-            break;
-          }
-
-          buffer += decoder.decode(value, { stream: true });
-          const chunks = buffer.split("\n\n");
-          buffer = chunks.pop() ?? "";
-
-          for (const chunk of chunks) {
-            const dataLine = chunk
-              .split("\n")
-              .find((line) => line.startsWith("data: "));
-
-            if (dataLine) {
-              onEvent(JSON.parse(dataLine.slice("data: ".length)) as CodexAuthEvent);
-            }
-          }
-        }
-
-        return {
-          ok: true
-        };
-      } catch (error) {
-        if (signal?.aborted) {
-          return {
-            ok: true
-          };
-        }
-
-        return {
-          error: {
-            code: "RUNNER_UNAVAILABLE",
-            message: error instanceof Error ? error.message : "Runner is unavailable"
-          }
-        };
-      }
-    }
+    getHealth
   };
 };

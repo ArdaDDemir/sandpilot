@@ -21,15 +21,11 @@ export type ProviderAccountStore = {
   listForUser(userId: string): Promise<ProviderAccountRecord[]>;
   startConnect(
     userId: string,
-    provider: AiProvider
+    provider: AiProvider,
+    authMode: ProviderAuthMode
   ): Promise<ProviderAccountRecord>;
   disconnect(
     userId: string,
     provider: AiProvider
-  ): Promise<ProviderAccountRecord>;
-  updateStatus(
-    userId: string,
-    provider: AiProvider,
-    status: ProviderConnectionStatus
   ): Promise<ProviderAccountRecord>;
 };
