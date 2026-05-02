@@ -1,14 +1,84 @@
 # Security
 
-Sandpilot is intended to run untrusted coding-agent workloads in isolated Docker workspaces. This scaffold does not implement that isolation yet.
+Sandpilot is an early-alpha system for running coding agents in Docker workspaces. Coding agents can execute code, install dependencies, run development servers, read workspace files, and interact with Git remotes configured inside the workspace.
 
-Initial security goals:
+Do not treat this alpha as a hardened multi-tenant platform.
 
-- Keep platform authentication separate from provider authentication.
-- Treat provider tokens as sensitive secrets.
-- Run agent workspaces with least privilege.
-- Avoid mounting host secrets into workspaces by default.
-- Gate preview ports and workspace file access through explicit platform permissions.
-- Preserve auditability for workspace lifecycle events and Git actions.
+## Primary Security Boundary
 
-Security-sensitive features are intentionally deferred until the platform auth, provider auth, and runner phases have clear boundaries.
+Sandpilot has three main runtime layers:
+
+- **Web/API:** authenticates users, enforces workspace ownership, and exposes dashboard/API routes.
+- **Runner:** performs host operations such as Docker lifecycle, provider auth, terminal exec, file access, Git commands, and preview proxying.
+- **Workspace containers:** run user and agent commands as the non-root `agent` user inside `/workspace`.
+
+The runner is trusted infrastructure. It has access to Docker on the host and must only be reachable by the Sandpilot API or trusted operators.
+
+## Public Exposure
+
+Do not expose Sandpilot publicly without strong network and auth protection.
+
+For alpha deployments:
+
+- Put Sandpilot behind TLS.
+- Restrict access with a firewall, VPN, Tailscale, WireGuard, or trusted reverse proxy.
+- Use a strong `AUTH_SECRET`.
+- Disable unused ports at the firewall.
+- Do not expose the runner directly to the internet.
+
+## Docker Socket And Workspaces
+
+The Docker socket is used by the runner on the host. It is not mounted into workspace containers.
+
+Workspace containers are created from `sandpilot-workspace:local`, run as the non-root `agent` user, and mount a Docker volume at `/workspace`. This reduces accidental host access, but Docker containers are not a complete security boundary against malicious code or kernel/container escapes.
+
+Use Sandpilot only on infrastructure you control. Do not run untrusted workloads for untrusted users in the alpha.
+
+## Provider Auth Secrets
+
+Provider auth files are sensitive.
+
+Codex auth files live under:
+
+```text
+${SANDPILOT_SECRETS_DIR}/users/<sha256(userId)>/codex
+```
+
+Sandpilot should never print `auth.json`, return token contents to the frontend, or store raw token text in terminal events. The runner sanitizes provider-auth output before streaming it to the browser.
+
+When a workspace is created, the user's Codex secret directory may be mounted read-only at:
+
+```text
+/home/agent/.codex
+```
+
+Protect `SANDPILOT_SECRETS_DIR` with restrictive host permissions and regular backups appropriate for secrets.
+
+## Preview Ports
+
+Preview URLs may expose dev servers running inside workspaces. Those servers may include debug routes, environment-derived data, local cookies, or application state.
+
+Local preview URLs are proxied through the authenticated API. Production-style preview domains require careful deployment design. If previews are exposed outside a trusted network, put an auth-aware proxy in front of them.
+
+## File, Terminal, And Git Access
+
+Sandpilot validates workspace ownership before file, terminal, Git, and preview routes. Runner file and Git operations normalize paths and avoid shell string interpolation where commands are executed.
+
+Even with those checks, a user with workspace access can run arbitrary code inside their workspace. Treat workspace access as equivalent to shell access inside that container.
+
+## Alpha Limitations
+
+Current alpha limitations include:
+
+- No team/RBAC model.
+- No production-grade sandboxing.
+- No audit log for every terminal byte or file edit.
+- Limited preview auth options.
+- No Kubernetes isolation.
+- No hardened multi-tenant scheduler.
+
+See [Known limitations](known-limitations.md).
+
+## Reporting Security Issues
+
+If this repository is published publicly, add a private security contact before accepting broad usage. Until then, avoid posting secrets, tokens, or exploit details in public issues.

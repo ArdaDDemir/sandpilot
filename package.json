@@ -12,6 +12,7 @@
     "db:migrate:deploy": "pnpm --filter @sandpilot/db db:migrate:deploy",
     "db:seed": "pnpm --filter @sandpilot/db db:seed",
     "lint": "turbo run lint",
+    "check:requirements": "tsx scripts/check-requirements.ts",
     "smoke:local": "node scripts/smoke-local.mjs",
     "smoke:workspace": "tsx scripts/smoke-workspace.ts",
     "typecheck": "pnpm db:generate && turbo run typecheck",

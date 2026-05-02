@@ -1,14 +1,103 @@
 # Sandpilot
 
-Sandpilot is a self-hosted agent cloud for coding agents like Codex, Claude Code, and OpenCode.
+Sandpilot is a self-hosted agent cloud for coding agents such as Codex, Claude Code, and OpenCode.
 
-The goal is to let users install Sandpilot on their own Ubuntu server, log in through a web dashboard, connect provider auth, create isolated Docker workspaces, and run coding agents with terminal output, file inspection, diffs, preview ports, and Git workflows.
+It is designed for people who want to run coding agents on infrastructure they control: install Sandpilot on an Ubuntu server, log in through a web dashboard, connect provider auth, create Docker-backed workspaces, inspect files and diffs, expose preview ports, and push code through Git workflows.
 
-## Status
+## Current Status: Early Alpha
 
-Sandpilot is in early alpha. This repository currently contains the initial monorepo scaffold, local email/password authentication, provider settings, runner RPC, a Codex device-auth flow, Docker workspace lifecycle management, repository cloning, web terminals, initial Codex agent sessions, a basic workspace file explorer/editor, Git status/diff review, and manual preview ports.
+Sandpilot is usable for local development and dogfooding, but it is not production-ready. Expect sharp edges, missing controls, and breaking changes.
 
-## Local Development
+Current alpha capabilities include:
+
+- Local email/password auth with HTTP-only cookie sessions.
+- Provider settings for Codex, Claude Code, OpenCode, and GitHub.
+- Codex device-auth flow through the runner.
+- Docker workspace image and workspace lifecycle management.
+- Optional public Git repository clone on workspace creation.
+- Browser terminal into workspace containers.
+- Codex session infrastructure inside workspaces.
+- File browser and basic text editor.
+- Git status, diff, stage, unstage, commit, and push.
+- Manual preview port exposure.
+- Local diagnostics and smoke-test scripts.
+
+## Features
+
+- **Self-hosted control plane:** Next.js dashboard, Fastify API, and runner service.
+- **Docker workspaces:** each workspace uses a Sandpilot Docker image, a Docker volume, and a non-root `agent` user.
+- **Provider auth boundary:** provider auth is user-scoped and handled by the runner; token contents are not sent to the browser.
+- **Developer workflow tools:** terminal, file explorer, diff viewer, Git actions, and previews.
+- **Local-first setup:** Docker Compose for Postgres and Redis, pnpm workspaces, Prisma migrations, and typed packages.
+
+## Screenshots
+
+Screenshots are not included yet. Suggested alpha screenshots before publishing:
+
+- Dashboard and workspace list.
+- Provider settings with Codex connected.
+- Workspace terminal tab.
+- Files and Git diff tabs.
+- Preview tab with a running local app.
+
+## Architecture Overview
+
+Sandpilot is a pnpm TypeScript monorepo:
+
+```text
+apps/
+  web/      Next.js dashboard
+  api/      Fastify API and auth/session boundary
+  runner/   Host operations service for Docker, provider auth, and exec streams
+
+packages/
+  shared/   Shared TypeScript API/RPC types
+  db/       Prisma schema and database client
+  config/   Shared config helpers
+
+images/
+  workspace/  Base developer workspace image
+
+infra/
+  docker-compose.yml for local Postgres and Redis
+```
+
+The browser talks to `apps/api`. The API verifies authentication and ownership, then calls `apps/runner` over HTTP/WebSocket RPC for host operations. Workspace containers never receive the host Docker socket.
+
+More detail:
+
+- [Architecture](docs/architecture.md)
+- [Workspace containers](docs/workspaces.md)
+- [Provider auth](docs/provider-auth.md)
+- [Preview ports](docs/preview.md)
+- [Security](docs/security.md)
+- [Known limitations](docs/known-limitations.md)
+
+## Requirements
+
+For local development:
+
+- Node.js LTS
+- pnpm 9.x
+- Docker Engine or Docker Desktop with Docker Compose v2
+- Git
+- A shell that can run `pnpm`, `docker`, and `git`
+
+For the target alpha server:
+
+- Ubuntu 22.04 or 24.04
+- Docker Engine
+- Node.js LTS
+- pnpm
+- Git
+
+Check your local machine:
+
+```bash
+pnpm check:requirements
+```
+
+## Local Quickstart
 
 Install dependencies:
 
@@ -16,7 +105,7 @@ Install dependencies:
 pnpm install
 ```
 
-Copy the example environment file:
+Create your local environment file:
 
 ```bash
 cp .env.example .env
@@ -28,13 +117,19 @@ Start Postgres and Redis:
 docker compose -f infra/docker-compose.yml up -d
 ```
 
-Postgres is published on host port `15432` to avoid colliding with a local Postgres install on `5432`.
+The default local Postgres URL uses host port `15432` to avoid colliding with a local Postgres on `5432`.
 
-Run database migrations and seed the local admin user:
+Run migrations and seed the admin user:
 
 ```bash
 pnpm db:migrate
 pnpm db:seed
+```
+
+Build the workspace image:
+
+```bash
+pnpm workspace:image:build
 ```
 
 Start the web app, API, and runner:
@@ -43,212 +138,136 @@ Start the web app, API, and runner:
 pnpm dev
 ```
 
-Default local services:
+Open:
 
 - Web dashboard: `http://localhost:3000`
 - API health: `http://localhost:4000/health`
 - Runner health: `http://localhost:4001/health`
-- Login: `http://localhost:3000/login`
-- Register: `http://localhost:3000/register`
+- Diagnostics: `http://localhost:3000/system/diagnostics`
 
-Seeded local login:
+## Login Credentials For Seed User
+
+The seed script creates:
 
 - Email: `admin@sandpilot.local`
 - Password: `sandpilot`
 
-Useful checks:
+The password is stored as a bcrypt hash, not plaintext.
+
+## Workspace Smoke Test
+
+After `pnpm dev` is running, you can run a browser-free smoke test:
 
 ```bash
-pnpm typecheck
-pnpm lint
-pnpm build
-pnpm smoke:local
 pnpm smoke:workspace
 ```
 
-`pnpm smoke:workspace` logs in through the API, creates a real Docker workspace,
-runs non-interactive tool checks inside the container, writes and commits a
-README, verifies Git status/diff plumbing, then stops the workspace. It does not
-require a browser or Codex auth. Live preview process startup is still a manual
-smoke-test step.
+It logs in through the API, creates a Docker workspace, runs tool checks inside the container, creates a small Git repo, verifies Git status, and stops the workspace.
 
-## Workspace Image
+Manual workspace smoke test:
 
-Sandpilot includes an initial Docker image for future coding-agent workspaces at `images/workspace/Dockerfile`.
-
-Build it locally:
+1. Log in at `http://localhost:3000/login`.
+2. Open `Workspaces`.
+3. Create a workspace with an empty repo URL.
+4. Open the workspace detail page.
+5. In the Terminal tab, run:
 
 ```bash
-pnpm workspace:image:build
+whoami
+pwd
+node --version
+python3 --version
+git --version
 ```
 
-Smoke-test the built image:
+Expected:
+
+```text
+agent
+/workspace
+```
+
+Full checklist: [Local smoke test](docs/local-smoke-test.md).
+
+## Codex Auth Smoke Test
+
+Codex auth requires the real Codex CLI and an external login flow.
+
+1. Install the Codex CLI for the same host/user that runs the Sandpilot runner.
+2. Confirm:
 
 ```bash
-docker run --rm sandpilot-workspace:local whoami
-docker run --rm sandpilot-workspace:local node --version
-docker run --rm sandpilot-workspace:local pnpm --version
-docker run --rm sandpilot-workspace:local git --version
-docker run --rm sandpilot-workspace:local python3 --version
-docker run --rm sandpilot-workspace:local bash -lc "touch /workspace/smoke-test && test -w /workspace"
+codex --version
 ```
 
-The container should run as `agent`. The workspace image does not mount the host Docker socket. It installs the Codex CLI from the pinned `@openai/codex@0.128.0` npm package by default, and does not install Claude Code yet. The package can be overridden with Docker build arg `CODEX_CLI_PACKAGE`. The runner uses `SANDPILOT_WORKSPACE_IMAGE` to choose which image to launch, defaulting to `sandpilot-workspace:local`. See `docs/workspaces.md` for details.
+3. Start Sandpilot with `pnpm dev`.
+4. Log in.
+5. Open `Settings -> Providers`.
+6. Click `Connect` on Codex.
+7. Complete the external device-auth flow.
+8. Verify the Codex provider status becomes `CONNECTED`.
 
-## Database
+Tokens are never returned to the frontend. See [Provider auth](docs/provider-auth.md).
 
-Prisma lives in `packages/db`.
+## Preview Smoke Test
 
-Common commands:
+1. Open a workspace terminal.
+2. Start a server that listens on all interfaces:
 
 ```bash
-pnpm db:generate
-pnpm db:migrate
-pnpm db:migrate:deploy
-pnpm db:seed
+python3 -m http.server 8000 --bind 0.0.0.0
 ```
 
-The seed creates a test user:
+3. Open the Preview tab.
+4. Expose port `8000`.
+5. Open the preview URL or iframe.
 
-- Email: `admin@sandpilot.local`
-- Name: `Admin`
-- Password: `sandpilot`
+Local previews use authenticated API proxy URLs. Production-style preview domains are controlled by `PREVIEW_BASE_DOMAIN`. See [Preview ports](docs/preview.md).
 
-The seed stores the password as a bcrypt hash. The schema currently models users, provider accounts, encrypted provider credentials, workspaces, agent sessions, terminal events, and preview ports.
+## Security Notes
 
-## Authentication
+Sandpilot runs coding agents that can execute code. Treat it as sensitive infrastructure.
 
-Sandpilot v0 uses local email/password authentication.
+- Do not expose an alpha Sandpilot instance directly to the public internet without strong auth, TLS, firewalling, and network controls.
+- The runner talks to Docker on the host. The Docker socket is not mounted into workspace containers.
+- Workspace containers are useful isolation, but they are not a complete security boundary.
+- Provider auth files are sensitive secrets. Protect `SANDPILOT_SECRETS_DIR`.
+- Preview URLs can expose dev servers and app data.
+- Use Sandpilot alpha only on infrastructure you control.
 
-- `POST /auth/register`
-- `POST /auth/login`
-- `POST /auth/logout`
-- `GET /auth/me`
+Read [Security](docs/security.md) and [Known limitations](docs/known-limitations.md) before running Sandpilot beyond local development.
 
-Passwords are hashed with bcrypt before storage. Browser sessions use an HTTP-only `sandpilot_session` cookie containing a signed JWT. Set `AUTH_SECRET` in `.env` to a long random value before using Sandpilot outside local development.
+## Roadmap
 
-The dashboard at `/dashboard` is protected. Unauthenticated users are redirected to `/login`.
+The v0 roadmap is intentionally incremental:
 
-Codex device auth is implemented through the runner. Claude Code, OpenCode, GitHub credential capture, and external OAuth flows are not implemented yet.
+1. Platform auth
+2. Provider auth
+3. Workspace runner
+4. Codex session
+5. Git diff and commit review
+6. Preview ports
+7. Hardening, packaging, and deployment docs
 
-## Diagnostics
+See [Roadmap](docs/roadmap.md).
 
-The protected diagnostics page lives at `/system/diagnostics`. It checks the API, runner, database, Redis, Docker daemon, workspace image, Codex CLI, secrets directory, and preview configuration.
+## Contributing
 
-The workspace Agent tab also checks workspace-specific Codex readiness: whether the workspace is running, whether `codex` exists inside the workspace image, whether the current user's read-only Codex credential mount is present, and whether local Codex auth files exist.
+Sandpilot is early, so small, focused changes are easiest to review.
 
-Common fixes shown by the page:
-
-- Docker daemon unavailable: start Docker Desktop or the Docker daemon.
-- Workspace image missing: run `pnpm workspace:image:build`.
-- Codex CLI missing: install Codex CLI and make sure `codex --version` works in the runner shell.
-- Runner unreachable: start `pnpm dev` and verify `RUNNER_URL`.
-- Database unavailable: start Postgres and run `pnpm db:migrate`.
-
-For the full manual flow, see `docs/local-smoke-test.md`.
-
-## Provider Settings
-
-The provider settings page lives at `/settings/providers`.
-
-Current provider API routes:
-
-- `GET /providers`
-- `POST /providers/:provider/connect/start`
-- `POST /providers/:provider/disconnect`
-
-Supported providers are `CODEX`, `CLAUDE`, `OPENCODE`, and `GITHUB`. Codex connect starts `codex login --device-auth` in the runner, with `CODEX_HOME` scoped to the current Sandpilot user. Disconnect moves the provider to `DISCONNECTED`, removes any stored credential row, and removes that user's local Codex secret directory. Other providers only track connection state for now.
-
-If the runner cannot find the Codex CLI on `PATH`, Codex connect returns `CODEX_CLI_NOT_FOUND` and the web UI shows: `Codex CLI is not installed or not available to the runner.`
-
-### Codex Smoke Test
-
-1. Install the Codex CLI and make sure `codex --version` works for the same shell/user that runs `apps/runner`.
-2. Start Postgres and Redis: `docker compose -f infra/docker-compose.yml up -d`.
-3. Run migrations: `pnpm db:migrate`.
-4. Start web, API, and runner: `pnpm dev`.
-5. Register or log in to Sandpilot.
-6. Open `Settings -> Providers`.
-7. Click `Connect` on Codex.
-8. Complete the external device-auth flow shown by the Codex CLI output.
-9. Verify the Codex provider status becomes `CONNECTED`.
-
-## API And Runner
-
-`apps/api` is the main backend and control plane. `apps/runner` is the host-operations service that will eventually own Docker, PTY, provider auth, and workspace execution.
-
-The API talks to the runner over HTTP using `RUNNER_URL`.
-
-Runner routes:
-
-- `GET /health`
-- `GET /rpc/diagnostics`
-- `POST /rpc/codex/auth/start`
-- `POST /rpc/codex/auth/status`
-- `GET /rpc/codex/auth/events`
-- `POST /rpc/codex/auth/disconnect`
-- `POST /rpc/workspaces/create`
-- `POST /rpc/workspaces/start`
-- `POST /rpc/workspaces/stop`
-- `POST /rpc/workspaces/inspect`
-- `POST /rpc/workspaces/start-terminal`
-- `POST /rpc/agent-sessions/codex/start`
-- `POST /rpc/agent-sessions/codex/diagnostics`
-- `POST /rpc/agent-sessions/stop`
-- `WS /rpc/agent-sessions/stream`
-- `POST /rpc/workspaces/files/list`
-- `POST /rpc/workspaces/files/read`
-- `POST /rpc/workspaces/files/write`
-- `POST /rpc/workspaces/git/status`
-- `POST /rpc/workspaces/git/diff`
-- `POST /rpc/workspaces/git/stage`
-- `POST /rpc/workspaces/git/unstage`
-- `POST /rpc/workspaces/git/commit`
-- `POST /rpc/workspaces/git/push`
-- `POST /rpc/workspaces/preview/verify`
-- `POST /rpc/workspaces/preview/proxy`
-- `POST /rpc/workspaces/exec`
-
-API routes:
-
-- `GET /system/runner-health`
-- `GET /system/diagnostics`
-- `GET /workspaces`
-- `POST /workspaces`
-- `GET /workspaces/:id`
-- `POST /workspaces/:id/start`
-- `POST /workspaces/:id/stop`
-- `WS /workspaces/:id/terminal`
-- `POST /workspaces/:id/agent-sessions`
-- `GET /workspaces/:id/agent-sessions/codex/diagnostics`
-- `POST /workspaces/:id/agent-sessions/:sessionId/stop`
-- `WS /workspaces/:id/agent-sessions/:sessionId/stream`
-- `GET /workspaces/:id/files?path=`
-- `GET /workspaces/:id/files/read?path=`
-- `PUT /workspaces/:id/files/write`
-- `GET /workspaces/:id/git/status`
-- `GET /workspaces/:id/git/diff?path=`
-- `POST /workspaces/:id/git/stage`
-- `POST /workspaces/:id/git/unstage`
-- `POST /workspaces/:id/git/commit`
-- `POST /workspaces/:id/git/push`
-- `POST /workspaces/:id/exec`
-- `POST /workspaces/:id/preview-ports`
-- `GET /workspaces/:id/preview-ports`
-- `DELETE /workspaces/:id/preview-ports/:previewPortId`
-- `GET /previews/:previewPortId/*`
-
-`GET /health` on the runner includes whether the Codex CLI is available, the configured secrets directory, and the runner version. `/system/runner-health` is protected by Sandpilot auth and proxies that health response through the API. Workspace lifecycle RPC routes create Docker volumes and containers from the workspace image, then start, stop, and inspect those containers. If a workspace is created with a valid HTTP(S) or Git SSH repo URL, the runner clones it into `/workspace` and stores the detected default branch. Workspace detail pages include an authenticated xterm.js terminal that proxies through the API into a runner-managed `/bin/bash` exec session inside the container. The Agent tab can start one Codex session per workspace, proxy live output over WebSocket, and send user input back to the Codex process. The Files tab can list directories, read text files up to 1 MB, and save edits back into `/workspace`.
-
-The Git tab shows changed files from `git status --porcelain=v1`, renders unified diffs, and can stage, unstage, commit, and push. Git commands run inside the workspace container as `agent`, in `/workspace`, with argv arrays rather than shell strings. Commit requires Git identity to be configured inside the workspace:
+Start with:
 
 ```bash
-git config user.email agent@sandpilot.local
-git config user.name Agent
+pnpm install
+pnpm check:requirements
+pnpm typecheck
+pnpm lint
+pnpm --filter @sandpilot/api test
+pnpm --filter @sandpilot/runner test
 ```
 
-Push uses `origin` and the current branch by default. Remote credentials must already be configured inside the workspace.
+See [CONTRIBUTING.md](CONTRIBUTING.md) for development workflow, testing expectations, and issue guidance.
 
-The Preview tab lets a user manually expose a server already running inside the workspace, such as `pnpm dev --host 0.0.0.0` on port `3000`. Local previews use authenticated API URLs like `http://localhost:4000/previews/<previewPortId>/`. Set `PREVIEW_BASE_DOMAIN` for production-style preview hostnames. See `docs/preview.md`.
+## License
 
-Codex credentials are mounted read-only into newly created workspace containers at `/home/agent/.codex`. Existing containers created before Codex credential mounts were added must be recreated before starting Codex sessions.
+Sandpilot is intended to be released as open source. A project license file should be added before public distribution so users and contributors have clear legal terms.
