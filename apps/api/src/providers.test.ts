@@ -4,6 +4,7 @@ import { createApiServer } from "./server.js";
 import { createSessionToken, sessionCookieName } from "./auth/session.js";
 import type { AuthUserRecord } from "./auth/types.js";
 import type { ProviderAccountRecord, ProviderAccountStore } from "./providers/types.js";
+import type { RunnerClient } from "./runner/client.js";
 
 const config = {
   apiPort: 4000,
@@ -13,7 +14,8 @@ const config = {
   publicApiUrl: "http://localhost:4000",
   redisUrl: "redis://localhost:6379",
   runnerPort: 4001,
-  runnerUrl: "http://localhost:4001"
+  runnerUrl: "http://localhost:4001",
+  sandpilotSecretsDir: ".sandpilot/test-secrets"
 };
 
 const createMemoryStores = () => {
@@ -99,6 +101,19 @@ const createMemoryStores = () => {
       };
       providerAccounts.push(account);
       return account;
+    },
+    async updateStatus(userId, provider, status) {
+      const existing = providerAccounts.find(
+        (account) => account.userId === userId && account.provider === provider
+      );
+
+      if (!existing) {
+        throw new Error("Provider account not found");
+      }
+
+      existing.status = status;
+      existing.updatedAt = new Date();
+      return existing;
     }
   };
 
@@ -206,14 +221,14 @@ test("connect start creates or updates the current user's provider account", asy
 
   const response = await server.inject({
     method: "POST",
-    url: "/providers/CODEX/connect/start",
+    url: "/providers/OPENCODE/connect/start",
     headers: {
       cookie: await authCookieFor("user_1")
     }
   });
 
   assert.equal(response.statusCode, 200);
-  assert.equal(response.json().provider.provider, "CODEX");
+  assert.equal(response.json().provider.provider, "OPENCODE");
   assert.equal(response.json().provider.status, "CONNECTING");
   assert.equal(memory.providerAccounts[0]?.userId, "user_1");
 
@@ -274,6 +289,130 @@ test("provider actions reject unsupported providers", async () => {
 
   assert.equal(response.statusCode, 400);
   assert.equal(response.json().error, "Unsupported provider");
+
+  await server.close();
+});
+
+test("codex connect starts runner auth for the current user", async () => {
+  const memory = createMemoryStores();
+  const starts: Array<{ providerAccountId: string; userId: string }> = [];
+  const runnerClient: RunnerClient = {
+    async getHealth() {
+      return { status: "ok", service: "runner" };
+    },
+    async startCodexAuth(request) {
+      starts.push(request);
+      return {
+        status: "PENDING",
+        message: "Codex auth started"
+      };
+    }
+  };
+  const server = await createApiServer({
+    config,
+    providerStore: memory.providerStore,
+    runnerClient,
+    userStore: memory.userStore
+  });
+
+  const response = await server.inject({
+    method: "POST",
+    url: "/providers/codex/connect/start",
+    headers: {
+      cookie: await authCookieFor("user_1")
+    }
+  });
+
+  assert.equal(response.statusCode, 200);
+  assert.equal(response.json().provider.status, "CONNECTING");
+  assert.equal(starts.length, 1);
+  assert.equal(starts[0]?.userId, "user_1");
+  assert.equal(starts[0]?.providerAccountId, memory.providerAccounts[0]?.id);
+
+  await server.close();
+});
+
+test("codex events update provider status to connected", async () => {
+  const memory = createMemoryStores();
+  await memory.providerStore.startConnect("user_1", "CODEX");
+  const runnerClient: RunnerClient = {
+    async getHealth() {
+      return { status: "ok", service: "runner" };
+    },
+    async streamCodexAuthEvents(_userId, onEvent) {
+      onEvent({
+        type: "output",
+        stream: "stdout",
+        line: "Open https://auth.openai.com/device and enter ABCD-EFGH",
+        createdAt: new Date().toISOString()
+      });
+      onEvent({
+        type: "status",
+        status: "CONNECTED",
+        message: "Codex auth completed",
+        createdAt: new Date().toISOString()
+      });
+      return { ok: true };
+    }
+  };
+  const server = await createApiServer({
+    config,
+    providerStore: memory.providerStore,
+    runnerClient,
+    userStore: memory.userStore
+  });
+
+  const response = await server.inject({
+    method: "GET",
+    url: "/providers/codex/connect/events",
+    headers: {
+      cookie: await authCookieFor("user_1")
+    }
+  });
+
+  assert.equal(response.statusCode, 200);
+  assert.match(response.body, /event: codex-auth/);
+  assert.match(response.body, /ABCD-EFGH/);
+  assert.equal(memory.providerAccounts[0]?.status, "CONNECTED");
+
+  await server.close();
+});
+
+test("codex disconnect asks runner to remove local secrets", async () => {
+  const memory = createMemoryStores();
+  await memory.providerStore.startConnect("user_1", "CODEX");
+  await memory.providerStore.updateStatus("user_1", "CODEX", "CONNECTED");
+  const disconnects: string[] = [];
+  const runnerClient: RunnerClient = {
+    async getHealth() {
+      return { status: "ok", service: "runner" };
+    },
+    async disconnectCodexAuth(request) {
+      disconnects.push(request.userId);
+      return {
+        status: "DISCONNECTED",
+        message: "Codex auth files removed"
+      };
+    }
+  };
+  const server = await createApiServer({
+    config,
+    providerStore: memory.providerStore,
+    runnerClient,
+    userStore: memory.userStore
+  });
+
+  const response = await server.inject({
+    method: "POST",
+    url: "/providers/CODEX/disconnect",
+    headers: {
+      cookie: await authCookieFor("user_1")
+    }
+  });
+
+  assert.equal(response.statusCode, 200);
+  assert.equal(response.json().provider.status, "DISCONNECTED");
+  assert.deepEqual(disconnects, ["user_1"]);
 
   await server.close();
 });

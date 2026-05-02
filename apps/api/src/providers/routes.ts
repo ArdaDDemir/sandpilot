@@ -3,17 +3,20 @@ import {
   providerCatalog,
   type AiProvider,
   type ProviderActionResponse,
+  type CodexAuthEvent,
   type ProvidersResponse,
   type ProviderSummary
 } from "@sandpilot/shared";
 import { createAuthMiddleware } from "../auth/routes.js";
 import type { AuthUserStore } from "../auth/types.js";
 import type { ProviderAccountRecord, ProviderAccountStore } from "./types.js";
+import type { RunnerClient } from "../runner/client.js";
 
 type ProviderRouteOptions = {
   authSecret: string;
   isProduction: boolean;
   providerStore: ProviderAccountStore;
+  runnerClient: RunnerClient;
   userStore: AuthUserStore;
 };
 
@@ -64,6 +67,15 @@ export const registerProviderRoutes = async (
   options: ProviderRouteOptions
 ) => {
   const authenticate = createAuthMiddleware(options);
+
+  const sendRunnerError = (
+    reply: FastifyReply,
+    error: { code: string; message: string }
+  ) => {
+    reply.code(502).send({
+      error
+    });
+  };
 
   server.get(
     "/providers",
@@ -117,9 +129,109 @@ export const registerProviderRoutes = async (
 
       const account = await options.providerStore.startConnect(userId, provider);
 
+      if (provider === "CODEX") {
+        if (!options.runnerClient.startCodexAuth) {
+          await options.providerStore.updateStatus(userId, provider, "ERROR");
+          sendRunnerError(reply, {
+            code: "RUNNER_UNAVAILABLE",
+            message: "Runner Codex auth RPC is not configured"
+          });
+          return undefined;
+        }
+
+        const runnerResponse = await options.runnerClient.startCodexAuth({
+          providerAccountId: account.id,
+          userId
+        });
+
+        if ("error" in runnerResponse) {
+          await options.providerStore.updateStatus(userId, provider, "ERROR");
+          sendRunnerError(reply, runnerResponse.error);
+          return undefined;
+        }
+      }
+
       return {
         provider: toProviderSummary(provider, account)
       };
+    }
+  );
+
+  server.get(
+    "/providers/codex/connect/events",
+    {
+      preHandler: authenticate
+    },
+    async (request, reply) => {
+      const userId = currentUserId(request, reply);
+
+      if (!userId) {
+        return;
+      }
+
+      if (!options.runnerClient.streamCodexAuthEvents) {
+        sendRunnerError(reply, {
+          code: "RUNNER_UNAVAILABLE",
+          message: "Runner Codex auth event stream is not configured"
+        });
+        return;
+      }
+
+      reply.raw.writeHead(200, {
+        "Cache-Control": "no-cache, no-transform",
+        Connection: "keep-alive",
+        "Content-Type": "text/event-stream"
+      });
+
+      const abortController = new AbortController();
+      request.raw.on("close", () => abortController.abort());
+
+      const pendingStatusUpdates: Array<Promise<ProviderAccountRecord>> = [];
+      const writeEvent = (event: CodexAuthEvent) => {
+        if (event.type === "status") {
+          if (event.status === "CONNECTED") {
+            pendingStatusUpdates.push(
+              options.providerStore.updateStatus(userId, "CODEX", "CONNECTED")
+            );
+          }
+
+          if (
+            event.status === "ERROR" ||
+            event.status === "TIMEOUT" ||
+            event.status === "CANCELLED"
+          ) {
+            pendingStatusUpdates.push(
+              options.providerStore.updateStatus(userId, "CODEX", "ERROR")
+            );
+          }
+        }
+
+        reply.raw.write("event: codex-auth\n");
+        reply.raw.write(`data: ${JSON.stringify(event)}\n\n`);
+      };
+
+      const result = await options.runnerClient.streamCodexAuthEvents(
+        userId,
+        (event) => {
+          void writeEvent(event);
+        },
+        abortController.signal
+      );
+
+      if ("error" in result && !reply.raw.closed) {
+        writeEvent({
+          type: "status",
+          status: "ERROR",
+          message: result.error.message,
+          createdAt: new Date().toISOString()
+        });
+      }
+
+      await Promise.all(pendingStatusUpdates);
+
+      if (!reply.raw.closed) {
+        reply.raw.end();
+      }
     }
   );
 
@@ -143,6 +255,25 @@ export const registerProviderRoutes = async (
           error: "Unsupported provider"
         });
         return undefined;
+      }
+
+      if (provider === "CODEX") {
+        if (!options.runnerClient.disconnectCodexAuth) {
+          sendRunnerError(reply, {
+            code: "RUNNER_UNAVAILABLE",
+            message: "Runner Codex auth disconnect RPC is not configured"
+          });
+          return undefined;
+        }
+
+        const runnerResponse = await options.runnerClient.disconnectCodexAuth({
+          userId
+        });
+
+        if ("error" in runnerResponse) {
+          sendRunnerError(reply, runnerResponse.error);
+          return undefined;
+        }
       }
 
       const account = await options.providerStore.disconnect(userId, provider);

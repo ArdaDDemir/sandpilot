@@ -27,4 +27,9 @@ export type ProviderAccountStore = {
     userId: string,
     provider: AiProvider
   ): Promise<ProviderAccountRecord>;
+  updateStatus(
+    userId: string,
+    provider: AiProvider,
+    status: ProviderConnectionStatus
+  ): Promise<ProviderAccountRecord>;
 };

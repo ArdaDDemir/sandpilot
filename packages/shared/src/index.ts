@@ -56,6 +56,7 @@ export type ProviderActionResponse = {
 export type RpcErrorCode =
   | "RUNNER_UNAVAILABLE"
   | "RUNNER_BAD_RESPONSE"
+  | "RUNNER_AUTH_FAILED"
   | "RPC_NOT_IMPLEMENTED";
 
 export type RpcError = {
@@ -93,9 +94,41 @@ export type CodexAuthStatusRequest = {
 };
 
 export type CodexAuthStatusResponse = {
-  status: "NOT_STARTED" | "PENDING" | "COMPLETE" | "ERROR";
+  status: "NOT_STARTED" | "PENDING" | "CONNECTED" | "ERROR" | "TIMEOUT" | "CANCELLED";
   message: string;
 };
+
+export type CodexAuthDisconnectRequest = {
+  userId: string;
+};
+
+export type CodexAuthDisconnectResponse = {
+  status: "DISCONNECTED";
+  message: string;
+};
+
+export type CodexAuthCancelRequest = {
+  userId: string;
+};
+
+export type CodexAuthCancelResponse = {
+  status: "CANCELLED";
+  message: string;
+};
+
+export type CodexAuthEvent =
+  | {
+      type: "output";
+      stream: "stdout" | "stderr";
+      line: string;
+      createdAt: string;
+    }
+  | {
+      type: "status";
+      status: "CONNECTING" | "CONNECTED" | "ERROR" | "TIMEOUT" | "CANCELLED";
+      message: string;
+      createdAt: string;
+    };
 
 export type WorkspaceCreateRequest = {
   userId: string;

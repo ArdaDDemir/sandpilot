@@ -142,6 +142,28 @@ const providerStore: ProviderAccountStore = {
     });
 
     return toProviderRecord(account);
+  },
+  async updateStatus(userId, provider, status): Promise<ProviderAccountRecord> {
+    const account = await prisma.providerAccount.update({
+      where: {
+        userId_provider: {
+          userId,
+          provider
+        }
+      },
+      data: {
+        status
+      },
+      include: {
+        credential: {
+          select: {
+            id: true
+          }
+        }
+      }
+    });
+
+    return toProviderRecord(account);
   }
 };
 

@@ -2,7 +2,9 @@ import { getRuntimeConfig } from "@sandpilot/config";
 import { createRunnerServer } from "./server.js";
 
 const config = getRuntimeConfig();
-const server = await createRunnerServer();
+const server = await createRunnerServer({
+  secretsRoot: config.sandpilotSecretsDir
+});
 
 try {
   await server.listen({
