@@ -75,6 +75,22 @@ git branch --show-current
 
 The API stores the detected branch on the `Workspace.defaultBranch` field and records simple system terminal events for container creation, repository clone, and branch detection.
 
+## Web Terminal
+
+The workspace detail page includes an xterm.js terminal. The browser connects to the API websocket at:
+
+```text
+/workspaces/:id/terminal
+```
+
+The API verifies the user's session and workspace ownership before opening a runner websocket. The runner then creates a Docker exec session inside the known workspace container:
+
+```text
+/bin/bash
+```
+
+The shell runs as `agent` with `/workspace` as the working directory. Terminal output is streamed live over WebSocket but is not persisted in full. The API records lightweight system events when a terminal starts and stops.
+
 ## Smoke Test
 
 After building, verify the image manually:
@@ -92,4 +108,4 @@ Expected user output is `agent`.
 
 ## Future Work
 
-Future runner work will exec agent commands into these containers, stream terminal output live, inspect files, expose preview ports, and manage coding-agent sessions.
+Future runner work will inspect files, expose preview ports, persist richer session metadata, and manage coding-agent sessions.

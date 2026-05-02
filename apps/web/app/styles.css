@@ -454,6 +454,41 @@ a {
   overflow-wrap: anywhere;
 }
 
+.terminal-panel {
+  display: grid;
+  gap: 14px;
+  margin-top: 18px;
+  border: 1px solid #d9d5cb;
+  border-radius: 8px;
+  background: #fffdf8;
+  padding: 18px;
+}
+
+.terminal-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 18px;
+}
+
+.terminal-toolbar p {
+  margin-top: 6px;
+  color: #4e5f55;
+  font-size: 0.94rem;
+}
+
+.terminal-surface {
+  min-height: 440px;
+  overflow: hidden;
+  border-radius: 8px;
+  background: #17201b;
+  padding: 8px;
+}
+
+.terminal-surface .xterm {
+  height: 100%;
+}
+
 @media (max-width: 760px) {
   .shell {
     padding: 28px;
@@ -495,6 +530,19 @@ a {
 
   .workspace-card-header {
     display: grid;
+  }
+
+  .terminal-panel {
+    padding: 12px;
+  }
+
+  .terminal-toolbar {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .terminal-surface {
+    min-height: 340px;
   }
 
   .modal-backdrop {

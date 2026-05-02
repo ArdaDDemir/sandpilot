@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import WebSocket from "ws";
 import { createApiServer } from "./server.js";
 import { createSessionToken, sessionCookieName } from "./auth/session.js";
 import type { AuthUserRecord } from "./auth/types.js";
@@ -346,6 +347,102 @@ test("workspace start and stop persist status changes", async () => {
 
   assert.equal(stopResponse.statusCode, 200);
   assert.equal(stopResponse.json().workspace.status, "STOPPED");
+
+  await server.close();
+});
+
+test("workspace terminal websocket rejects another user's workspace", async () => {
+  const memory = createMemoryStores();
+  memory.workspaces.push({
+    id: "workspace_1",
+    userId: "user_2",
+    name: "Other workspace",
+    repoUrl: null,
+    defaultBranch: null,
+    containerId: "container_1",
+    volumeName: "sandpilot_vol_workspace_1",
+    status: "RUNNING",
+    createdAt: new Date(),
+    updatedAt: new Date()
+  });
+  const server = await createApiServer({
+    config,
+    runnerClient,
+    userStore: memory.userStore,
+    workspaceStore: memory.workspaceStore
+  });
+  await server.listen({ port: 0 });
+  const address = server.server.address();
+
+  if (!address || typeof address === "string") {
+    throw new Error("Expected server address");
+  }
+
+  const cookie = await authCookieFor("user_1");
+  const close = await new Promise<{ code: number; reason: string }>((resolve) => {
+    const socket = new WebSocket(
+      `ws://127.0.0.1:${address.port}/workspaces/workspace_1/terminal`,
+      {
+        headers: {
+          cookie
+        }
+      }
+    );
+    socket.on("close", (code, reason) => {
+      resolve({
+        code,
+        reason: reason.toString()
+      });
+    });
+  });
+
+  assert.equal(close.code, 1008);
+  assert.equal(close.reason, "Workspace not found");
+
+  await server.close();
+});
+
+test("workspace terminal websocket rejects unauthenticated users", async () => {
+  const memory = createMemoryStores();
+  memory.workspaces.push({
+    id: "workspace_1",
+    userId: "user_1",
+    name: "Owned workspace",
+    repoUrl: null,
+    defaultBranch: null,
+    containerId: "container_1",
+    volumeName: "sandpilot_vol_workspace_1",
+    status: "RUNNING",
+    createdAt: new Date(),
+    updatedAt: new Date()
+  });
+  const server = await createApiServer({
+    config,
+    runnerClient,
+    userStore: memory.userStore,
+    workspaceStore: memory.workspaceStore
+  });
+  await server.listen({ port: 0 });
+  const address = server.server.address();
+
+  if (!address || typeof address === "string") {
+    throw new Error("Expected server address");
+  }
+
+  const close = await new Promise<{ code: number; reason: string }>((resolve) => {
+    const socket = new WebSocket(
+      `ws://127.0.0.1:${address.port}/workspaces/workspace_1/terminal`
+    );
+    socket.on("close", (code, reason) => {
+      resolve({
+        code,
+        reason: reason.toString()
+      });
+    });
+  });
+
+  assert.equal(close.code, 1008);
+  assert.equal(close.reason, "Authentication required");
 
   await server.close();
 });

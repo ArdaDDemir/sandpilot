@@ -3,6 +3,7 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import type { WorkspaceResponse } from "@sandpilot/shared";
 import { LogoutButton } from "../../logout-button";
+import { TerminalPanel } from "./terminal-panel";
 
 export const dynamic = "force-dynamic";
 
@@ -74,7 +75,19 @@ export default async function WorkspaceDetailPage({
           <strong>{workspace.containerId ?? "pending"}</strong>
         </article>
       </section>
+
+      {workspace.containerId ? (
+        <TerminalPanel workspaceId={workspace.id} />
+      ) : (
+        <section className="terminal-panel" aria-label="Workspace terminal">
+          <div className="terminal-toolbar">
+            <div>
+              <h2>Terminal</h2>
+              <p>Container pending</p>
+            </div>
+          </div>
+        </section>
+      )}
     </main>
   );
 }
-

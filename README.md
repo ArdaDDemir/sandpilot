@@ -168,5 +168,6 @@ API routes:
 - `GET /workspaces/:id`
 - `POST /workspaces/:id/start`
 - `POST /workspaces/:id/stop`
+- `WS /workspaces/:id/terminal`
 
-`GET /health` on the runner includes whether the Codex CLI is available, the configured secrets directory, and the runner version. `/system/runner-health` is protected by Sandpilot auth and proxies that health response through the API. Workspace lifecycle RPC routes create Docker volumes and containers from the workspace image, then start, stop, and inspect those containers. If a workspace is created with a valid HTTP(S) or Git SSH repo URL, the runner clones it into `/workspace` and stores the detected default branch. Terminal startup remains a typed stub.
+`GET /health` on the runner includes whether the Codex CLI is available, the configured secrets directory, and the runner version. `/system/runner-health` is protected by Sandpilot auth and proxies that health response through the API. Workspace lifecycle RPC routes create Docker volumes and containers from the workspace image, then start, stop, and inspect those containers. If a workspace is created with a valid HTTP(S) or Git SSH repo URL, the runner clones it into `/workspace` and stores the detected default branch. Workspace detail pages include an authenticated xterm.js terminal that proxies through the API into a runner-managed `/bin/bash` exec session inside the container.

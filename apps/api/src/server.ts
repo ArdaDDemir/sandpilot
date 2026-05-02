@@ -1,5 +1,6 @@
 import cookie from "@fastify/cookie";
 import cors from "@fastify/cors";
+import websocket from "@fastify/websocket";
 import Fastify from "fastify";
 import type { RuntimeConfig } from "@sandpilot/config";
 import type { HealthResponse } from "@sandpilot/shared";
@@ -82,6 +83,7 @@ export const createApiServer = async ({
   });
 
   await server.register(cookie);
+  await server.register(websocket);
 
   server.get("/health", async (): Promise<HealthResponse> => {
     return {
@@ -115,6 +117,7 @@ export const createApiServer = async ({
     authSecret: config.authSecret,
     isProduction: process.env.NODE_ENV === "production",
     runnerClient,
+    runnerUrl: config.runnerUrl,
     userStore,
     workspaceStore
   });

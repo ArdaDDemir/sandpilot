@@ -276,6 +276,34 @@ export type StartTerminalResponse = {
   message: string;
 };
 
+export type TerminalClientMessage =
+  | {
+      type: "input";
+      data: string;
+    }
+  | {
+      type: "resize";
+      cols: number;
+      rows: number;
+    };
+
+export type TerminalServerMessage =
+  | {
+      type: "connected";
+    }
+  | {
+      type: "output";
+      data: string;
+    }
+  | {
+      type: "disconnected";
+      message: string;
+    }
+  | {
+      type: "error";
+      message: string;
+    };
+
 export const providerCatalog = [
   {
     provider: "CODEX",

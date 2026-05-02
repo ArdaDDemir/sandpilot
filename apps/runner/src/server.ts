@@ -1,4 +1,5 @@
 import Fastify from "fastify";
+import websocket from "@fastify/websocket";
 import type {
   CodexAuthDisconnectRequest,
   CodexAuthDisconnectResponse,
@@ -9,6 +10,8 @@ import type {
   RunnerHealthResponse,
   StartTerminalRequest,
   StartTerminalResponse,
+  TerminalClientMessage,
+  TerminalServerMessage,
   WorkspaceCreateRequest,
   WorkspaceCreateResponse,
   WorkspaceInspectResponse,
@@ -17,6 +20,11 @@ import type {
   RpcResult
 } from "@sandpilot/shared";
 import { CodexAuthManager } from "./provider-auth/codex-auth-manager.js";
+import { createDockerTerminalClient } from "./terminal/docker-terminal-client.js";
+import {
+  createTerminalService,
+  type TerminalService
+} from "./terminal/terminal-service.js";
 import { createDockerWorkspaceClient } from "./workspaces/docker-client.js";
 import {
   createWorkspaceLifecycleService,
@@ -30,6 +38,7 @@ type CreateRunnerServerOptions = {
   secretsRoot?: string;
   workspaceImage?: string;
   workspaceLifecycleService?: WorkspaceLifecycleService;
+  terminalService?: TerminalService;
 };
 
 export const createRunnerServer = async (options: CreateRunnerServerOptions = {}) => {
@@ -42,11 +51,17 @@ export const createRunnerServer = async (options: CreateRunnerServerOptions = {}
   const server = Fastify({
     logger: true
   });
+  await server.register(websocket);
   const workspaceLifecycleService =
     options.workspaceLifecycleService ??
     createWorkspaceLifecycleService({
       dockerClient: createDockerWorkspaceClient(),
       image: options.workspaceImage ?? "sandpilot-workspace:local"
+    });
+  const terminalService =
+    options.terminalService ??
+    createTerminalService({
+      dockerClient: createDockerTerminalClient()
     });
 
   server.get("/health", async (): Promise<RunnerHealthResponse> => {
@@ -236,6 +251,102 @@ export const createRunnerServer = async (options: CreateRunnerServerOptions = {}
         terminalId: "stub-terminal",
         message: "Terminal startup is not implemented yet"
       };
+    }
+  );
+
+  server.get<{ Querystring: { containerId?: string } }>(
+    "/rpc/workspaces/terminal",
+    {
+      websocket: true
+    },
+    (socket, request) => {
+      const containerId = request.query.containerId;
+
+      if (!containerId) {
+        socket.close(1008, "containerId is required");
+        return;
+      }
+
+      let terminalSession:
+        | Awaited<ReturnType<TerminalService["openTerminal"]>>
+        | null = null;
+      const send = (message: TerminalServerMessage) => {
+        if (socket.readyState === socket.OPEN) {
+          socket.send(JSON.stringify(message));
+        }
+      };
+
+      terminalService
+        .openTerminal({
+          containerId,
+          onClose() {
+            send({
+              type: "disconnected",
+              message: "Terminal session closed"
+            });
+            socket.close();
+          },
+          onData(data) {
+            send({
+              type: "output",
+              data
+            });
+          }
+        })
+        .then((session) => {
+          terminalSession = session;
+          send({
+            type: "connected"
+          });
+        })
+        .catch((error: unknown) => {
+          request.log.error(
+            {
+              containerId,
+              error
+            },
+            "failed to open workspace terminal"
+          );
+          send({
+            type: "error",
+            message:
+              error instanceof Error
+                ? error.message
+                : "Failed to open terminal session"
+          });
+          socket.close(1011, "Failed to open terminal session");
+        });
+
+      socket.on("message", (rawMessage) => {
+        if (!terminalSession) {
+          return;
+        }
+
+        let message: TerminalClientMessage;
+
+        try {
+          message = JSON.parse(rawMessage.toString()) as TerminalClientMessage;
+        } catch {
+          send({
+            type: "error",
+            message: "Invalid terminal message"
+          });
+          return;
+        }
+
+        if (message.type === "input") {
+          terminalSession.write(message.data);
+          return;
+        }
+
+        if (message.type === "resize") {
+          terminalSession.resize(message.cols, message.rows);
+        }
+      });
+
+      socket.on("close", () => {
+        terminalSession?.close();
+      });
     }
   );
 

@@ -1,11 +1,17 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
+import WebSocket from "ws";
 import type {
+  TerminalServerMessage,
   WorkspaceCard,
   WorkspaceResponse,
   WorkspacesResponse
 } from "@sandpilot/shared";
 import { validateWorkspaceRepoUrl } from "@sandpilot/shared";
 import { createAuthMiddleware } from "../auth/routes.js";
+import {
+  getSessionCookie,
+  verifySessionToken
+} from "../auth/session.js";
 import type { AuthUserStore } from "../auth/types.js";
 import type { RunnerClient } from "../runner/client.js";
 import type { WorkspaceRecord, WorkspaceStore } from "./types.js";
@@ -14,6 +20,7 @@ type WorkspaceRouteOptions = {
   authSecret: string;
   isProduction: boolean;
   runnerClient: RunnerClient;
+  runnerUrl: string;
   userStore: AuthUserStore;
   workspaceStore: WorkspaceStore;
 };
@@ -328,5 +335,119 @@ export const registerWorkspaceRoutes = async (
       preHandler: authenticate
     },
     async (request, reply) => runLifecycleAction(request, reply, "stop")
+  );
+
+  server.get<{ Params: { id: string } }>(
+    "/workspaces/:id/terminal",
+    {
+      websocket: true
+    },
+    async (socket, request) => {
+      const userId = await verifySessionToken(
+        getSessionCookie(request),
+        options.authSecret
+      );
+
+      if (!userId) {
+        socket.close(1008, "Authentication required");
+        return;
+      }
+
+      const user = await options.userStore.findUserById(userId);
+
+      if (!user) {
+        socket.close(1008, "Authentication required");
+        return;
+      }
+
+      const workspace = await options.workspaceStore.findForUser(
+        user.id,
+        request.params.id
+      );
+
+      if (!workspace) {
+        socket.close(1008, "Workspace not found");
+        return;
+      }
+
+      if (!workspace.containerId) {
+        socket.close(1011, "Workspace container has not been created");
+        return;
+      }
+
+      const runnerBaseUrl = options.runnerUrl
+        .replace(/^http:/, "ws:")
+        .replace(/^https:/, "wss:")
+        .replace(/\/+$/, "");
+      const runnerSocket = new WebSocket(
+        `${runnerBaseUrl}/rpc/workspaces/terminal?containerId=${encodeURIComponent(
+          workspace.containerId
+        )}`
+      );
+      let terminalStarted = false;
+
+      const sendToClient = (message: TerminalServerMessage) => {
+        if (socket.readyState === 1) {
+          socket.send(JSON.stringify(message));
+        }
+      };
+
+      runnerSocket.on("open", () => {
+        terminalStarted = true;
+        void options.workspaceStore.recordSystemEvent(
+          workspace.id,
+          "Terminal started"
+        );
+      });
+
+      runnerSocket.on("message", (message) => {
+        if (socket.readyState === 1) {
+          socket.send(message.toString());
+        }
+      });
+
+      runnerSocket.on("close", () => {
+        if (terminalStarted) {
+          void options.workspaceStore.recordSystemEvent(
+            workspace.id,
+            "Terminal stopped"
+          );
+        }
+
+        if (socket.readyState === 1) {
+          socket.close();
+        }
+      });
+
+      runnerSocket.on("error", (error) => {
+        request.log.error(
+          {
+            error,
+            workspaceId: workspace.id
+          },
+          "runner terminal websocket failed"
+        );
+        sendToClient({
+          type: "error",
+          message: "Runner terminal connection failed"
+        });
+        socket.close(1011, "Runner terminal connection failed");
+      });
+
+      socket.on("message", (message) => {
+        if (runnerSocket.readyState === WebSocket.OPEN) {
+          runnerSocket.send(message.toString());
+        }
+      });
+
+      socket.on("close", () => {
+        if (
+          runnerSocket.readyState === WebSocket.OPEN ||
+          runnerSocket.readyState === WebSocket.CONNECTING
+        ) {
+          runnerSocket.close();
+        }
+      });
+    }
   );
 };
