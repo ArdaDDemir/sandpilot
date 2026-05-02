@@ -2,6 +2,7 @@
   "name": "sandpilot",
   "version": "0.0.0",
   "private": true,
+  "license": "AGPL-3.0-only",
   "description": "Self-hosted agent cloud for coding agents.",
   "packageManager": "pnpm@9.15.0",
   "scripts": {

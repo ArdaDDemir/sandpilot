@@ -65,7 +65,7 @@ If `corepack` is not available, install a current Node.js LTS package first.
 
 ## 5. Install Codex CLI
 
-Codex auth and workspace Codex sessions require the Codex CLI. Install it using the current official Codex CLI instructions for your environment, then verify:
+Codex auth and workspace Codex sessions require the Codex CLI. Install it using the current Codex CLI installation instructions for your environment, then verify:
 
 ```bash
 codex --version

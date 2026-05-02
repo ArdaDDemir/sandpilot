@@ -4,6 +4,10 @@ Sandpilot is a self-hosted agent cloud for coding agents such as Codex, Claude C
 
 It is designed for people who want to run coding agents on infrastructure they control: install Sandpilot on an Ubuntu server, log in through a web dashboard, connect provider auth, create Docker-backed workspaces, inspect files and diffs, expose preview ports, and push code through Git workflows.
 
+## Third-Party Trademarks
+
+Sandpilot is not affiliated with, endorsed by, or sponsored by OpenAI, Anthropic, GitHub, or any other provider. Codex, Claude, Claude Code, GitHub, and other names are trademarks of their respective owners. Sandpilot integrates with provider CLIs/accounts only when configured by the user.
+
 ## Current Status: Early Alpha
 
 Sandpilot is usable for local development and dogfooding, but it is not production-ready. Expect sharp edges, missing controls, and breaking changes.
@@ -270,4 +274,8 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for development workflow, testing expecta
 
 ## License
 
-Sandpilot is intended to be released as open source. A project license file should be added before public distribution so users and contributors have clear legal terms.
+Sandpilot is licensed under the GNU Affero General Public License v3.0 only (`AGPL-3.0-only`).
+
+Copyright (c) 2026 Sandpilot contributors.
+
+Sandpilot is intended for self-hosting. Contributions are accepted under the same `AGPL-3.0-only` license.

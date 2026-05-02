@@ -10,7 +10,7 @@ The workspace Dockerfile lives at:
 images/workspace/Dockerfile
 ```
 
-It is based on Debian via the official Node.js LTS image and includes common development tools:
+It is based on Debian via the upstream Node.js LTS image and includes common development tools:
 
 - Bash, curl, ca-certificates.
 - Git and OpenSSH client.
