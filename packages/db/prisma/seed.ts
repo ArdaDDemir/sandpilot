@@ -1,16 +1,27 @@
+import bcrypt from "bcrypt";
 import { prisma } from "../src/index.js";
 
+const seedUser = {
+  email: "admin@sandpilot.local",
+  name: "Admin",
+  password: "sandpilot"
+};
+
 async function main() {
+  const passwordHash = await bcrypt.hash(seedUser.password, 12);
+
   await prisma.user.upsert({
     where: {
-      email: "admin@sandpilot.local"
+      email: seedUser.email
     },
     update: {
-      name: "Admin"
+      name: seedUser.name,
+      passwordHash
     },
     create: {
-      email: "admin@sandpilot.local",
-      name: "Admin"
+      email: seedUser.email,
+      name: seedUser.name,
+      passwordHash
     }
   });
 }

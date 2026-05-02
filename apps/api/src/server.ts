@@ -14,6 +14,7 @@ import { registerProviderRoutes } from "./providers/routes.js";
 import type { ProviderAccountStore } from "./providers/types.js";
 import { createRunnerClient, type RunnerClient } from "./runner/client.js";
 import { registerSystemRoutes } from "./system/routes.js";
+import type { ApiDiagnosticChecks } from "./system/routes.js";
 import { registerWorkspaceRoutes } from "./workspaces/routes.js";
 import type { WorkspaceStore } from "./workspaces/types.js";
 import { registerWorkspaceFileRoutes } from "./workspace-files/routes.js";
@@ -22,6 +23,7 @@ import { registerWorkspaceGitRoutes } from "./workspace-git/routes.js";
 export type CreateApiServerOptions = {
   agentSessionStore?: AgentSessionStore;
   config: RuntimeConfig;
+  diagnosticChecks?: ApiDiagnosticChecks;
   previewPortStore?: PreviewPortStore;
   providerStore?: ProviderAccountStore;
   runnerClient?: RunnerClient;
@@ -112,6 +114,7 @@ const createDefaultPreviewPortStore = (): PreviewPortStore => {
 export const createApiServer = async ({
   agentSessionStore = createDefaultAgentSessionStore(),
   config,
+  diagnosticChecks,
   previewPortStore = createDefaultPreviewPortStore(),
   providerStore = createDefaultProviderStore(),
   runnerClient = createRunnerClient(
@@ -155,6 +158,8 @@ export const createApiServer = async ({
 
   await registerSystemRoutes(server, {
     authSecret: config.authSecret,
+    config,
+    diagnosticChecks,
     isProduction: process.env.NODE_ENV === "production",
     runnerClient,
     userStore

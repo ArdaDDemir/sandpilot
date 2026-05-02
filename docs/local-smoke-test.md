@@ -1,0 +1,131 @@
+# Local Smoke Test
+
+Use this checklist after a fresh clone or before adding new product features.
+
+## 1. Install Dependencies
+
+```bash
+pnpm install
+```
+
+## 2. Create Local Env
+
+```bash
+cp .env.example .env
+```
+
+The default local Postgres URL uses host port `15432`:
+
+```text
+postgresql://sandpilot:sandpilot@127.0.0.1:15432/sandpilot?schema=public
+```
+
+## 3. Start Postgres And Redis
+
+```bash
+docker compose -f infra/docker-compose.yml up -d
+```
+
+## 4. Run Migrations And Seed
+
+```bash
+pnpm db:migrate
+pnpm db:seed
+```
+
+The seed user is:
+
+- Email: `admin@sandpilot.local`
+- Password: `sandpilot`
+
+## 5. Build The Workspace Image
+
+```bash
+pnpm workspace:image:build
+```
+
+## 6. Start Sandpilot
+
+```bash
+pnpm dev
+```
+
+Open `http://localhost:3000/login` and log in with the seeded admin user.
+
+## 7. Check Diagnostics
+
+Open `http://localhost:3000/system/diagnostics`.
+
+The page should report:
+
+- API service: OK
+- Runner service: OK
+- Database: OK
+- Redis: OK
+- Docker daemon: OK
+- Workspace image: OK
+- Secrets directory: OK
+
+Codex CLI may show a warning if it is not installed on the runner host.
+
+## 8. Create A Workspace
+
+Open `Workspaces`, create a workspace, and leave the repo URL empty for the first smoke test.
+
+The workspace should appear with status `RUNNING`.
+
+## 9. Open Terminal
+
+Open the workspace detail page, then the Terminal tab.
+
+Run:
+
+```bash
+whoami
+pwd
+```
+
+Expected output:
+
+```text
+agent
+/workspace
+```
+
+## 10. Expose A Python Preview
+
+In the terminal, run:
+
+```bash
+python3 -m http.server 8000 --bind 0.0.0.0
+```
+
+Open the Preview tab and expose port `8000`.
+
+The preview URL should load through the Sandpilot API. The iframe or new-tab link should show the Python directory listing.
+
+## 11. Test Git Diff
+
+In the terminal, run:
+
+```bash
+git init
+git config user.email admin@sandpilot.local
+git config user.name Admin
+printf "hello\n" > smoke.txt
+git add smoke.txt
+git commit -m "initial smoke file"
+printf "hello from sandpilot\n" > smoke.txt
+```
+
+Open the Git tab. `smoke.txt` should appear as changed, and the diff viewer should show the edited line.
+
+## Automated Local Check
+
+Run:
+
+```bash
+pnpm smoke:local
+```
+
+This runs typecheck, lint, API tests, runner tests, Prisma validation, and a Docker image existence check when Docker is available. If Docker is not available, the script prints a warning instead of failing the whole smoke check.

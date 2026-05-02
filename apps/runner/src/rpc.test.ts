@@ -49,6 +49,48 @@ test("runner exposes health", async () => {
   await server.close();
 });
 
+test("runner exposes diagnostics", async () => {
+  const server = await createRunnerServer({
+    diagnosticsService: {
+      async getDiagnostics() {
+        return {
+          checkedAt: "2026-05-02T00:00:00.000Z",
+          checks: [
+            {
+              id: "docker",
+              label: "Docker daemon",
+              message: "Docker daemon is reachable.",
+              status: "OK"
+            }
+          ],
+          service: "runner"
+        };
+      }
+    }
+  });
+
+  const response = await server.inject({
+    method: "GET",
+    url: "/rpc/diagnostics"
+  });
+
+  assert.equal(response.statusCode, 200);
+  assert.deepEqual(response.json(), {
+    checkedAt: "2026-05-02T00:00:00.000Z",
+    checks: [
+      {
+        id: "docker",
+        label: "Docker daemon",
+        message: "Docker daemon is reachable.",
+        status: "OK"
+      }
+    ],
+    service: "runner"
+  });
+
+  await server.close();
+});
+
 test("runner exposes typed codex auth and workspace RPC stubs", async () => {
   const server = await createRunnerServer({
     codexCliAvailable: async () => false,

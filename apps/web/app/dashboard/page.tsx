@@ -59,6 +59,9 @@ export default async function DashboardPage() {
           <Link className="text-button" href="/settings/providers">
             Providers
           </Link>
+          <Link className="text-button" href="/system/diagnostics">
+            Diagnostics
+          </Link>
           <LogoutButton />
         </div>
       </section>

@@ -108,6 +108,29 @@ export type RunnerHealthProxyResponse = {
   runner: RunnerHealthResponse;
 };
 
+export type DiagnosticStatus = "OK" | "WARNING" | "ERROR";
+
+export type DiagnosticCheck = {
+  id: string;
+  label: string;
+  status: DiagnosticStatus;
+  message: string;
+  fix?: string;
+};
+
+export type RunnerDiagnosticsResponse = {
+  service: "runner";
+  checkedAt: string;
+  checks: DiagnosticCheck[];
+};
+
+export type SystemDiagnosticsResponse = {
+  service: "api";
+  checkedAt: string;
+  checks: DiagnosticCheck[];
+  runner: RunnerDiagnosticsResponse | null;
+};
+
 export type CodexAuthStartRequest = {
   providerAccountId: string;
   userId: string;

@@ -35,6 +35,7 @@ import type {
   WorkspaceInspectResponse,
   WorkspaceLifecycleRequest,
   WorkspaceLifecycleResponse,
+  RunnerDiagnosticsResponse,
   RpcResult
 } from "@sandpilot/shared";
 import {
@@ -67,6 +68,10 @@ import {
   createWorkspaceLifecycleService,
   type WorkspaceLifecycleService
 } from "./workspaces/workspace-lifecycle.js";
+import {
+  createRunnerDiagnosticsService,
+  type RunnerDiagnosticsService
+} from "./diagnostics/diagnostics-service.js";
 
 type CreateRunnerServerOptions = {
   codexAuthManager?: CodexAuthManager;
@@ -80,6 +85,7 @@ type CreateRunnerServerOptions = {
   workspaceFileService?: WorkspaceFileService;
   workspaceGitService?: WorkspaceGitService;
   workspacePreviewService?: WorkspacePreviewService;
+  diagnosticsService?: RunnerDiagnosticsService;
 };
 
 export const createRunnerServer = async (options: CreateRunnerServerOptions = {}) => {
@@ -125,6 +131,13 @@ export const createRunnerServer = async (options: CreateRunnerServerOptions = {}
     createWorkspacePreviewService({
       dockerClient: createDockerWorkspacePreviewClient()
     });
+  const diagnosticsService =
+    options.diagnosticsService ??
+    createRunnerDiagnosticsService({
+      codexCliAvailable: () => codexAuthManager.isCodexCliAvailable(),
+      secretsRoot: codexAuthManager.secretsRoot,
+      workspaceImage: options.workspaceImage ?? "sandpilot-workspace:local"
+    });
 
   server.get("/health", async (): Promise<RunnerHealthResponse> => {
     server.log.info({ rpc: "health" }, "runner health requested");
@@ -137,6 +150,11 @@ export const createRunnerServer = async (options: CreateRunnerServerOptions = {}
       service: "runner",
       version: options.runnerVersion ?? process.env.npm_package_version ?? "0.0.0"
     };
+  });
+
+  server.get("/rpc/diagnostics", async (): Promise<RunnerDiagnosticsResponse> => {
+    server.log.info({ rpc: "diagnostics" }, "runner diagnostics requested");
+    return diagnosticsService.getDiagnostics();
   });
 
   server.post<{ Body: CodexAuthStartRequest }>(

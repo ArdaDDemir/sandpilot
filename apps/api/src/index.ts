@@ -1,5 +1,6 @@
 import { getRuntimeConfig } from "@sandpilot/config";
 import { prisma } from "@sandpilot/db";
+import net from "node:net";
 import { createApiServer } from "./server.js";
 import type {
   AgentSessionRecord,
@@ -25,6 +26,35 @@ import type {
 import type { WorkspaceRecord, WorkspaceStore } from "./workspaces/types.js";
 
 const config = getRuntimeConfig();
+
+const checkTcpUrl = async (urlValue: string, timeoutMs = 1500) => {
+  const url = new URL(urlValue);
+  const port = Number.parseInt(
+    url.port || (url.protocol === "rediss:" ? "6380" : "6379"),
+    10
+  );
+
+  await new Promise<void>((resolve, reject) => {
+    const socket = net.createConnection({
+      host: url.hostname,
+      port
+    });
+    const timeout = setTimeout(() => {
+      socket.destroy();
+      reject(new Error(`Timed out connecting to ${url.hostname}:${port}`));
+    }, timeoutMs);
+
+    socket.once("connect", () => {
+      clearTimeout(timeout);
+      socket.end();
+      resolve();
+    });
+    socket.once("error", (error) => {
+      clearTimeout(timeout);
+      reject(error);
+    });
+  });
+};
 
 const userStore: AuthUserStore = {
   async createUser(input): Promise<AuthUserRecord> {
@@ -477,6 +507,14 @@ const previewPortStore: PreviewPortStore = {
 const server = await createApiServer({
   agentSessionStore,
   config,
+  diagnosticChecks: {
+    async checkDatabase() {
+      await prisma.$queryRaw`SELECT 1`;
+    },
+    async checkRedis() {
+      await checkTcpUrl(config.redisUrl);
+    }
+  },
   previewPortStore,
   providerStore,
   userStore,

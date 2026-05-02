@@ -6,7 +6,7 @@ services:
       POSTGRES_USER: sandpilot
       POSTGRES_PASSWORD: sandpilot
     ports:
-      - "5432:5432"
+      - "15432:5432"
     volumes:
       - sandpilot-postgres:/var/lib/postgresql/data
 

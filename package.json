@@ -12,11 +12,13 @@
     "db:migrate:deploy": "pnpm --filter @sandpilot/db db:migrate:deploy",
     "db:seed": "pnpm --filter @sandpilot/db db:seed",
     "lint": "turbo run lint",
+    "smoke:local": "node scripts/smoke-local.mjs",
     "typecheck": "pnpm db:generate && turbo run typecheck",
     "workspace:image:build": "docker build -t sandpilot-workspace:local -f images/workspace/Dockerfile images/workspace"
   },
   "devDependencies": {
     "@eslint/js": "9.39.4",
+    "dotenv-cli": "11.0.0",
     "eslint": "9.39.4",
     "turbo": "2.9.7",
     "typescript": "5.9.3",

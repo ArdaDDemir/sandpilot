@@ -149,3 +149,157 @@ test("runner health proxy returns a typed upstream error", async () => {
 
   await server.close();
 });
+
+test("system diagnostics requires authentication", async () => {
+  const runnerClient: RunnerClient = {
+    async getHealth() {
+      throw new Error("Runner health should not be called");
+    },
+    async getDiagnostics() {
+      throw new Error("Runner diagnostics should not be called");
+    }
+  };
+
+  const server = await createApiServer({
+    config,
+    diagnosticChecks: {
+      async checkDatabase() {},
+      async checkRedis() {}
+    },
+    runnerClient,
+    userStore
+  });
+
+  const response = await server.inject({
+    method: "GET",
+    url: "/system/diagnostics"
+  });
+
+  assert.equal(response.statusCode, 401);
+  assert.equal(response.json().error, "Authentication required");
+
+  await server.close();
+});
+
+test("system diagnostics combines API and runner checks", async () => {
+  const runnerClient: RunnerClient = {
+    async getHealth() {
+      throw new Error("Runner health should not be called");
+    },
+    async getDiagnostics() {
+      return {
+        checkedAt: "2026-05-02T00:00:00.000Z",
+        checks: [
+          {
+            id: "docker",
+            label: "Docker daemon",
+            message: "Docker daemon is reachable.",
+            status: "OK"
+          }
+        ],
+        service: "runner"
+      };
+    }
+  };
+
+  const server = await createApiServer({
+    config: {
+      ...config,
+      previewBaseDomain: null
+    },
+    diagnosticChecks: {
+      async checkDatabase() {},
+      async checkRedis() {}
+    },
+    runnerClient,
+    userStore
+  });
+
+  const response = await server.inject({
+    method: "GET",
+    url: "/system/diagnostics",
+    headers: {
+      cookie: await authCookie()
+    }
+  });
+
+  assert.equal(response.statusCode, 200);
+  const body = response.json();
+
+  assert.equal(body.service, "api");
+  assert.equal(body.runner.service, "runner");
+  assert.equal(
+    body.checks.find((check: { id: string }) => check.id === "database").status,
+    "OK"
+  );
+  assert.equal(
+    body.checks.find((check: { id: string }) => check.id === "redis").status,
+    "OK"
+  );
+  assert.equal(
+    body.checks.find((check: { id: string }) => check.id === "runner").status,
+    "OK"
+  );
+  assert.equal(
+    body.checks.find((check: { id: string }) => check.id === "preview").status,
+    "WARNING"
+  );
+
+  await server.close();
+});
+
+test("system diagnostics reports runner and database failures", async () => {
+  const runnerClient: RunnerClient = {
+    async getHealth() {
+      throw new Error("Runner health should not be called");
+    },
+    async getDiagnostics() {
+      return {
+        error: {
+          code: "RUNNER_UNAVAILABLE",
+          message: "connect ECONNREFUSED"
+        }
+      };
+    }
+  };
+
+  const server = await createApiServer({
+    config,
+    diagnosticChecks: {
+      async checkDatabase() {
+        throw new Error("database unavailable");
+      },
+      async checkRedis() {
+        throw new Error("redis unavailable");
+      }
+    },
+    runnerClient,
+    userStore
+  });
+
+  const response = await server.inject({
+    method: "GET",
+    url: "/system/diagnostics",
+    headers: {
+      cookie: await authCookie()
+    }
+  });
+
+  assert.equal(response.statusCode, 200);
+  const body = response.json();
+  assert.equal(body.runner, null);
+  assert.equal(
+    body.checks.find((check: { id: string }) => check.id === "database").status,
+    "ERROR"
+  );
+  assert.equal(
+    body.checks.find((check: { id: string }) => check.id === "redis").status,
+    "WARNING"
+  );
+  assert.equal(
+    body.checks.find((check: { id: string }) => check.id === "runner").status,
+    "ERROR"
+  );
+
+  await server.close();
+});

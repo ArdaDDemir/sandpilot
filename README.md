@@ -28,6 +28,8 @@ Start Postgres and Redis:
 docker compose -f infra/docker-compose.yml up -d
 ```
 
+Postgres is published on host port `15432` to avoid colliding with a local Postgres install on `5432`.
+
 Run database migrations and seed the local admin user:
 
 ```bash
@@ -49,12 +51,18 @@ Default local services:
 - Login: `http://localhost:3000/login`
 - Register: `http://localhost:3000/register`
 
+Seeded local login:
+
+- Email: `admin@sandpilot.local`
+- Password: `sandpilot`
+
 Useful checks:
 
 ```bash
 pnpm typecheck
 pnpm lint
 pnpm build
+pnpm smoke:local
 ```
 
 ## Workspace Image
@@ -97,8 +105,9 @@ The seed creates a test user:
 
 - Email: `admin@sandpilot.local`
 - Name: `Admin`
+- Password: `sandpilot`
 
-The schema currently models users, provider accounts, encrypted provider credentials, workspaces, agent sessions, terminal events, and preview ports. It does not implement authentication or provider login flows yet.
+The seed stores the password as a bcrypt hash. The schema currently models users, provider accounts, encrypted provider credentials, workspaces, agent sessions, terminal events, and preview ports.
 
 ## Authentication
 
@@ -114,6 +123,20 @@ Passwords are hashed with bcrypt before storage. Browser sessions use an HTTP-on
 The dashboard at `/dashboard` is protected. Unauthenticated users are redirected to `/login`.
 
 Codex device auth is implemented through the runner. Claude Code, OpenCode, GitHub credential capture, and external OAuth flows are not implemented yet.
+
+## Diagnostics
+
+The protected diagnostics page lives at `/system/diagnostics`. It checks the API, runner, database, Redis, Docker daemon, workspace image, Codex CLI, secrets directory, and preview configuration.
+
+Common fixes shown by the page:
+
+- Docker daemon unavailable: start Docker Desktop or the Docker daemon.
+- Workspace image missing: run `pnpm workspace:image:build`.
+- Codex CLI missing: install Codex CLI and make sure `codex --version` works in the runner shell.
+- Runner unreachable: start `pnpm dev` and verify `RUNNER_URL`.
+- Database unavailable: start Postgres and run `pnpm db:migrate`.
+
+For the full manual flow, see `docs/local-smoke-test.md`.
 
 ## Provider Settings
 
@@ -150,6 +173,7 @@ The API talks to the runner over HTTP using `RUNNER_URL`.
 Runner routes:
 
 - `GET /health`
+- `GET /rpc/diagnostics`
 - `POST /rpc/codex/auth/start`
 - `POST /rpc/codex/auth/status`
 - `GET /rpc/codex/auth/events`
@@ -173,6 +197,7 @@ Runner routes:
 API routes:
 
 - `GET /system/runner-health`
+- `GET /system/diagnostics`
 - `GET /workspaces`
 - `POST /workspaces`
 - `GET /workspaces/:id`

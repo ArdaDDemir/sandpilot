@@ -5,6 +5,7 @@ import type {
   CodexAuthStartRequest,
   CodexAuthStartResponse,
   RunnerHealthResponse,
+  RunnerDiagnosticsResponse,
   RunnerAgentSessionStopRequest,
   RunnerAgentSessionStopResponse,
   RunnerCodexSessionStartRequest,
@@ -33,6 +34,7 @@ import type {
 
 export type RunnerClient = {
   getHealth(): Promise<RpcResult<RunnerHealthResponse>>;
+  getDiagnostics?(): Promise<RpcResult<RunnerDiagnosticsResponse>>;
   startCodexAuth?(
     request: CodexAuthStartRequest
   ): Promise<RpcResult<CodexAuthStartResponse>>;
@@ -175,6 +177,49 @@ export const createRunnerClient = (runnerUrl: string): RunnerClient => {
     }
   };
 
+  const getDiagnostics = async (): Promise<RpcResult<RunnerDiagnosticsResponse>> => {
+    try {
+      const response = await fetch(`${baseUrl}/rpc/diagnostics`, {
+        headers: {
+          Accept: "application/json"
+        }
+      });
+
+      if (!response.ok) {
+        return {
+          error: {
+            code: "RUNNER_UNAVAILABLE",
+            message: `Runner diagnostics returned HTTP ${response.status}`
+          }
+        };
+      }
+
+      const body = (await response.json()) as Partial<RunnerDiagnosticsResponse>;
+
+      if (
+        body.service !== "runner" ||
+        typeof body.checkedAt !== "string" ||
+        !Array.isArray(body.checks)
+      ) {
+        return {
+          error: {
+            code: "RUNNER_BAD_RESPONSE",
+            message: "Runner returned an invalid diagnostics response"
+          }
+        };
+      }
+
+      return body as RunnerDiagnosticsResponse;
+    } catch (error) {
+      return {
+        error: {
+          code: "RUNNER_UNAVAILABLE",
+          message: error instanceof Error ? error.message : "Runner is unavailable"
+        }
+      };
+    }
+  };
+
   return {
     async disconnectCodexAuth(request) {
       return postJson<CodexAuthDisconnectResponse>(
@@ -182,6 +227,7 @@ export const createRunnerClient = (runnerUrl: string): RunnerClient => {
         request
       );
     },
+    getDiagnostics,
     async createWorkspace(request) {
       return postJson<WorkspaceCreateResponse>("/rpc/workspaces/create", request);
     },
