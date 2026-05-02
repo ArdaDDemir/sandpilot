@@ -190,23 +190,51 @@ const providerStore: ProviderAccountStore = {
     return toProviderRecord(account);
   },
   async updateStatus(userId, provider, status): Promise<ProviderAccountRecord> {
-    const account = await prisma.providerAccount.update({
-      where: {
-        userId_provider: {
-          userId,
-          provider
+    const account = await prisma.$transaction(async (transaction) => {
+      const updated = await transaction.providerAccount.update({
+        where: {
+          userId_provider: {
+            userId,
+            provider
+          }
+        },
+        data: {
+          lastVerifiedAt: status === "CONNECTED" ? new Date() : undefined,
+          status
         }
-      },
-      data: {
-        status
-      },
-      include: {
-        credential: {
-          select: {
-            id: true
+      });
+
+      if (provider === "CODEX" && status === "CONNECTED") {
+        await transaction.providerCredential.upsert({
+          where: {
+            providerAccountId: updated.id
+          },
+          update: {
+            encryptedBlob: "",
+            secretPath: null,
+            storageMode: "LOCAL_SECRET_DIR"
+          },
+          create: {
+            encryptedBlob: "",
+            providerAccountId: updated.id,
+            secretPath: null,
+            storageMode: "LOCAL_SECRET_DIR"
+          }
+        });
+      }
+
+      return transaction.providerAccount.findUniqueOrThrow({
+        where: {
+          id: updated.id
+        },
+        include: {
+          credential: {
+            select: {
+              id: true
+            }
           }
         }
-      }
+      });
     });
 
     return toProviderRecord(account);

@@ -4,7 +4,9 @@ import { useEffect, useRef, useState } from "react";
 import type {
   AgentSessionCard,
   AgentSessionResponse,
-  AgentSessionServerMessage
+  AgentSessionServerMessage,
+  CodexWorkspaceDiagnosticsResponse,
+  DiagnosticCheck
 } from "@sandpilot/shared";
 
 type AgentPanelProps = {
@@ -30,14 +32,37 @@ export function AgentPanel({ workspaceId }: AgentPanelProps) {
   const [input, setInput] = useState("");
   const [lines, setLines] = useState<string[]>([]);
   const [pending, setPending] = useState(false);
+  const [diagnostics, setDiagnostics] = useState<DiagnosticCheck[]>([]);
   const [session, setSession] = useState<AgentSessionCard | null>(null);
   const [status, setStatus] = useState("Idle");
 
   useEffect(() => {
+    const loadDiagnostics = async () => {
+      try {
+        const response = await fetch(
+          `${apiUrl}/workspaces/${workspaceId}/agent-sessions/codex/diagnostics`,
+          {
+            credentials: "include"
+          }
+        );
+
+        if (!response.ok) {
+          return;
+        }
+
+        const body = (await response.json()) as CodexWorkspaceDiagnosticsResponse;
+        setDiagnostics(body.checks);
+      } catch {
+        setDiagnostics([]);
+      }
+    };
+
+    void loadDiagnostics();
+
     return () => {
       socketRef.current?.close();
     };
-  }, []);
+  }, [workspaceId]);
 
   const appendOutput = (data: string) => {
     setLines((current) => [...current, data].slice(-600));
@@ -112,6 +137,7 @@ export function AgentPanel({ workspaceId }: AgentPanelProps) {
             ? errorBody.error
             : errorBody.error?.message ?? "Failed to start Codex session";
         setError(message);
+        setStatus("Setup required");
         return;
       }
 
@@ -151,6 +177,7 @@ export function AgentPanel({ workspaceId }: AgentPanelProps) {
       const nextSession = (body as AgentSessionResponse).agentSession;
       setSession(nextSession);
       setStatus(nextSession.status.toLowerCase());
+      appendOutput("\nCodex session stopped.\n");
     } finally {
       setPending(false);
     }
@@ -193,6 +220,19 @@ export function AgentPanel({ workspaceId }: AgentPanelProps) {
       </div>
 
       {error ? <p className="form-error">{error}</p> : null}
+
+      {diagnostics.length > 0 ? (
+        <div className="agent-diagnostics" aria-label="Codex setup diagnostics">
+          {diagnostics.map((check) => (
+            <div className={`agent-check agent-check-${check.status.toLowerCase()}`} key={check.id}>
+              <strong>{check.label}</strong>
+              <span>{check.status.toLowerCase()}</span>
+              <p>{check.message}</p>
+              {check.fix ? <small>{check.fix}</small> : null}
+            </div>
+          ))}
+        </div>
+      ) : null}
 
       <pre className="agent-output" aria-live="polite">
         {lines.length > 0 ? lines.join("") : "Codex output will appear here."}

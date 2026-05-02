@@ -531,6 +531,60 @@ a {
   overflow-wrap: anywhere;
 }
 
+.agent-diagnostics {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: 10px;
+}
+
+.agent-check {
+  display: grid;
+  gap: 6px;
+  border: 1px solid #d9d5cb;
+  border-radius: 8px;
+  background: #fdfbf6;
+  padding: 10px;
+}
+
+.agent-check strong {
+  color: #17201b;
+  font-size: 0.92rem;
+}
+
+.agent-check span {
+  width: fit-content;
+  border-radius: 999px;
+  background: #e9e4d8;
+  color: #47584f;
+  font-size: 0.74rem;
+  font-weight: 700;
+  padding: 3px 8px;
+  text-transform: uppercase;
+}
+
+.agent-check p,
+.agent-check small {
+  margin: 0;
+  color: #4e5f55;
+  font-size: 0.84rem;
+  line-height: 1.4;
+}
+
+.agent-check-ok span {
+  background: #d9f0df;
+  color: #23613a;
+}
+
+.agent-check-warning span {
+  background: #fff0c2;
+  color: #7a5b00;
+}
+
+.agent-check-error span {
+  background: #ffe0dc;
+  color: #9b2f22;
+}
+
 .agent-input-row {
   display: grid;
   grid-template-columns: 1fr auto;

@@ -69,9 +69,12 @@ export type RpcErrorCode =
   | "RUNNER_BAD_RESPONSE"
   | "CODEX_CLI_NOT_FOUND"
   | "CODEX_CREDENTIAL_MOUNT_MISSING"
+  | "CODEX_CREDENTIALS_NOT_FOUND"
   | "DOCKER_OPERATION_FAILED"
   | "GIT_CLONE_FAILED"
   | "AGENT_SESSION_ALREADY_RUNNING"
+  | "AGENT_SESSION_START_FAILED"
+  | "WORKSPACE_NOT_RUNNING"
   | "FILE_TOO_LARGE"
   | "BINARY_FILE_NOT_SUPPORTED"
   | "INVALID_FILE_PATH"
@@ -460,12 +463,26 @@ export type AgentSessionCreateRequest = {
 export type RunnerCodexSessionStartRequest = {
   agentSessionId: string;
   containerId: string;
+  userId: string;
   workspaceId: string;
 };
 
 export type RunnerCodexSessionStartResponse = {
   status: "RUNNING";
   processId: string;
+};
+
+export type RunnerCodexWorkspaceDiagnosticsRequest = {
+  containerId: string;
+  userId: string;
+};
+
+export type RunnerCodexWorkspaceDiagnosticsResponse = {
+  checks: DiagnosticCheck[];
+};
+
+export type CodexWorkspaceDiagnosticsResponse = {
+  checks: DiagnosticCheck[];
 };
 
 export type RunnerAgentSessionStopRequest = {

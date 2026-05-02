@@ -10,6 +10,8 @@ import type {
   RunnerAgentSessionStopResponse,
   RunnerCodexSessionStartRequest,
   RunnerCodexSessionStartResponse,
+  RunnerCodexWorkspaceDiagnosticsRequest,
+  RunnerCodexWorkspaceDiagnosticsResponse,
   RpcResult,
   WorkspaceCreateRequest,
   WorkspaceCreateResponse,
@@ -63,6 +65,9 @@ export type RunnerClient = {
   startCodexSession?(
     request: RunnerCodexSessionStartRequest
   ): Promise<RpcResult<RunnerCodexSessionStartResponse>>;
+  getCodexWorkspaceDiagnostics?(
+    request: RunnerCodexWorkspaceDiagnosticsRequest
+  ): Promise<RpcResult<RunnerCodexWorkspaceDiagnosticsResponse>>;
   stopAgentSession?(
     request: RunnerAgentSessionStopRequest
   ): Promise<RpcResult<RunnerAgentSessionStopResponse>>;
@@ -258,6 +263,12 @@ export const createRunnerClient = (runnerUrl: string): RunnerClient => {
     async startCodexSession(request) {
       return postJson<RunnerCodexSessionStartResponse>(
         "/rpc/agent-sessions/codex/start",
+        request
+      );
+    },
+    async getCodexWorkspaceDiagnostics(request) {
+      return postJson<RunnerCodexWorkspaceDiagnosticsResponse>(
+        "/rpc/agent-sessions/codex/diagnostics",
         request
       );
     },

@@ -12,6 +12,8 @@ import type {
   RunnerAgentSessionStopResponse,
   RunnerCodexSessionStartRequest,
   RunnerCodexSessionStartResponse,
+  RunnerCodexWorkspaceDiagnosticsRequest,
+  RunnerCodexWorkspaceDiagnosticsResponse,
   StartTerminalRequest,
   StartTerminalResponse,
   TerminalClientMessage,
@@ -110,7 +112,8 @@ export const createRunnerServer = async (options: CreateRunnerServerOptions = {}
   const codexSessionManager =
     options.codexSessionManager ??
     new CodexSessionManager({
-      dockerClient: createDockerCodexSessionClient()
+      dockerClient: createDockerCodexSessionClient(),
+      secretsRoot: options.secretsRoot ?? ".sandpilot/secrets"
     });
   const workspaceLifecycleService =
     options.workspaceLifecycleService ??
@@ -341,6 +344,23 @@ export const createRunnerServer = async (options: CreateRunnerServerOptions = {}
       );
 
       return codexSessionManager.start(request.body);
+    }
+  );
+
+  server.post<{ Body: RunnerCodexWorkspaceDiagnosticsRequest }>(
+    "/rpc/agent-sessions/codex/diagnostics",
+    async (
+      request
+    ): Promise<RpcResult<RunnerCodexWorkspaceDiagnosticsResponse>> => {
+      request.log.info(
+        {
+          containerId: request.body.containerId,
+          rpc: "agent-sessions.codex.diagnostics"
+        },
+        "runner Codex workspace diagnostics requested"
+      );
+
+      return codexSessionManager.diagnostics(request.body);
     }
   );
 

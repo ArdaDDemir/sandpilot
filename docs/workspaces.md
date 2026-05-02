@@ -19,7 +19,7 @@ It is based on Debian via the official Node.js LTS image and includes common dev
 - Node.js LTS and pnpm via Corepack.
 - Utilities such as jq, unzip, ripgrep, procps, lsof, net-tools, and iproute2.
 
-The image installs the Codex CLI from the `@openai/codex` npm package so v0 Codex sessions can run inside containers. Claude Code is not installed in this base image yet.
+The image installs the Codex CLI from the pinned `@openai/codex@0.128.0` npm package so v0 Codex sessions can run inside containers. The package can be overridden at build time with `--build-arg CODEX_CLI_PACKAGE=...` if a self-hosted operator wants to test another Codex CLI version. Claude Code is not installed in this base image yet.
 
 ## User Model
 
@@ -54,11 +54,11 @@ The runner creates one Docker volume and one container per workspace:
 - Container name: `sandpilot_ws_<workspaceId>`
 - Volume name: `sandpilot_vol_<workspaceId>`
 - Volume mount: `/workspace`
-- Codex credential mount: `/home/agent/.sandpilot/codex`
+- Codex credential mount: `/home/agent/.codex`
 
 Workspace IDs are validated before they are used in Docker names. The runner talks to Docker on the host; the workspace container itself does not receive the host Docker socket.
 
-Codex credentials are mounted read-only from the runner host. The runner creates the user-scoped host directory before creating the container. Existing containers cannot receive new Docker bind mounts dynamically, so containers created before this mount existed should be recreated before starting Codex sessions.
+Codex credentials are mounted read-only from the runner host. The runner creates the user-scoped host directory before creating the container. When a Codex session starts, the runner verifies that the workspace is running, the mount source matches the current user's hashed secret directory, `auth.json` exists on the host, and `codex` is available inside the container. Existing containers cannot receive new Docker bind mounts dynamically, so containers created before this mount existed should be recreated before starting Codex sessions.
 
 The API owns database state and user scoping. The runner owns Docker operations. Creating a workspace starts the container immediately, while start, stop, and inspect operate on the stored container ID.
 
@@ -172,7 +172,7 @@ The API creates an `AgentSession` row, then asks the runner to start `codex` ins
 The Codex process runs as `agent`, in `/workspace`, with:
 
 ```text
-CODEX_HOME=/home/agent/.sandpilot/codex
+CODEX_HOME=/home/agent/.codex
 ```
 
 Output and input are proxied through authenticated WebSockets. Sandpilot does not store full Codex terminal output in `TerminalEvent`; it only records lightweight system events such as session start and stop.

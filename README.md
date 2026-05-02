@@ -93,7 +93,7 @@ docker run --rm sandpilot-workspace:local python3 --version
 docker run --rm sandpilot-workspace:local bash -lc "touch /workspace/smoke-test && test -w /workspace"
 ```
 
-The container should run as `agent`. The workspace image does not mount the host Docker socket. It installs the Codex CLI from the `@openai/codex` npm package by default, and does not install Claude Code yet. The runner uses `SANDPILOT_WORKSPACE_IMAGE` to choose which image to launch, defaulting to `sandpilot-workspace:local`. See `docs/workspaces.md` for details.
+The container should run as `agent`. The workspace image does not mount the host Docker socket. It installs the Codex CLI from the pinned `@openai/codex@0.128.0` npm package by default, and does not install Claude Code yet. The package can be overridden with Docker build arg `CODEX_CLI_PACKAGE`. The runner uses `SANDPILOT_WORKSPACE_IMAGE` to choose which image to launch, defaulting to `sandpilot-workspace:local`. See `docs/workspaces.md` for details.
 
 ## Database
 
@@ -134,6 +134,8 @@ Codex device auth is implemented through the runner. Claude Code, OpenCode, GitH
 ## Diagnostics
 
 The protected diagnostics page lives at `/system/diagnostics`. It checks the API, runner, database, Redis, Docker daemon, workspace image, Codex CLI, secrets directory, and preview configuration.
+
+The workspace Agent tab also checks workspace-specific Codex readiness: whether the workspace is running, whether `codex` exists inside the workspace image, whether the current user's read-only Codex credential mount is present, and whether local Codex auth files exist.
 
 Common fixes shown by the page:
 
@@ -191,6 +193,7 @@ Runner routes:
 - `POST /rpc/workspaces/inspect`
 - `POST /rpc/workspaces/start-terminal`
 - `POST /rpc/agent-sessions/codex/start`
+- `POST /rpc/agent-sessions/codex/diagnostics`
 - `POST /rpc/agent-sessions/stop`
 - `WS /rpc/agent-sessions/stream`
 - `POST /rpc/workspaces/files/list`
@@ -213,6 +216,7 @@ API routes:
 - `POST /workspaces/:id/stop`
 - `WS /workspaces/:id/terminal`
 - `POST /workspaces/:id/agent-sessions`
+- `GET /workspaces/:id/agent-sessions/codex/diagnostics`
 - `POST /workspaces/:id/agent-sessions/:sessionId/stop`
 - `WS /workspaces/:id/agent-sessions/:sessionId/stream`
 - `GET /workspaces/:id/files?path=`
@@ -232,4 +236,4 @@ The Git tab shows changed files from `git status --porcelain=v1` and can render 
 
 The Preview tab lets a user manually expose a server already running inside the workspace, such as `pnpm dev --host 0.0.0.0` on port `3000`. Local previews use authenticated API URLs like `http://localhost:4000/previews/<previewPortId>/`. Set `PREVIEW_BASE_DOMAIN` for production-style preview hostnames. See `docs/preview.md`.
 
-Codex credentials are mounted read-only into newly created workspace containers at `/home/agent/.sandpilot/codex`. Existing containers created before Codex credential mounts were added must be recreated before starting Codex sessions.
+Codex credentials are mounted read-only into newly created workspace containers at `/home/agent/.codex`. Existing containers created before Codex credential mounts were added must be recreated before starting Codex sessions.

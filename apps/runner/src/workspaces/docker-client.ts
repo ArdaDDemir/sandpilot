@@ -122,7 +122,7 @@ export const createDockerWorkspaceClient = (
         mounts.push({
           ReadOnly: true,
           Source: codexSecretHostDir,
-          Target: "/home/agent/.sandpilot/codex",
+          Target: "/home/agent/.codex",
           Type: "bind"
         });
       }

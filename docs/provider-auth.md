@@ -32,10 +32,19 @@ ${SANDPILOT_SECRETS_DIR}/users/<sha256(userId)>/codex
 When a workspace container is created, the runner mounts that user's Codex secret directory into the container as read-only:
 
 ```text
-/home/agent/.sandpilot/codex
+/home/agent/.codex
 ```
 
 Codex agent sessions run with `CODEX_HOME` pointed at that container path. This gives the Codex CLI access to its auth files without sending token contents through the API or frontend. Existing workspace containers created before this mount existed cannot be updated in place by Docker; recreate those workspaces before starting Codex sessions.
+
+Before starting Codex inside a workspace, the runner checks:
+
+- the workspace container is running;
+- the read-only mount source matches the current Sandpilot user's hashed Codex secret directory;
+- `${SANDPILOT_SECRETS_DIR}/users/<sha256(userId)>/codex/auth.json` exists;
+- `codex` is available inside the workspace container.
+
+If any check fails, the API returns a typed error such as `WORKSPACE_NOT_RUNNING`, `CODEX_CREDENTIAL_MOUNT_MISSING`, `CODEX_CREDENTIALS_NOT_FOUND`, or `CODEX_CLI_NOT_FOUND`. Token file contents are never read, logged, returned, or stored in `TerminalEvent`.
 
 ## Health Checks
 

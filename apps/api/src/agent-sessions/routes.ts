@@ -4,7 +4,8 @@ import type {
   AgentSessionCard,
   AgentSessionCreateRequest,
   AgentSessionResponse,
-  AgentSessionServerMessage
+  AgentSessionServerMessage,
+  CodexWorkspaceDiagnosticsResponse
 } from "@sandpilot/shared";
 import { createAuthMiddleware } from "../auth/routes.js";
 import { getSessionCookie, verifySessionToken } from "../auth/session.js";
@@ -139,6 +140,13 @@ export const registerAgentSessionRoutes = async (
         return undefined;
       }
 
+      if (workspace.status !== "RUNNING") {
+        reply.code(409).send({
+          error: "Workspace must be running before starting Codex"
+        });
+        return undefined;
+      }
+
       if (!(await hasConnectedCodexProvider(options.providerStore, userId))) {
         reply.code(409).send({
           error: "Codex provider is not connected"
@@ -177,6 +185,7 @@ export const registerAgentSessionRoutes = async (
       const runnerResponse = await options.runnerClient.startCodexSession({
         agentSessionId: session.id,
         containerId: workspace.containerId,
+        userId,
         workspaceId: workspace.id
       });
 
@@ -207,6 +216,66 @@ export const registerAgentSessionRoutes = async (
       return reply.code(201).send({
         agentSession: toAgentSessionCard(updatedSession)
       });
+    }
+  );
+
+  server.get<{ Params: { id: string } }>(
+    "/workspaces/:id/agent-sessions/codex/diagnostics",
+    {
+      preHandler: authenticate
+    },
+    async (
+      request,
+      reply
+    ): Promise<CodexWorkspaceDiagnosticsResponse | undefined> => {
+      const userId = currentUserId(request, reply);
+
+      if (!userId) {
+        return undefined;
+      }
+
+      const workspace = await options.workspaceStore.findForUser(
+        userId,
+        request.params.id
+      );
+
+      if (!workspace) {
+        reply.code(404).send({
+          error: "Workspace not found"
+        });
+        return undefined;
+      }
+
+      if (!workspace.containerId) {
+        reply.code(409).send({
+          error: "Workspace container has not been created"
+        });
+        return undefined;
+      }
+
+      if (!options.runnerClient.getCodexWorkspaceDiagnostics) {
+        reply.code(502).send({
+          error: {
+            code: "RUNNER_UNAVAILABLE",
+            message: "Runner Codex diagnostics RPC is not configured"
+          }
+        });
+        return undefined;
+      }
+
+      const diagnostics = await options.runnerClient.getCodexWorkspaceDiagnostics({
+        containerId: workspace.containerId,
+        userId
+      });
+
+      if ("error" in diagnostics) {
+        reply.code(502).send({
+          error: diagnostics.error
+        });
+        return undefined;
+      }
+
+      return diagnostics;
     }
   );
 

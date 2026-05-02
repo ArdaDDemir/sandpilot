@@ -306,6 +306,211 @@ test("codex agent session starts and persists RUNNING status", async () => {
   await server.close();
 });
 
+test("codex agent session requires a running workspace", async () => {
+  const memory = createMemory();
+  memory.providers.push({
+    id: "provider_1",
+    userId: "user_1",
+    provider: "CODEX",
+    status: "CONNECTED",
+    authMode: "DEVICE_AUTH",
+    displayName: null,
+    lastVerifiedAt: null,
+    hasCredential: true,
+    createdAt: now(),
+    updatedAt: now()
+  });
+  const workspace = await memory.workspaceStore.findForUser("user_1", "workspace_1");
+  if (workspace) {
+    workspace.status = "STOPPED";
+  }
+  const server = await createApiServer({
+    agentSessionStore: memory.agentSessionStore,
+    config,
+    providerStore: memory.providerStore,
+    runnerClient: createRunnerClient(),
+    userStore: memory.userStore,
+    workspaceStore: memory.workspaceStore
+  });
+
+  const response = await server.inject({
+    method: "POST",
+    url: "/workspaces/workspace_1/agent-sessions",
+    headers: {
+      cookie: await authCookieFor("user_1")
+    },
+    payload: {
+      provider: "CODEX"
+    }
+  });
+
+  assert.equal(response.statusCode, 409);
+  assert.equal(response.json().error, "Workspace must be running before starting Codex");
+
+  await server.close();
+});
+
+test("codex agent session sends the current user id to the runner", async () => {
+  const memory = createMemory();
+  memory.providers.push({
+    id: "provider_1",
+    userId: "user_1",
+    provider: "CODEX",
+    status: "CONNECTED",
+    authMode: "DEVICE_AUTH",
+    displayName: null,
+    lastVerifiedAt: null,
+    hasCredential: true,
+    createdAt: now(),
+    updatedAt: now()
+  });
+  const calls: unknown[] = [];
+  const server = await createApiServer({
+    agentSessionStore: memory.agentSessionStore,
+    config,
+    providerStore: memory.providerStore,
+    runnerClient: {
+      async getHealth() {
+        throw new Error("not used");
+      },
+      async startCodexSession(request) {
+        calls.push(request);
+        return {
+          processId: "process_1",
+          status: "RUNNING"
+        };
+      }
+    },
+    userStore: memory.userStore,
+    workspaceStore: memory.workspaceStore
+  });
+
+  const response = await server.inject({
+    method: "POST",
+    url: "/workspaces/workspace_1/agent-sessions",
+    headers: {
+      cookie: await authCookieFor("user_1")
+    },
+    payload: {
+      provider: "CODEX"
+    }
+  });
+
+  assert.equal(response.statusCode, 201);
+  assert.equal((calls[0] as { userId: string }).userId, "user_1");
+
+  await server.close();
+});
+
+test("codex agent session surfaces missing credential errors", async () => {
+  const memory = createMemory();
+  memory.providers.push({
+    id: "provider_1",
+    userId: "user_1",
+    provider: "CODEX",
+    status: "CONNECTED",
+    authMode: "DEVICE_AUTH",
+    displayName: null,
+    lastVerifiedAt: null,
+    hasCredential: true,
+    createdAt: now(),
+    updatedAt: now()
+  });
+  const server = await createApiServer({
+    agentSessionStore: memory.agentSessionStore,
+    config,
+    providerStore: memory.providerStore,
+    runnerClient: {
+      async getHealth() {
+        throw new Error("not used");
+      },
+      async startCodexSession() {
+        return {
+          error: {
+            code: "CODEX_CREDENTIALS_NOT_FOUND",
+            message: "Codex credentials were not found for this user."
+          }
+        };
+      }
+    },
+    userStore: memory.userStore,
+    workspaceStore: memory.workspaceStore
+  });
+
+  const response = await server.inject({
+    method: "POST",
+    url: "/workspaces/workspace_1/agent-sessions",
+    headers: {
+      cookie: await authCookieFor("user_1")
+    },
+    payload: {
+      provider: "CODEX"
+    }
+  });
+
+  assert.equal(response.statusCode, 502);
+  assert.equal(response.json().error.code, "CODEX_CREDENTIALS_NOT_FOUND");
+  assert.equal(memory.sessions[0]?.status, "ERROR");
+
+  await server.close();
+});
+
+test("codex workspace diagnostics are scoped to workspace owner", async () => {
+  const memory = createMemory();
+  const calls: unknown[] = [];
+  const server = await createApiServer({
+    agentSessionStore: memory.agentSessionStore,
+    config,
+    providerStore: memory.providerStore,
+    runnerClient: {
+      async getHealth() {
+        throw new Error("not used");
+      },
+      async getCodexWorkspaceDiagnostics(request) {
+        calls.push(request);
+        return {
+          checks: [
+            {
+              id: "workspace-codex-cli",
+              label: "Workspace Codex CLI",
+              message: "Codex CLI is available.",
+              status: "OK"
+            }
+          ]
+        };
+      }
+    },
+    userStore: memory.userStore,
+    workspaceStore: memory.workspaceStore
+  });
+
+  const other = await server.inject({
+    method: "GET",
+    url: "/workspaces/workspace_2/agent-sessions/codex/diagnostics",
+    headers: {
+      cookie: await authCookieFor("user_1")
+    }
+  });
+  assert.equal(other.statusCode, 404);
+
+  const response = await server.inject({
+    method: "GET",
+    url: "/workspaces/workspace_1/agent-sessions/codex/diagnostics",
+    headers: {
+      cookie: await authCookieFor("user_1")
+    }
+  });
+
+  assert.equal(response.statusCode, 200);
+  assert.equal(response.json().checks[0].id, "workspace-codex-cli");
+  assert.deepEqual(calls[0], {
+    containerId: "container_1",
+    userId: "user_1"
+  });
+
+  await server.close();
+});
+
 test("codex agent session allows only one active session per workspace", async () => {
   const memory = createMemory();
   memory.providers.push({
@@ -358,4 +563,3 @@ test("codex agent session allows only one active session per workspace", async (
 
   await server.close();
 });
-
