@@ -17,6 +17,15 @@ services:
     volumes:
       - sandpilot-redis:/data
 
+  workspace-image:
+    profiles:
+      - workspace
+    build:
+      context: ..
+      dockerfile: images/workspace/Dockerfile
+    image: sandpilot-workspace:local
+    command: ["sleep", "infinity"]
+
 volumes:
   sandpilot-postgres:
   sandpilot-redis:

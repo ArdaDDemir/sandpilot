@@ -57,6 +57,29 @@ pnpm lint
 pnpm build
 ```
 
+## Workspace Image
+
+Sandpilot includes an initial Docker image for future coding-agent workspaces at `images/workspace/Dockerfile`.
+
+Build it locally:
+
+```bash
+pnpm workspace:image:build
+```
+
+Smoke-test the built image:
+
+```bash
+docker run --rm sandpilot-workspace:local whoami
+docker run --rm sandpilot-workspace:local node --version
+docker run --rm sandpilot-workspace:local pnpm --version
+docker run --rm sandpilot-workspace:local git --version
+docker run --rm sandpilot-workspace:local python3 --version
+docker run --rm sandpilot-workspace:local bash -lc "touch /workspace/smoke-test && test -w /workspace"
+```
+
+The container should run as `agent`. The workspace image does not mount the host Docker socket and does not install Codex CLI or Claude Code yet. See `docs/workspaces.md` for details.
+
 ## Database
 
 Prisma lives in `packages/db`.
