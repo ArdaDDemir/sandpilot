@@ -1,0 +1,20 @@
+{
+  "name": "sandpilot",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Self-hosted agent cloud for coding agents.",
+  "packageManager": "pnpm@9.15.0",
+  "scripts": {
+    "dev": "turbo run build --filter=./packages/* && turbo run dev --parallel",
+    "build": "turbo run build",
+    "lint": "turbo run lint",
+    "typecheck": "turbo run typecheck"
+  },
+  "devDependencies": {
+    "@eslint/js": "9.39.4",
+    "eslint": "9.39.4",
+    "turbo": "2.9.7",
+    "typescript": "5.9.3",
+    "typescript-eslint": "8.59.1"
+  }
+}
