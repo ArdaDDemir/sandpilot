@@ -5,14 +5,32 @@ import type { RuntimeConfig } from "@sandpilot/config";
 import type { HealthResponse } from "@sandpilot/shared";
 import { registerAuthRoutes } from "./auth/routes.js";
 import type { AuthUserStore } from "./auth/types.js";
+import { registerProviderRoutes } from "./providers/routes.js";
+import type { ProviderAccountStore } from "./providers/types.js";
 
 export type CreateApiServerOptions = {
   config: RuntimeConfig;
+  providerStore?: ProviderAccountStore;
   userStore: AuthUserStore;
+};
+
+const createDefaultProviderStore = (): ProviderAccountStore => {
+  return {
+    async listForUser() {
+      return [];
+    },
+    async startConnect() {
+      throw new Error("Provider store is not configured");
+    },
+    async disconnect() {
+      throw new Error("Provider store is not configured");
+    }
+  };
 };
 
 export const createApiServer = async ({
   config,
+  providerStore = createDefaultProviderStore(),
   userStore
 }: CreateApiServerOptions) => {
   const server = Fastify({
@@ -36,6 +54,13 @@ export const createApiServer = async ({
   await registerAuthRoutes(server, {
     authSecret: config.authSecret,
     isProduction: process.env.NODE_ENV === "production",
+    userStore
+  });
+
+  await registerProviderRoutes(server, {
+    authSecret: config.authSecret,
+    isProduction: process.env.NODE_ENV === "production",
+    providerStore,
     userStore
   });
 

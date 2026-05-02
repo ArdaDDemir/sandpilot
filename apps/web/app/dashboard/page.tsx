@@ -1,4 +1,5 @@
 import { cookies } from "next/headers";
+import Link from "next/link";
 import { redirect } from "next/navigation";
 import type { AuthResponse, ServiceName } from "@sandpilot/shared";
 import { LogoutButton } from "../logout-button";
@@ -51,7 +52,12 @@ export default async function DashboardPage() {
           <h1>Dashboard</h1>
           <p>{user.email}</p>
         </div>
-        <LogoutButton />
+        <div className="header-actions">
+          <Link className="text-button" href="/settings/providers">
+            Providers
+          </Link>
+          <LogoutButton />
+        </div>
       </section>
 
       <section className="grid" aria-label="Service status">

@@ -94,6 +94,7 @@ model ProviderAccount {
   createdAt      DateTime              @default(now())
   updatedAt      DateTime              @updatedAt
 
+  @@unique([userId, provider])
   @@index([userId])
   @@index([provider])
   @@index([status])

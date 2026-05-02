@@ -1,0 +1,278 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { createApiServer } from "./server.js";
+import { createSessionToken, sessionCookieName } from "./auth/session.js";
+import type { AuthUserRecord } from "./auth/types.js";
+import type { ProviderAccountRecord, ProviderAccountStore } from "./providers/types.js";
+
+const config = {
+  apiPort: 4000,
+  authSecret: "test-secret-with-at-least-32-characters",
+  corsOrigin: "http://localhost:3000",
+  databaseUrl: "postgresql://example",
+  publicApiUrl: "http://localhost:4000",
+  redisUrl: "redis://localhost:6379",
+  runnerPort: 4001
+};
+
+const createMemoryStores = () => {
+  const now = new Date();
+  const users: AuthUserRecord[] = [
+    {
+      id: "user_1",
+      email: "admin@sandpilot.local",
+      name: "Admin",
+      passwordHash: "hash",
+      createdAt: now,
+      updatedAt: now
+    },
+    {
+      id: "user_2",
+      email: "second@sandpilot.local",
+      name: "Second",
+      passwordHash: "hash",
+      createdAt: now,
+      updatedAt: now
+    }
+  ];
+  const providerAccounts: ProviderAccountRecord[] = [];
+  const credentialDeletes: string[] = [];
+
+  const providerStore: ProviderAccountStore = {
+    async listForUser(userId) {
+      return providerAccounts.filter((account) => account.userId === userId);
+    },
+    async startConnect(userId, provider) {
+      const existing = providerAccounts.find(
+        (account) => account.userId === userId && account.provider === provider
+      );
+
+      if (existing) {
+        existing.status = "CONNECTING";
+        existing.authMode = "UNKNOWN";
+        existing.updatedAt = new Date();
+        return existing;
+      }
+
+      const account: ProviderAccountRecord = {
+        id: `provider_${providerAccounts.length + 1}`,
+        userId,
+        provider,
+        status: "CONNECTING",
+        authMode: "UNKNOWN",
+        displayName: null,
+        lastVerifiedAt: null,
+        hasCredential: false,
+        createdAt: new Date(),
+        updatedAt: new Date()
+      };
+      providerAccounts.push(account);
+      return account;
+    },
+    async disconnect(userId, provider) {
+      const existing = providerAccounts.find(
+        (account) => account.userId === userId && account.provider === provider
+      );
+
+      if (existing) {
+        if (existing.hasCredential) {
+          credentialDeletes.push(existing.id);
+        }
+        existing.status = "DISCONNECTED";
+        existing.hasCredential = false;
+        existing.updatedAt = new Date();
+        return existing;
+      }
+
+      const account: ProviderAccountRecord = {
+        id: `provider_${providerAccounts.length + 1}`,
+        userId,
+        provider,
+        status: "DISCONNECTED",
+        authMode: "UNKNOWN",
+        displayName: null,
+        lastVerifiedAt: null,
+        hasCredential: false,
+        createdAt: new Date(),
+        updatedAt: new Date()
+      };
+      providerAccounts.push(account);
+      return account;
+    }
+  };
+
+  return {
+    credentialDeletes,
+    providerAccounts,
+    providerStore,
+    userStore: {
+      async createUser(): Promise<AuthUserRecord> {
+        throw new Error("createUser is not used in provider tests");
+      },
+      async findUserByEmail(email: string): Promise<AuthUserRecord | null> {
+        return users.find((user) => user.email === email) ?? null;
+      },
+      async findUserById(id: string): Promise<AuthUserRecord | null> {
+        return users.find((user) => user.id === id) ?? null;
+      }
+    }
+  };
+};
+
+const authCookieFor = async (userId: string) => {
+  const token = await createSessionToken(userId, config.authSecret);
+  return `${sessionCookieName}=${token}`;
+};
+
+test("providers endpoints require authentication", async () => {
+  const memory = createMemoryStores();
+  const server = await createApiServer({
+    config,
+    providerStore: memory.providerStore,
+    userStore: memory.userStore
+  });
+
+  const response = await server.inject({
+    method: "GET",
+    url: "/providers"
+  });
+
+  assert.equal(response.statusCode, 401);
+  assert.equal(response.json().error, "Authentication required");
+
+  await server.close();
+});
+
+test("providers list returns all provider cards with user-specific statuses", async () => {
+  const memory = createMemoryStores();
+  memory.providerAccounts.push({
+    id: "provider_1",
+    userId: "user_1",
+    provider: "CODEX",
+    status: "CONNECTED",
+    authMode: "DEVICE_AUTH",
+    displayName: "Local Codex",
+    lastVerifiedAt: null,
+    hasCredential: true,
+    createdAt: new Date(),
+    updatedAt: new Date()
+  });
+  memory.providerAccounts.push({
+    id: "provider_2",
+    userId: "user_2",
+    provider: "CODEX",
+    status: "ERROR",
+    authMode: "DEVICE_AUTH",
+    displayName: "Other user",
+    lastVerifiedAt: null,
+    hasCredential: false,
+    createdAt: new Date(),
+    updatedAt: new Date()
+  });
+
+  const server = await createApiServer({
+    config,
+    providerStore: memory.providerStore,
+    userStore: memory.userStore
+  });
+
+  const response = await server.inject({
+    method: "GET",
+    url: "/providers",
+    headers: {
+      cookie: await authCookieFor("user_1")
+    }
+  });
+
+  assert.equal(response.statusCode, 200);
+  assert.deepEqual(
+    response.json().providers.map((provider: { provider: string }) => provider.provider),
+    ["CODEX", "CLAUDE", "OPENCODE", "GITHUB"]
+  );
+  assert.equal(response.json().providers[0].status, "CONNECTED");
+  assert.equal(response.json().providers[1].status, "DISCONNECTED");
+
+  await server.close();
+});
+
+test("connect start creates or updates the current user's provider account", async () => {
+  const memory = createMemoryStores();
+  const server = await createApiServer({
+    config,
+    providerStore: memory.providerStore,
+    userStore: memory.userStore
+  });
+
+  const response = await server.inject({
+    method: "POST",
+    url: "/providers/CODEX/connect/start",
+    headers: {
+      cookie: await authCookieFor("user_1")
+    }
+  });
+
+  assert.equal(response.statusCode, 200);
+  assert.equal(response.json().provider.provider, "CODEX");
+  assert.equal(response.json().provider.status, "CONNECTING");
+  assert.equal(memory.providerAccounts[0]?.userId, "user_1");
+
+  await server.close();
+});
+
+test("disconnect sets status to disconnected and removes an existing credential", async () => {
+  const memory = createMemoryStores();
+  memory.providerAccounts.push({
+    id: "provider_1",
+    userId: "user_1",
+    provider: "GITHUB",
+    status: "CONNECTED",
+    authMode: "API_KEY",
+    displayName: "GitHub",
+    lastVerifiedAt: null,
+    hasCredential: true,
+    createdAt: new Date(),
+    updatedAt: new Date()
+  });
+
+  const server = await createApiServer({
+    config,
+    providerStore: memory.providerStore,
+    userStore: memory.userStore
+  });
+
+  const response = await server.inject({
+    method: "POST",
+    url: "/providers/GITHUB/disconnect",
+    headers: {
+      cookie: await authCookieFor("user_1")
+    }
+  });
+
+  assert.equal(response.statusCode, 200);
+  assert.equal(response.json().provider.status, "DISCONNECTED");
+  assert.deepEqual(memory.credentialDeletes, ["provider_1"]);
+
+  await server.close();
+});
+
+test("provider actions reject unsupported providers", async () => {
+  const memory = createMemoryStores();
+  const server = await createApiServer({
+    config,
+    providerStore: memory.providerStore,
+    userStore: memory.userStore
+  });
+
+  const response = await server.inject({
+    method: "POST",
+    url: "/providers/NOTREAL/connect/start",
+    headers: {
+      cookie: await authCookieFor("user_1")
+    }
+  });
+
+  assert.equal(response.statusCode, 400);
+  assert.equal(response.json().error, "Unsupported provider");
+
+  await server.close();
+});

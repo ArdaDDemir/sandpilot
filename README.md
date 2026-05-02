@@ -91,3 +91,15 @@ Passwords are hashed with bcrypt before storage. Browser sessions use an HTTP-on
 The dashboard at `/dashboard` is protected. Unauthenticated users are redirected to `/login`.
 
 Provider auth, Codex auth, and external OAuth flows are not implemented yet.
+
+## Provider Settings
+
+The provider settings page lives at `/settings/providers`.
+
+Current provider API routes:
+
+- `GET /providers`
+- `POST /providers/:provider/connect/start`
+- `POST /providers/:provider/disconnect`
+
+Supported providers are `CODEX`, `CLAUDE`, `OPENCODE`, and `GITHUB`. For now, connect only moves the user-specific provider account to `CONNECTING`, and disconnect moves it to `DISCONNECTED` while removing any stored credential row.

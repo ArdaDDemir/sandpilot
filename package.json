@@ -12,7 +12,7 @@
     "db:migrate:deploy": "pnpm --filter @sandpilot/db db:migrate:deploy",
     "db:seed": "pnpm --filter @sandpilot/db db:seed",
     "lint": "turbo run lint",
-    "typecheck": "turbo run typecheck"
+    "typecheck": "pnpm db:generate && turbo run typecheck"
   },
   "devDependencies": {
     "@eslint/js": "9.39.4",

@@ -16,7 +16,7 @@
     "db:generate": "dotenv -e ../../.env -- prisma generate --schema=./prisma/schema.prisma",
     "db:seed": "dotenv -e ../../.env -- tsx prisma/seed.ts",
     "lint": "eslint .",
-    "typecheck": "dotenv -e ../../.env -- prisma generate --schema=./prisma/schema.prisma && tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.seed.json"
+    "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.seed.json"
   },
   "dependencies": {
     "@prisma/client": "6.19.3"
