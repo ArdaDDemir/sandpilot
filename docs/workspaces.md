@@ -114,6 +114,32 @@ The editor is intentionally small:
 - saves write the edited text back into `/workspace`;
 - secret directories mounted outside `/workspace` are not exposed through these file APIs.
 
+## Git Review
+
+The workspace detail page includes a Git tab for reviewing agent changes before later commit/push workflows. The browser calls authenticated API routes:
+
+```text
+GET /workspaces/:id/git/status
+GET /workspaces/:id/git/diff?path=
+```
+
+The API verifies the user session and workspace ownership before proxying to the runner. The runner executes Git inside the known workspace container as `agent`, with `/workspace` as the working directory.
+
+Status uses:
+
+```bash
+git status --porcelain=v1 --untracked-files=all
+```
+
+Diff uses argv-based Git commands for unstaged and staged tracked changes:
+
+```bash
+git diff
+git diff --cached
+```
+
+When a file path is selected, the runner normalizes the path under `/workspace` before passing it after `--` to Git. Traversal attempts such as `../secret` are rejected before Docker is called. The Git tab intentionally does not expose commit, push, or credential workflows yet.
+
 ## Codex Agent Sessions
 
 The workspace detail page has an Agent tab. Starting a Codex session calls the API, which verifies:
@@ -151,4 +177,4 @@ Expected user output is `agent`.
 
 ## Future Work
 
-Future runner work will inspect files, expose preview ports, persist richer session metadata, and manage coding-agent sessions.
+Future runner work will add stage, unstage, commit, push, preview ports, and richer session metadata.

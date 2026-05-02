@@ -15,6 +15,7 @@ import { registerSystemRoutes } from "./system/routes.js";
 import { registerWorkspaceRoutes } from "./workspaces/routes.js";
 import type { WorkspaceStore } from "./workspaces/types.js";
 import { registerWorkspaceFileRoutes } from "./workspace-files/routes.js";
+import { registerWorkspaceGitRoutes } from "./workspace-git/routes.js";
 
 export type CreateApiServerOptions = {
   agentSessionStore?: AgentSessionStore;
@@ -159,6 +160,14 @@ export const createApiServer = async ({
   });
 
   await registerWorkspaceFileRoutes(server, {
+    authSecret: config.authSecret,
+    isProduction: process.env.NODE_ENV === "production",
+    runnerClient,
+    userStore,
+    workspaceStore
+  });
+
+  await registerWorkspaceGitRoutes(server, {
     authSecret: config.authSecret,
     isProduction: process.env.NODE_ENV === "production",
     runnerClient,

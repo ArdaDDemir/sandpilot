@@ -4,6 +4,7 @@ import { useState } from "react";
 import type { WorkspaceCard } from "@sandpilot/shared";
 import { AgentPanel } from "./agent-panel";
 import { FilesPanel } from "./files-panel";
+import { GitPanel } from "./git-panel";
 import { TerminalPanel } from "./terminal-panel";
 
 type WorkspaceTabsProps = {
@@ -50,9 +51,7 @@ export function WorkspaceTabs({ workspace }: WorkspaceTabsProps) {
       ) : null}
 
       {activeTab === "Files" ? <FilesPanel workspaceId={workspace.id} /> : null}
-      {activeTab === "Git" ? (
-        <Placeholder title="Git" text="Diff and branch review lands here next." />
-      ) : null}
+      {activeTab === "Git" ? <GitPanel workspaceId={workspace.id} /> : null}
       {activeTab === "Preview" ? (
         <Placeholder title="Preview" text="Preview port controls land here next." />
       ) : null}

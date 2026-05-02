@@ -76,6 +76,7 @@ export type RpcErrorCode =
   | "BINARY_FILE_NOT_SUPPORTED"
   | "INVALID_FILE_PATH"
   | "FILE_OPERATION_FAILED"
+  | "GIT_OPERATION_FAILED"
   | "INVALID_REPO_URL"
   | "INVALID_WORKSPACE_ID"
   | "RPC_NOT_IMPLEMENTED"
@@ -400,6 +401,31 @@ export type WorkspaceFileWriteRequest = {
 export type WorkspaceFileWriteResponse = {
   path: string;
   size: number;
+};
+
+export type GitChangedFile = {
+  path: string;
+  status: string;
+  staged: boolean;
+  unstaged: boolean;
+};
+
+export type WorkspaceGitStatusRequest = {
+  containerId: string;
+};
+
+export type WorkspaceGitStatusResponse = {
+  files: GitChangedFile[];
+};
+
+export type WorkspaceGitDiffRequest = {
+  containerId: string;
+  path?: string | null;
+};
+
+export type WorkspaceGitDiffResponse = {
+  path: string | null;
+  diff: string;
 };
 
 export const providerCatalog = [

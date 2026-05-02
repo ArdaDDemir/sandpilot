@@ -668,6 +668,99 @@ a {
   font-size: 0.88rem;
 }
 
+.git-panel {
+  display: grid;
+  grid-template-columns: minmax(240px, 340px) 1fr;
+  gap: 14px;
+  margin-top: 18px;
+}
+
+.git-sidebar,
+.git-diff-panel {
+  display: grid;
+  align-content: start;
+  gap: 12px;
+  border: 1px solid #d9d5cb;
+  border-radius: 8px;
+  background: #fffdf8;
+  padding: 16px;
+}
+
+.git-file-list {
+  display: grid;
+  gap: 6px;
+  max-height: 560px;
+  overflow: auto;
+}
+
+.git-file-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 40px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: #17201b;
+  font-weight: 700;
+  text-align: left;
+  padding: 8px;
+}
+
+.git-file-row:hover,
+.git-file-row.active {
+  border-color: #c7cfc5;
+  background: #f7f4ee;
+}
+
+.git-file-row span {
+  overflow-wrap: anywhere;
+}
+
+.git-file-row small {
+  color: #5d6b62;
+  font-size: 0.74rem;
+  font-weight: 700;
+  text-transform: uppercase;
+}
+
+.diff-viewer {
+  display: grid;
+  max-height: 640px;
+  overflow: auto;
+  border: 1px solid #c7cfc5;
+  border-radius: 8px;
+  background: #17201b;
+  color: #f7f4ee;
+  font-family: "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+  font-size: 0.84rem;
+  line-height: 1.45;
+  margin: 0;
+  padding: 10px 0;
+}
+
+.diff-line {
+  min-height: 1.45em;
+  padding: 0 12px;
+  white-space: pre;
+}
+
+.diff-added {
+  background: rgb(42 112 74 / 0.34);
+  color: #d9ffe6;
+}
+
+.diff-removed {
+  background: rgb(157 43 43 / 0.34);
+  color: #ffe1df;
+}
+
+.diff-hunk {
+  background: rgb(117 90 16 / 0.36);
+  color: #fff1bd;
+}
+
 @media (max-width: 760px) {
   .shell {
     padding: 28px;
@@ -729,6 +822,10 @@ a {
   }
 
   .files-panel {
+    grid-template-columns: 1fr;
+  }
+
+  .git-panel {
     grid-template-columns: 1fr;
   }
 

@@ -18,6 +18,10 @@ import type {
   WorkspaceFilesListResponse,
   WorkspaceFileWriteRequest,
   WorkspaceFileWriteResponse,
+  WorkspaceGitDiffRequest,
+  WorkspaceGitDiffResponse,
+  WorkspaceGitStatusRequest,
+  WorkspaceGitStatusResponse,
   WorkspaceInspectResponse,
   WorkspaceLifecycleRequest,
   WorkspaceLifecycleResponse
@@ -63,6 +67,12 @@ export type RunnerClient = {
   writeWorkspaceFile?(
     request: WorkspaceFileWriteRequest
   ): Promise<RpcResult<WorkspaceFileWriteResponse>>;
+  getWorkspaceGitStatus?(
+    request: WorkspaceGitStatusRequest
+  ): Promise<RpcResult<WorkspaceGitStatusResponse>>;
+  getWorkspaceGitDiff?(
+    request: WorkspaceGitDiffRequest
+  ): Promise<RpcResult<WorkspaceGitDiffResponse>>;
 };
 
 export const createRunnerClient = (runnerUrl: string): RunnerClient => {
@@ -205,6 +215,18 @@ export const createRunnerClient = (runnerUrl: string): RunnerClient => {
     async writeWorkspaceFile(request) {
       return postJson<WorkspaceFileWriteResponse>(
         "/rpc/workspaces/files/write",
+        request
+      );
+    },
+    async getWorkspaceGitStatus(request) {
+      return postJson<WorkspaceGitStatusResponse>(
+        "/rpc/workspaces/git/status",
+        request
+      );
+    },
+    async getWorkspaceGitDiff(request) {
+      return postJson<WorkspaceGitDiffResponse>(
+        "/rpc/workspaces/git/diff",
         request
       );
     },

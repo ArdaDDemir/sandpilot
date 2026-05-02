@@ -23,6 +23,10 @@ import type {
   WorkspaceFilesListResponse,
   WorkspaceFileWriteRequest,
   WorkspaceFileWriteResponse,
+  WorkspaceGitDiffRequest,
+  WorkspaceGitDiffResponse,
+  WorkspaceGitStatusRequest,
+  WorkspaceGitStatusResponse,
   WorkspaceCreateResponse,
   WorkspaceInspectResponse,
   WorkspaceLifecycleRequest,
@@ -41,10 +45,15 @@ import {
 } from "./terminal/terminal-service.js";
 import { createDockerWorkspaceClient } from "./workspaces/docker-client.js";
 import { createDockerWorkspaceFileClient } from "./workspace-files/docker-file-client.js";
+import { createDockerWorkspaceGitClient } from "./workspace-git/docker-git-client.js";
 import {
   createWorkspaceFileService,
   type WorkspaceFileService
 } from "./workspace-files/file-service.js";
+import {
+  createWorkspaceGitService,
+  type WorkspaceGitService
+} from "./workspace-git/git-service.js";
 import {
   createWorkspaceLifecycleService,
   type WorkspaceLifecycleService
@@ -60,6 +69,7 @@ type CreateRunnerServerOptions = {
   workspaceLifecycleService?: WorkspaceLifecycleService;
   terminalService?: TerminalService;
   workspaceFileService?: WorkspaceFileService;
+  workspaceGitService?: WorkspaceGitService;
 };
 
 export const createRunnerServer = async (options: CreateRunnerServerOptions = {}) => {
@@ -94,6 +104,11 @@ export const createRunnerServer = async (options: CreateRunnerServerOptions = {}
     options.workspaceFileService ??
     createWorkspaceFileService({
       dockerClient: createDockerWorkspaceFileClient()
+    });
+  const workspaceGitService =
+    options.workspaceGitService ??
+    createWorkspaceGitService({
+      dockerClient: createDockerWorkspaceGitClient()
     });
 
   server.get("/health", async (): Promise<RunnerHealthResponse> => {
@@ -415,6 +430,37 @@ export const createRunnerServer = async (options: CreateRunnerServerOptions = {}
         request.body.path,
         request.body.content
       );
+    }
+  );
+
+  server.post<{ Body: WorkspaceGitStatusRequest }>(
+    "/rpc/workspaces/git/status",
+    async (request): Promise<RpcResult<WorkspaceGitStatusResponse>> => {
+      request.log.info(
+        {
+          containerId: request.body.containerId,
+          rpc: "workspaces.git.status"
+        },
+        "runner workspace git status requested"
+      );
+
+      return workspaceGitService.status(request.body.containerId);
+    }
+  );
+
+  server.post<{ Body: WorkspaceGitDiffRequest }>(
+    "/rpc/workspaces/git/diff",
+    async (request): Promise<RpcResult<WorkspaceGitDiffResponse>> => {
+      request.log.info(
+        {
+          containerId: request.body.containerId,
+          path: request.body.path,
+          rpc: "workspaces.git.diff"
+        },
+        "runner workspace git diff requested"
+      );
+
+      return workspaceGitService.diff(request.body.containerId, request.body.path);
     }
   );
 
