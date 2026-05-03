@@ -4,6 +4,46 @@ This guide targets Ubuntu 22.04 or 24.04 on a VPS or dedicated server, including
 
 Sandpilot is early alpha. For now, prefer a private server reachable over SSH, VPN, or a trusted network. Do not expose it directly to the public internet without hardening.
 
+## Fast Path: Installer Script
+
+On a fresh Ubuntu 22.04 or 24.04 host, you can use the installer script:
+
+```bash
+curl -fsSLO https://raw.githubusercontent.com/ArdaDDemir/sandpilot/main/scripts/install-ubuntu.sh
+less install-ubuntu.sh
+bash install-ubuntu.sh --install-dir "$HOME/sandpilot"
+```
+
+The script:
+
+- Installs apt dependencies, Docker Engine, Node.js LTS, and pnpm 9.15.0.
+- Clones Sandpilot from `https://github.com/ArdaDDemir/sandpilot.git`.
+- Creates `.env` with generated `AUTH_SECRET` and seed password.
+- Keeps `RUNNER_HOST=127.0.0.1` for single-host installs.
+- Starts Postgres and Redis with the included Compose file.
+- Runs migrations, seed, workspace image build, `pnpm check:requirements`, and
+  `pnpm smoke:local`.
+- Leaves an existing `.env` unchanged on reruns.
+- Does not install or authenticate provider CLIs such as Codex.
+
+Useful options:
+
+```bash
+bash install-ubuntu.sh --branch v0.1.0-alpha.4 --install-dir "$HOME/sandpilot"
+bash install-ubuntu.sh --admin-email you@example.com
+bash install-ubuntu.sh --skip-system-deps
+```
+
+If the script installs Docker and then stops with a Docker group message, log
+out and back in so your shell receives the new group membership, then rerun the
+same command.
+
+After the script finishes, follow [First run](first-run.md).
+
+## Manual Path
+
+Use the manual path when you want to inspect or customize each dependency step.
+
 ## 1. Update The Server
 
 ```bash
@@ -76,7 +116,7 @@ The same user that runs `apps/runner` must be able to execute `codex`.
 ## 6. Clone Sandpilot
 
 ```bash
-git clone https://github.com/your-org/sandpilot.git
+git clone https://github.com/ArdaDDemir/sandpilot.git
 cd sandpilot
 pnpm install
 ```
@@ -176,6 +216,8 @@ http://localhost:3000/system/diagnostics
 ```
 
 Follow [Local smoke test](local-smoke-test.md) for workspace, terminal, preview, and Git checks.
+
+For the first user journey, follow [First run](first-run.md).
 
 Before keeping a server around for dogfooding, review
 [Alpha operations](operations.md) for backup, restore, cleanup, disk usage, and

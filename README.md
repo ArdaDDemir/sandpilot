@@ -124,6 +124,30 @@ Check your local machine:
 pnpm check:requirements
 ```
 
+## Ubuntu Bootstrap
+
+For a fresh Ubuntu 22.04 or 24.04 server, the fastest alpha path is the
+installer script:
+
+```bash
+curl -fsSLO https://raw.githubusercontent.com/ArdaDDemir/sandpilot/main/scripts/install-ubuntu.sh
+less install-ubuntu.sh
+bash install-ubuntu.sh --install-dir "$HOME/sandpilot"
+```
+
+The script installs system dependencies, clones Sandpilot, creates a local-safe
+`.env` with generated secrets, starts Postgres and Redis, runs migrations and
+seed, builds the workspace image, and runs local verification.
+
+It does not install or authenticate provider CLIs such as Codex; connect those
+after the base install is healthy.
+
+If Docker was just installed and your shell cannot access it yet, log out and
+back in, then rerun the same command. The script leaves an existing `.env`
+unchanged.
+
+Detailed path: [Install on Ubuntu](docs/install-ubuntu.md).
+
 ## Local Quickstart
 
 Install dependencies:
@@ -246,6 +270,8 @@ agent
 ```
 
 Full checklist: [Local smoke test](docs/local-smoke-test.md).
+
+New user walkthrough: [First run](docs/first-run.md).
 
 ## Codex Auth Smoke Test
 
