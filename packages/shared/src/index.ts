@@ -344,6 +344,21 @@ export type WorkspaceResponse = {
   workspace: WorkspaceCard;
 };
 
+export type AuditEventCard = {
+  id: string;
+  userId: string;
+  workspaceId: string | null;
+  action: string;
+  subjectType: string;
+  subjectId: string | null;
+  metadata: Record<string, unknown> | null;
+  createdAt: string;
+};
+
+export type AuditEventsResponse = {
+  auditEvents: AuditEventCard[];
+};
+
 const unsafeRepoUrlPattern = /[\s;&|`$<>(){}[\]\\]/;
 const gitSshStylePattern =
   /^[A-Za-z0-9._-]+@[A-Za-z0-9.-]+:[A-Za-z0-9._~/-]+(?:\.git)?$/;
