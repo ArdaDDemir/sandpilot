@@ -112,9 +112,10 @@ test("runner exposes diagnostics", async () => {
 });
 
 test("runner exposes typed codex auth and workspace RPC stubs", async () => {
+  const secretsRoot = await makeTempSecretsRoot();
   const server = await createRunnerServer({
     codexCliAvailable: async () => false,
-    secretsRoot: "C:/sandpilot-test-secrets",
+    secretsRoot,
     workspaceLifecycleService: {
       async createWorkspaceContainer(workspaceId) {
         return {
@@ -185,6 +186,18 @@ test("runner exposes typed codex auth and workspace RPC stubs", async () => {
   });
   assert.equal(codexStatus.statusCode, 200);
   assert.equal(codexStatus.json().status, "NOT_STARTED");
+
+  const agentSessionStatus = await server.inject({
+    method: "POST",
+    url: "/rpc/agent-sessions/status",
+    payload: {
+      agentSessionId: "session_1"
+    }
+  });
+  assert.equal(agentSessionStatus.statusCode, 200);
+  assert.deepEqual(agentSessionStatus.json(), {
+    status: "STOPPED"
+  });
 
   const workspace = await server.inject({
     method: "POST",
@@ -275,8 +288,10 @@ test("runner exposes typed codex auth and workspace RPC stubs", async () => {
 
 test("codex auth manager allows one active job per user", async () => {
   const children: FakeChildProcess[] = [];
+  const localCodexHome = await mkdtemp(path.join(os.tmpdir(), "sandpilot-empty-codex-"));
   const manager = new CodexAuthManager({
     codexCliAvailable: async () => true,
+    localCodexHome,
     secretsRoot: "C:/sandpilot-test-secrets",
     spawnProcess() {
       const child = new FakeChildProcess();
@@ -306,10 +321,83 @@ test("codex auth manager allows one active job per user", async () => {
   children[0]?.kill();
 });
 
+test("codex auth manager spawns the resolved Codex command", async () => {
+  const child = new FakeChildProcess();
+  const localCodexHome = await mkdtemp(path.join(os.tmpdir(), "sandpilot-empty-codex-"));
+  let spawned:
+    | {
+        args: string[];
+        command: string;
+        shell?: boolean;
+      }
+    | null = null;
+  const manager = new CodexAuthManager({
+    codexCliAvailable: async () => true,
+    localCodexHome,
+    resolveCodexCommand: async () => ({
+      argsPrefix: [],
+      command: "codex.cmd",
+      shell: true
+    }),
+    secretsRoot: "C:/sandpilot-test-secrets",
+    spawnProcess(command, args, options) {
+      spawned = {
+        args,
+        command,
+        shell: options.shell
+      };
+      return child;
+    }
+  });
+
+  await manager.start({
+    providerAccountId: "provider_1",
+    userId: "user_1"
+  });
+
+  assert.deepEqual(spawned, {
+    args: ["login", "--device-auth"],
+    command: "codex.cmd",
+    shell: true
+  });
+  child.kill();
+});
+
+test("codex auth manager imports an existing local Codex login before device auth", async () => {
+  const localCodexHome = await mkdtemp(path.join(os.tmpdir(), "sandpilot-local-codex-"));
+  const secretsRoot = await makeTempSecretsRoot();
+  await writeFile(path.join(localCodexHome, "auth.json"), "{}");
+  let spawned = false;
+  const manager = new CodexAuthManager({
+    codexCliAvailable: async () => true,
+    localCodexHome,
+    secretsRoot,
+    spawnProcess() {
+      spawned = true;
+      return new FakeChildProcess();
+    }
+  });
+
+  const response = await manager.start({
+    providerAccountId: "provider_1",
+    userId: "user_1"
+  });
+
+  assert.deepEqual(response, {
+    status: "CONNECTED",
+    message: "Imported existing local Codex login"
+  });
+  assert.equal(spawned, false);
+});
+
 test("codex auth manager sanitizes sensitive output", () => {
   assert.equal(
     sanitizeCodexAuthLine('{"access_token":"secret","refresh_token":"secret"}'),
     "[redacted sensitive auth output]"
+  );
+  assert.equal(
+    sanitizeCodexAuthLine(`${String.fromCharCode(27)}]10;?${String.fromCharCode(27)}\\`),
+    ""
   );
   assert.equal(
     sanitizeCodexAuthLine("Open https://auth.openai.com/device and enter ABCD-EFGH"),

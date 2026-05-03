@@ -54,11 +54,11 @@ The runner creates one Docker volume and one container per workspace:
 - Container name: `sandpilot_ws_<workspaceId>`
 - Volume name: `sandpilot_vol_<workspaceId>`
 - Volume mount: `/workspace`
-- Codex credential mount: `/home/agent/.codex`
+- Codex credential mount: `/home/agent/.sandpilot/provider-auth/codex`
 
 Workspace IDs are validated before they are used in Docker names. The runner talks to Docker on the host; the workspace container itself does not receive the host Docker socket.
 
-Codex credentials are mounted read-only from the runner host. The runner creates the user-scoped host directory before creating the container. When a Codex session starts, the runner verifies that the workspace is running, the mount source matches the current user's hashed secret directory, `auth.json` exists on the host, and `codex` is available inside the container. Existing containers cannot receive new Docker bind mounts dynamically, so containers created before this mount existed should be recreated before starting Codex sessions.
+Codex credentials are mounted read-only from the runner host. The runner creates the user-scoped host directory before creating the container. When a Codex session starts, the runner verifies that the workspace is running, the mount source matches the current user's hashed secret directory, `auth.json` exists on the host, and `codex` is available inside the container. It then copies the mounted auth files into a writable per-session `CODEX_HOME` under `/home/agent/.sandpilot/codex-home`. Existing containers cannot receive new Docker bind mounts dynamically, so containers created before this mount existed should be recreated before starting Codex sessions.
 
 The API owns database state and user scoping. The runner owns Docker operations. Creating a workspace starts the container immediately, while start, stop, and inspect operate on the stored container ID.
 
@@ -198,10 +198,12 @@ The API creates an `AgentSession` row, then asks the runner to start `codex` ins
 The Codex process runs as `agent`, in `/workspace`, with:
 
 ```text
-CODEX_HOME=/home/agent/.codex
+CODEX_HOME=/home/agent/.sandpilot/codex-home/<agentSessionId>
 ```
 
-Output and input are proxied through authenticated WebSockets. Sandpilot does not store full Codex terminal output in `TerminalEvent`; it only records lightweight system events such as session start and stop.
+The source credentials remain mounted read-only at `/home/agent/.sandpilot/provider-auth/codex` for new workspaces. Older local workspaces that mount `/home/agent/.codex` are still accepted by the runner for compatibility.
+
+Output and input are proxied through authenticated WebSockets. Sanitized Codex output is also recorded in `TerminalEvent` for session history replay, and the API captures Codex's `codex resume <id>` value so stopped sessions can be resumed from the workspace UI.
 
 ## Smoke Test
 

@@ -42,6 +42,12 @@ const createDefaultProviderStore = (): ProviderAccountStore => {
     async disconnect() {
       throw new Error("Provider store is not configured");
     },
+    async getCredential() {
+      return null;
+    },
+    async connectWithCredential() {
+      throw new Error("Provider store is not configured");
+    },
     async updateStatus() {
       throw new Error("Provider store is not configured");
     }
@@ -132,6 +138,7 @@ export const createApiServer = async ({
 
   await server.register(cors, {
     credentials: true,
+    methods: ["GET", "HEAD", "POST", "PUT", "DELETE", "OPTIONS"],
     origin: config.corsOrigin
   });
 
@@ -171,6 +178,7 @@ export const createApiServer = async ({
   await registerWorkspaceRoutes(server, {
     authSecret: config.authSecret,
     isProduction: process.env.NODE_ENV === "production",
+    providerStore,
     runnerClient,
     runnerUrl: config.runnerUrl,
     userStore,

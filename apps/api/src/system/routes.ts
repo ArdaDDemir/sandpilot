@@ -145,6 +145,18 @@ export const registerSystemRoutes = async (
       }
 
       checks.push(
+        diagnostic(
+          "runner-url",
+          "Runner URL",
+          "OK",
+          `API is configured to reach the runner at ${options.config.runnerUrl}.`
+        ),
+        diagnostic(
+          "runner-port",
+          "Runner port",
+          "OK",
+          `Runner port is configured as ${options.config.runnerPort}.`
+        ),
         options.config.previewBaseDomain
           ? diagnostic(
               "preview",
@@ -192,7 +204,13 @@ export const registerSystemRoutes = async (
               "Runner service",
               "ERROR",
               runnerDiagnostics.error.message,
-              "Start the runner and verify RUNNER_URL in .env."
+              [
+                "Likely causes: runner service not started, RUNNER_URL is wrong, or RUNNER_PORT is occupied.",
+                `Windows: Get-NetTCPConnection -LocalPort ${options.config.runnerPort} | Select-Object LocalAddress,LocalPort,State,OwningProcess`,
+                "Windows: Stop-Process -Id <PID> -Force",
+                `Unix: lsof -i :${options.config.runnerPort}`,
+                "Unix: kill -9 <PID>"
+              ].join("\n")
             )
           );
         } else {

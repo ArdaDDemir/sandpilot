@@ -15,7 +15,8 @@ export type WorkspaceLifecycleService = {
   createWorkspaceContainer(
     workspaceId: string,
     userId: string,
-    repoUrl?: string | null
+    repoUrl?: string | null,
+    gitAuthHeader?: string | null
   ): Promise<RpcResult<WorkspaceCreateResponse>>;
   deleteWorkspace(
     workspaceId: string,
@@ -47,9 +48,16 @@ export const createWorkspaceLifecycleService = ({
   });
   const toDockerError = (error: unknown) => ({
     error: {
-      code: "DOCKER_OPERATION_FAILED" as const,
+      code:
+        (error as { statusCode?: number }).statusCode === 404
+          ? ("DOCKER_CONTAINER_NOT_FOUND" as const)
+          : ("DOCKER_OPERATION_FAILED" as const),
       message:
-        error instanceof Error ? error.message : "Docker workspace operation failed"
+        (error as { statusCode?: number }).statusCode === 404
+          ? "Workspace container was not found"
+          : error instanceof Error
+            ? error.message
+            : "Docker workspace operation failed"
     }
   });
   const toDeleteError = (error: unknown) => ({
@@ -61,7 +69,7 @@ export const createWorkspaceLifecycleService = ({
   });
 
   return {
-    async createWorkspaceContainer(workspaceId, userId, repoUrl) {
+    async createWorkspaceContainer(workspaceId, userId, repoUrl, gitAuthHeader) {
       const validation = validateWorkspaceId(workspaceId);
 
       if (!validation.ok) {
@@ -104,6 +112,15 @@ export const createWorkspaceLifecycleService = ({
           );
 
           if (!isWorkspaceEmpty) {
+            try {
+              await dockerClient.deleteWorkspace({
+                containerName: names.containerName,
+                removeVolume: true,
+                volumeName: created.volumeName
+              });
+            } catch {
+              // Preserve the primary create error; diagnostics can still clean up later.
+            }
             return {
               error: {
                 code: "WORKSPACE_NOT_EMPTY",
@@ -115,13 +132,26 @@ export const createWorkspaceLifecycleService = ({
           try {
             await dockerClient.cloneRepository({
               containerId: created.containerId,
+              gitAuthHeader,
               repoUrl: parsedRepoUrl.repoUrl
             });
-          } catch {
+          } catch (error) {
+            try {
+              await dockerClient.deleteWorkspace({
+                containerName: names.containerName,
+                removeVolume: true,
+                volumeName: created.volumeName
+              });
+            } catch {
+              // Preserve the clone failure so the user sees the actionable Git error.
+            }
             return {
               error: {
                 code: "GIT_CLONE_FAILED",
-                message: "Repository clone failed"
+                message:
+                  error instanceof Error
+                    ? `Repository clone failed: ${error.message}`
+                    : "Repository clone failed"
               }
             };
           }
@@ -183,6 +213,12 @@ export const createWorkspaceLifecycleService = ({
           status: "RUNNING"
         };
       } catch (error) {
+        if ((error as { statusCode?: number }).statusCode === 304) {
+          return {
+            status: "RUNNING"
+          };
+        }
+
         return toDockerError(error);
       }
     },
@@ -193,6 +229,12 @@ export const createWorkspaceLifecycleService = ({
           status: "STOPPED"
         };
       } catch (error) {
+        if ((error as { statusCode?: number }).statusCode === 304) {
+          return {
+            status: "STOPPED"
+          };
+        }
+
         return toDockerError(error);
       }
     }

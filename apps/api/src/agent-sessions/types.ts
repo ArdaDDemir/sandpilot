@@ -8,10 +8,17 @@ export type AgentSessionRecord = {
   branchName: string | null;
   worktreePath: string | null;
   processId: string | null;
+  providerSessionId?: string | null;
   startedAt: Date | null;
   endedAt: Date | null;
   createdAt: Date;
   updatedAt: Date;
+};
+
+export type AgentSessionEventRecord = {
+  createdAt: Date;
+  data: string;
+  stream: "STDOUT" | "STDERR" | "STDIN" | "SYSTEM";
 };
 
 export type AgentSessionStore = {
@@ -28,12 +35,27 @@ export type AgentSessionStore = {
     agentSessionId: string
   ): Promise<AgentSessionRecord | null>;
   listForWorkspace(workspaceId: string): Promise<AgentSessionRecord[]>;
+  listEventsForSession?(
+    workspaceId: string,
+    agentSessionId: string
+  ): Promise<AgentSessionEventRecord[]>;
+  recordEventForSession?(input: {
+    agentSessionId: string;
+    data: string;
+    stream: "STDOUT" | "STDERR" | "STDIN" | "SYSTEM";
+    workspaceId: string;
+  }): Promise<void>;
+  updateProviderSessionId?(
+    agentSessionId: string,
+    providerSessionId: string
+  ): Promise<AgentSessionRecord>;
   updateStatus(
     agentSessionId: string,
     status: AgentSessionStatus,
     data?: {
       endedAt?: Date | null;
       processId?: string | null;
+      providerSessionId?: string | null;
       startedAt?: Date | null;
     }
   ): Promise<AgentSessionRecord>;

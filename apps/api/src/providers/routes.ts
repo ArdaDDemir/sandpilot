@@ -3,6 +3,7 @@ import {
   providerCatalog,
   type AiProvider,
   type CodexAuthEvent,
+  type GitHubProviderConnectRequest,
   type ProviderAuthMode,
   type ProviderActionResponse,
   type ProvidersResponse,
@@ -10,6 +11,8 @@ import {
 } from "@sandpilot/shared";
 import { createAuthMiddleware } from "../auth/routes.js";
 import type { AuthUserStore } from "../auth/types.js";
+import { encryptProviderCredential } from "./credentials.js";
+import { verifyGitHubToken } from "./github.js";
 import type { ProviderAccountRecord, ProviderAccountStore } from "./types.js";
 import type { RunnerClient } from "../runner/client.js";
 
@@ -72,7 +75,40 @@ const authModeForProvider = (provider: AiProvider): ProviderAuthMode => {
     case "OPENCODE":
       return "API_KEY";
     case "GITHUB":
-      return "SSH_KEY";
+      return "API_KEY";
+  }
+};
+
+const runnerUnreachableError = {
+  code: "RUNNER_UNREACHABLE" as const,
+  message:
+    "Sandpilot runner is not reachable. Make sure the runner service is running and RUNNER_URL is correct."
+};
+
+const codexCliNotFoundError = {
+  code: "CODEX_CLI_NOT_FOUND" as const,
+  message: "Codex CLI is not installed or not available to the runner."
+};
+
+const providerNotImplementedError = {
+  code: "PROVIDER_NOT_IMPLEMENTED",
+  message: "This provider connection flow is not implemented yet."
+};
+
+const codexStatusToProviderStatus = (
+  status: "NOT_STARTED" | "PENDING" | "CONNECTED" | "ERROR" | "TIMEOUT" | "CANCELLED"
+) => {
+  switch (status) {
+    case "CONNECTED":
+      return "CONNECTED";
+    case "PENDING":
+      return "CONNECTING";
+    case "ERROR":
+    case "TIMEOUT":
+      return "ERROR";
+    case "CANCELLED":
+    case "NOT_STARTED":
+      return "DISCONNECTED";
   }
 };
 
@@ -104,6 +140,51 @@ export const registerProviderRoutes = async (
       }
 
       const accounts = await options.providerStore.listForUser(userId);
+      const codexAccount = accounts.find((account) => account.provider === "CODEX");
+
+      if (
+        codexAccount &&
+        (codexAccount.status === "CONNECTING" || codexAccount.status === "ERROR") &&
+        options.runnerClient.getCodexAuthStatus
+      ) {
+        const status = await options.runnerClient.getCodexAuthStatus({
+          providerAccountId: codexAccount.id,
+          userId
+        });
+
+        if (!("error" in status)) {
+          const nextStatus = codexStatusToProviderStatus(status.status);
+
+          if (nextStatus !== codexAccount.status) {
+            const updated = await options.providerStore.updateStatus(
+              userId,
+              "CODEX",
+              nextStatus
+            );
+            const index = accounts.findIndex((account) => account.id === updated.id);
+
+            if (index >= 0) {
+              accounts[index] = updated;
+            }
+          }
+        }
+      }
+
+      for (const account of accounts) {
+        if (account.provider !== "CODEX" && account.status === "CONNECTING") {
+          const updated = await options.providerStore.updateStatus(
+            userId,
+            account.provider,
+            "DISCONNECTED"
+          );
+          const index = accounts.findIndex((item) => item.id === updated.id);
+
+          if (index >= 0) {
+            accounts[index] = updated;
+          }
+        }
+      }
+
       const accountsByProvider = new Map(
         accounts.map((account) => [account.provider, account])
       );
@@ -141,6 +222,75 @@ export const registerProviderRoutes = async (
         return undefined;
       }
 
+      if (provider === "CODEX") {
+        const health = await options.runnerClient.getHealth();
+
+        if ("error" in health) {
+          sendRunnerError(reply, runnerUnreachableError);
+          return undefined;
+        }
+
+        if (!health.codexCli.available) {
+          sendRunnerError(reply, codexCliNotFoundError);
+          return undefined;
+        }
+
+        const startCodexAuth = options.runnerClient.startCodexAuth;
+
+        if (!startCodexAuth) {
+          sendRunnerError(reply, {
+            code: "RUNNER_UNAVAILABLE",
+            message: "Runner Codex auth RPC is not configured"
+          });
+          return undefined;
+        }
+      }
+
+      if (provider === "CLAUDE" || provider === "OPENCODE") {
+        reply.code(501).send({
+          error: providerNotImplementedError
+        });
+        return undefined;
+      }
+
+      if (provider === "GITHUB") {
+        if (!options.providerStore.connectWithCredential) {
+          reply.code(500).send({
+            error: "Provider credential store is not configured"
+          });
+          return undefined;
+        }
+
+        const body = (request.body ?? {}) as Partial<GitHubProviderConnectRequest>;
+        const token = typeof body.token === "string" ? body.token.trim() : "";
+        const verification = await verifyGitHubToken(token);
+
+        if (!verification.ok) {
+          reply.code(400).send({
+            error: {
+              code: verification.code,
+              message: verification.message
+            }
+          });
+          return undefined;
+        }
+
+        const account = await options.providerStore.connectWithCredential(
+          userId,
+          "GITHUB",
+          authModeForProvider("GITHUB"),
+          {
+            displayName: verification.account.login,
+            encryptedBlob: encryptProviderCredential(token, options.authSecret),
+            storageMode: "DB_ENCRYPTED"
+          }
+        );
+
+        return {
+          provider: toProviderSummary(provider, account)
+        };
+      }
+
       const account = await options.providerStore.startConnect(
         userId,
         provider,
@@ -148,7 +298,12 @@ export const registerProviderRoutes = async (
       );
 
       if (provider === "CODEX") {
-        if (!options.runnerClient.startCodexAuth) {
+        const runnerResponse = await options.runnerClient.startCodexAuth?.({
+          providerAccountId: account.id,
+          userId
+        });
+
+        if (!runnerResponse) {
           await options.providerStore.updateStatus(userId, provider, "ERROR");
           sendRunnerError(reply, {
             code: "RUNNER_UNAVAILABLE",
@@ -157,15 +312,22 @@ export const registerProviderRoutes = async (
           return undefined;
         }
 
-        const runnerResponse = await options.runnerClient.startCodexAuth({
-          providerAccountId: account.id,
-          userId
-        });
-
         if ("error" in runnerResponse) {
           await options.providerStore.updateStatus(userId, provider, "ERROR");
           sendRunnerError(reply, runnerResponse.error);
           return undefined;
+        }
+
+        if (runnerResponse.status === "CONNECTED") {
+          const connectedAccount = await options.providerStore.updateStatus(
+            userId,
+            provider,
+            "CONNECTED"
+          );
+
+          return {
+            provider: toProviderSummary(provider, connectedAccount)
+          };
         }
       }
 

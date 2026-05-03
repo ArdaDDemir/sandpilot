@@ -145,6 +145,7 @@ model AgentSession {
   branchName     String?
   worktreePath   String?
   processId      String?
+  providerSessionId String?
   startedAt      DateTime?
   endedAt        DateTime?
   workspace      Workspace          @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
@@ -156,6 +157,7 @@ model AgentSession {
   @@index([workspaceId])
   @@index([provider])
   @@index([status])
+  @@index([providerSessionId])
   @@index([startedAt])
   @@index([endedAt])
 }

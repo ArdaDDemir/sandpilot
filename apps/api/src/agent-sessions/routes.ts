@@ -3,7 +3,9 @@ import WebSocket from "ws";
 import type {
   AgentSessionCard,
   AgentSessionCreateRequest,
+  AgentSessionEventsResponse,
   AgentSessionResponse,
+  AgentSessionsResponse,
   AgentSessionServerMessage,
   CodexWorkspaceDiagnosticsResponse
 } from "@sandpilot/shared";
@@ -12,7 +14,7 @@ import { getSessionCookie, verifySessionToken } from "../auth/session.js";
 import type { AuthUserStore } from "../auth/types.js";
 import type { ProviderAccountStore } from "../providers/types.js";
 import type { RunnerClient } from "../runner/client.js";
-import type { WorkspaceStore } from "../workspaces/types.js";
+import type { WorkspaceRecord, WorkspaceStore } from "../workspaces/types.js";
 import type { AgentSessionRecord, AgentSessionStore } from "./types.js";
 
 type AgentSessionRouteOptions = {
@@ -47,11 +49,26 @@ const toAgentSessionCard = (
   branchName: session.branchName,
   worktreePath: session.worktreePath,
   processId: session.processId,
+  providerSessionId: session.providerSessionId ?? null,
   startedAt: session.startedAt?.toISOString() ?? null,
   endedAt: session.endedAt?.toISOString() ?? null,
   createdAt: session.createdAt.toISOString(),
   updatedAt: session.updatedAt.toISOString()
 });
+
+const toAgentSessionEvent = (
+  event: Awaited<ReturnType<NonNullable<AgentSessionStore["listEventsForSession"]>>>[number]
+) => ({
+  createdAt: event.createdAt.toISOString(),
+  data: event.data,
+  stream: event.stream
+});
+
+const codexResumePattern =
+  /\bcodex\s+resume\s+([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\b/i;
+
+export const extractCodexProviderSessionId = (data: string) =>
+  codexResumePattern.exec(data)?.[1] ?? null;
 
 const parseCreateBody = (
   body: unknown
@@ -94,11 +111,141 @@ const hasConnectedCodexProvider = async (
   );
 };
 
+const reconcileWorkspaceStatus = async (
+  options: AgentSessionRouteOptions,
+  workspace: WorkspaceRecord
+): Promise<WorkspaceRecord> => {
+  if (!workspace.containerId || !options.runnerClient.inspectWorkspace) {
+    return workspace;
+  }
+
+  const inspected = await options.runnerClient.inspectWorkspace({
+    containerId: workspace.containerId
+  });
+
+  if ("error" in inspected) {
+    if (inspected.error.code === "DOCKER_CONTAINER_NOT_FOUND") {
+      return options.workspaceStore.markError(workspace.id);
+    }
+
+    return workspace;
+  }
+
+  if (inspected.status === workspace.status) {
+    return workspace;
+  }
+
+  return options.workspaceStore.updateStatus(workspace.id, inspected.status);
+};
+
+const reconcileActiveSession = async (
+  options: AgentSessionRouteOptions,
+  session: AgentSessionRecord | null
+) => {
+  if (!session || !options.runnerClient.getAgentSessionStatus) {
+    return session;
+  }
+
+  const runnerStatus = await options.runnerClient.getAgentSessionStatus({
+    agentSessionId: session.id
+  });
+
+  if ("error" in runnerStatus || runnerStatus.status === "RUNNING") {
+    return session;
+  }
+
+  await options.agentSessionStore.updateStatus(session.id, "STOPPED", {
+    endedAt: new Date()
+  });
+
+  return null;
+};
+
 export const registerAgentSessionRoutes = async (
   server: FastifyInstance,
   options: AgentSessionRouteOptions
 ) => {
   const authenticate = createAuthMiddleware(options);
+
+  server.get<{ Params: { id: string } }>(
+    "/workspaces/:id/agent-sessions",
+    {
+      preHandler: authenticate
+    },
+    async (request, reply): Promise<AgentSessionsResponse | undefined> => {
+      const userId = currentUserId(request, reply);
+
+      if (!userId) {
+        return undefined;
+      }
+
+      const workspace = await options.workspaceStore.findForUser(
+        userId,
+        request.params.id
+      );
+
+      if (!workspace) {
+        reply.code(404).send({
+          error: "Workspace not found"
+        });
+        return undefined;
+      }
+
+      const sessions = await options.agentSessionStore.listForWorkspace(workspace.id);
+
+      return {
+        agentSessions: sessions.map(toAgentSessionCard)
+      };
+    }
+  );
+
+  server.get<{ Params: { id: string; sessionId: string } }>(
+    "/workspaces/:id/agent-sessions/:sessionId/events",
+    {
+      preHandler: authenticate
+    },
+    async (request, reply): Promise<AgentSessionEventsResponse | undefined> => {
+      const userId = currentUserId(request, reply);
+
+      if (!userId) {
+        return undefined;
+      }
+
+      const workspace = await options.workspaceStore.findForUser(
+        userId,
+        request.params.id
+      );
+
+      if (!workspace) {
+        reply.code(404).send({
+          error: "Workspace not found"
+        });
+        return undefined;
+      }
+
+      const session = await options.agentSessionStore.findForWorkspace(
+        workspace.id,
+        request.params.sessionId
+      );
+
+      if (!session) {
+        reply.code(404).send({
+          error: "Agent session not found"
+        });
+        return undefined;
+      }
+
+      const events =
+        (await options.agentSessionStore.listEventsForSession?.(
+          workspace.id,
+          session.id
+        )) ?? [];
+
+      return {
+        events: events.map(toAgentSessionEvent)
+      };
+    }
+  );
 
   server.post<{ Params: { id: string } }>(
     "/workspaces/:id/agent-sessions",
@@ -140,7 +287,9 @@ export const registerAgentSessionRoutes = async (
         return undefined;
       }
 
-      if (workspace.status !== "RUNNING") {
+      const reconciledWorkspace = await reconcileWorkspaceStatus(options, workspace);
+
+      if (reconciledWorkspace.status !== "RUNNING") {
         reply.code(409).send({
           error: "Workspace must be running before starting Codex"
         });
@@ -154,11 +303,13 @@ export const registerAgentSessionRoutes = async (
         return undefined;
       }
 
-      const activeSession =
+      const activeSession = await reconcileActiveSession(
+        options,
         await options.agentSessionStore.findActiveForWorkspace(
           workspace.id,
           parsed.value.provider
-        );
+        )
+      );
 
       if (activeSession) {
         reply.code(409).send({
@@ -179,14 +330,14 @@ export const registerAgentSessionRoutes = async (
 
       const session = await options.agentSessionStore.create({
         provider: parsed.value.provider,
-        workspaceId: workspace.id
+        workspaceId: reconciledWorkspace.id
       });
 
       const runnerResponse = await options.runnerClient.startCodexSession({
         agentSessionId: session.id,
         containerId: workspace.containerId,
         userId,
-        workspaceId: workspace.id
+        workspaceId: reconciledWorkspace.id
       });
 
       if ("error" in runnerResponse) {
@@ -209,13 +360,150 @@ export const registerAgentSessionRoutes = async (
       );
 
       await options.workspaceStore.recordSystemEvent(
-        workspace.id,
+        reconciledWorkspace.id,
         "Codex session started"
       );
 
       return reply.code(201).send({
         agentSession: toAgentSessionCard(updatedSession)
       });
+    }
+  );
+
+  server.post<{ Params: { id: string; sessionId: string } }>(
+    "/workspaces/:id/agent-sessions/:sessionId/resume",
+    {
+      preHandler: authenticate
+    },
+    async (request, reply): Promise<AgentSessionResponse | undefined> => {
+      const userId = currentUserId(request, reply);
+
+      if (!userId) {
+        return undefined;
+      }
+
+      const workspace = await options.workspaceStore.findForUser(
+        userId,
+        request.params.id
+      );
+
+      if (!workspace) {
+        reply.code(404).send({
+          error: "Workspace not found"
+        });
+        return undefined;
+      }
+
+      if (!workspace.containerId) {
+        reply.code(409).send({
+          error: "Workspace container has not been created"
+        });
+        return undefined;
+      }
+
+      const session = await options.agentSessionStore.findForWorkspace(
+        workspace.id,
+        request.params.sessionId
+      );
+
+      if (!session) {
+        reply.code(404).send({
+          error: "Agent session not found"
+        });
+        return undefined;
+      }
+
+      if (session.status === "RUNNING" || session.status === "STARTING") {
+        reply.code(409).send({
+          error: "Codex session is already running"
+        });
+        return undefined;
+      }
+
+      if (!session.providerSessionId) {
+        reply.code(409).send({
+          error: "Codex resume id is not available for this session"
+        });
+        return undefined;
+      }
+
+      const reconciledWorkspace = await reconcileWorkspaceStatus(options, workspace);
+
+      if (reconciledWorkspace.status !== "RUNNING") {
+        reply.code(409).send({
+          error: "Workspace must be running before starting Codex"
+        });
+        return undefined;
+      }
+
+      if (!(await hasConnectedCodexProvider(options.providerStore, userId))) {
+        reply.code(409).send({
+          error: "Codex provider is not connected"
+        });
+        return undefined;
+      }
+
+      const activeSession = await reconcileActiveSession(
+        options,
+        await options.agentSessionStore.findActiveForWorkspace(
+          workspace.id,
+          session.provider
+        )
+      );
+
+      if (activeSession) {
+        reply.code(409).send({
+          error: "A Codex session is already running"
+        });
+        return undefined;
+      }
+
+      if (!options.runnerClient.startCodexSession) {
+        reply.code(502).send({
+          error: {
+            code: "RUNNER_UNAVAILABLE",
+            message: "Runner Codex session RPC is not configured"
+          }
+        });
+        return undefined;
+      }
+
+      const runnerResponse = await options.runnerClient.startCodexSession({
+        agentSessionId: session.id,
+        containerId: workspace.containerId,
+        resumeProviderSessionId: session.providerSessionId,
+        userId,
+        workspaceId: reconciledWorkspace.id
+      });
+
+      if ("error" in runnerResponse) {
+        await options.agentSessionStore.updateStatus(session.id, "ERROR", {
+          endedAt: new Date()
+        });
+        reply.code(502).send({
+          error: runnerResponse.error
+        });
+        return undefined;
+      }
+
+      const updatedSession = await options.agentSessionStore.updateStatus(
+        session.id,
+        "RUNNING",
+        {
+          endedAt: null,
+          processId: runnerResponse.processId,
+          startedAt: new Date()
+        }
+      );
+
+      await options.workspaceStore.recordSystemEvent(
+        reconciledWorkspace.id,
+        "Codex session resumed"
+      );
+
+      return {
+        agentSession: toAgentSessionCard(updatedSession)
+      };
     }
   );
 
@@ -399,6 +687,18 @@ export const registerAgentSessionRoutes = async (
           session.id
         )}`
       );
+      let sessionStopped = false;
+
+      const markSessionStopped = () => {
+        if (sessionStopped) {
+          return;
+        }
+
+        sessionStopped = true;
+        void options.agentSessionStore.updateStatus(session.id, "STOPPED", {
+          endedAt: new Date()
+        });
+      };
 
       const sendToClient = (message: AgentSessionServerMessage) => {
         if (socket.readyState === WebSocket.OPEN) {
@@ -407,10 +707,52 @@ export const registerAgentSessionRoutes = async (
       };
 
       runnerSocket.on("message", (message) => {
+        void handleRunnerMessage(message);
+      });
+
+      const handleRunnerMessage = async (message: WebSocket.RawData) => {
+        let parsed: AgentSessionServerMessage | null = null;
+
+        try {
+          parsed = JSON.parse(message.toString()) as AgentSessionServerMessage;
+
+          if (
+            parsed.type === "disconnected" ||
+            (parsed.type === "error" &&
+              parsed.message === "Codex session is not running")
+          ) {
+            markSessionStopped();
+          }
+
+          if (parsed.type === "output") {
+            await options.agentSessionStore.recordEventForSession?.({
+              agentSessionId: session.id,
+              data: parsed.data,
+              stream: "STDOUT",
+              workspaceId: workspace.id
+            });
+
+            const providerSessionId = extractCodexProviderSessionId(parsed.data);
+
+            if (
+              providerSessionId &&
+              providerSessionId !== (session.providerSessionId ?? null)
+            ) {
+              await options.agentSessionStore.updateProviderSessionId?.(
+                session.id,
+                providerSessionId
+              );
+              session.providerSessionId = providerSessionId;
+            }
+          }
+        } catch {
+          // The frontend will still receive the original payload below.
+        }
+
         if (socket.readyState === WebSocket.OPEN) {
           socket.send(message.toString());
         }
-      });
+      };
 
       runnerSocket.on("close", () => {
         if (socket.readyState === WebSocket.OPEN) {

@@ -102,3 +102,23 @@ test("workspace lifecycle delete returns typed partial cleanup errors", async ()
     }
   );
 });
+
+test("workspace lifecycle stop treats Docker already-stopped responses as stopped", async () => {
+  const service = createWorkspaceLifecycleService({
+    dockerClient: {
+      ...createClient().client,
+      async stopContainer() {
+        const error = new Error("container already stopped") as Error & {
+          statusCode: number;
+        };
+        error.statusCode = 304;
+        throw error;
+      }
+    },
+    image: "sandpilot-workspace:test"
+  });
+
+  assert.deepEqual(await service.stopWorkspaceContainer("container_1"), {
+    status: "STOPPED"
+  });
+});

@@ -40,4 +40,4 @@ There is no backup/restore workflow, no workspace quota enforcement, limited cle
 
 ## Provider Coverage Is Incomplete
 
-Codex is the first real provider-auth path. Claude Code, OpenCode, and GitHub provider flows are placeholders or partial state management until dedicated credential flows are added.
+Codex device auth and GitHub personal access token verification are the first real provider-auth paths. Claude Code and OpenCode provider cards are placeholders until dedicated credential flows are added.

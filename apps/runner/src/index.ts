@@ -1,5 +1,6 @@
 import { getRuntimeConfig } from "@sandpilot/config";
 import { createRunnerServer } from "./server.js";
+import { formatPortInUseMessage, isPortInUseError } from "./startup/port-errors.js";
 
 const config = getRuntimeConfig();
 const server = await createRunnerServer({
@@ -13,6 +14,12 @@ try {
     port: config.runnerPort
   });
 } catch (error) {
-  server.log.error(error);
+  if (isPortInUseError(error)) {
+    const message = formatPortInUseMessage(config.runnerPort);
+    console.error(message);
+    server.log.error(message);
+  } else {
+    server.log.error(error);
+  }
   process.exit(1);
 }

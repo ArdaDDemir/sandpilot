@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import WebSocket, { WebSocketServer } from "ws";
 import { createApiServer } from "./server.js";
 import { createSessionToken, sessionCookieName } from "./auth/session.js";
 import type { AuthUserRecord } from "./auth/types.js";
@@ -7,6 +8,14 @@ import type { AgentSessionRecord, AgentSessionStore } from "./agent-sessions/typ
 import type { ProviderAccountRecord, ProviderAccountStore } from "./providers/types.js";
 import type { RunnerClient } from "./runner/client.js";
 import type { WorkspaceRecord, WorkspaceStore } from "./workspaces/types.js";
+
+type MemoryTerminalEvent = {
+  agentSessionId: string;
+  createdAt: Date;
+  data: string;
+  stream: "STDOUT" | "STDERR" | "STDIN" | "SYSTEM";
+  workspaceId: string;
+};
 
 const config = {
   apiPort: 4000,
@@ -70,6 +79,7 @@ const createMemory = () => {
     }
   ];
   const sessions: AgentSessionRecord[] = [];
+  const terminalEvents: MemoryTerminalEvent[] = [];
 
   const providerStore: ProviderAccountStore = {
     async disconnect() {
@@ -102,15 +112,26 @@ const createMemory = () => {
     async listForUser(userId) {
       return workspaces.filter((workspace) => workspace.userId === userId);
     },
-    async markError() {
-      throw new Error("not used");
+    async markError(workspaceId) {
+      const workspace = workspaces.find((item) => item.id === workspaceId);
+      if (!workspace) {
+        throw new Error("Workspace not found");
+      }
+      workspace.status = "ERROR";
+      return workspace;
     },
     async recordSystemEvent() {},
     async updateAfterCreate() {
       throw new Error("not used");
     },
-    async updateStatus() {
-      throw new Error("not used");
+    async updateStatus(workspaceId, status) {
+      const workspace = workspaces.find((item) => item.id === workspaceId);
+      if (!workspace) {
+        throw new Error("Workspace not found");
+      }
+      workspace.status = status;
+      workspace.updatedAt = now();
+      return workspace;
     }
   };
   const agentSessionStore: AgentSessionStore = {
@@ -149,7 +170,34 @@ const createMemory = () => {
       );
     },
     async listForWorkspace(workspaceId) {
-      return sessions.filter((session) => session.workspaceId === workspaceId);
+      return sessions
+        .filter((session) => session.workspaceId === workspaceId)
+        .sort((left, right) => right.createdAt.getTime() - left.createdAt.getTime());
+    },
+    async listEventsForSession(workspaceId, agentSessionId) {
+      return terminalEvents
+        .filter(
+          (event) =>
+            event.workspaceId === workspaceId && event.agentSessionId === agentSessionId
+        )
+        .sort((left, right) => left.createdAt.getTime() - right.createdAt.getTime());
+    },
+    async recordEventForSession(input) {
+      terminalEvents.push({
+        agentSessionId: input.agentSessionId,
+        workspaceId: input.workspaceId,
+        stream: input.stream,
+        data: input.data,
+        createdAt: now()
+      });
+    },
+    async updateProviderSessionId(agentSessionId, providerSessionId) {
+      const session = sessions.find((item) => item.id === agentSessionId);
+      if (!session) {
+        throw new Error("Session not found");
+      }
+      session.providerSessionId = providerSessionId;
+      return session;
     },
     async updateStatus(agentSessionId, status, data = {}) {
       const session = sessions.find((item) => item.id === agentSessionId);
@@ -157,9 +205,15 @@ const createMemory = () => {
         throw new Error("Session not found");
       }
       session.status = status;
-      session.processId = data.processId ?? session.processId;
-      session.startedAt = data.startedAt ?? session.startedAt;
-      session.endedAt = data.endedAt ?? session.endedAt;
+      session.processId =
+        "processId" in data ? (data.processId ?? null) : session.processId;
+      session.providerSessionId =
+        "providerSessionId" in data
+          ? (data.providerSessionId ?? null)
+          : session.providerSessionId;
+      session.startedAt =
+        "startedAt" in data ? (data.startedAt ?? null) : session.startedAt;
+      session.endedAt = "endedAt" in data ? (data.endedAt ?? null) : session.endedAt;
       return session;
     }
   };
@@ -168,6 +222,7 @@ const createMemory = () => {
     agentSessionStore,
     providers,
     sessions,
+    terminalEvents,
     providerStore,
     userStore: {
       async createUser(): Promise<AuthUserRecord> {
@@ -309,6 +364,313 @@ test("codex agent session starts and persists RUNNING status", async () => {
   await server.close();
 });
 
+test("codex agent sessions can be listed for a workspace owner", async () => {
+  const memory = createMemory();
+  const older = now();
+  older.setMinutes(older.getMinutes() - 5);
+  memory.sessions.push(
+    {
+      id: "session_older",
+      workspaceId: "workspace_1",
+      provider: "CODEX",
+      status: "STOPPED",
+      branchName: null,
+      worktreePath: null,
+      processId: "process_older",
+      startedAt: older,
+      endedAt: now(),
+      createdAt: older,
+      updatedAt: older
+    },
+    {
+      id: "session_newer",
+      workspaceId: "workspace_1",
+      provider: "CODEX",
+      status: "RUNNING",
+      branchName: null,
+      worktreePath: null,
+      processId: "process_newer",
+      startedAt: now(),
+      endedAt: null,
+      createdAt: now(),
+      updatedAt: now()
+    },
+    {
+      id: "session_other_workspace",
+      workspaceId: "workspace_2",
+      provider: "CODEX",
+      status: "STOPPED",
+      branchName: null,
+      worktreePath: null,
+      processId: "process_other",
+      startedAt: now(),
+      endedAt: now(),
+      createdAt: now(),
+      updatedAt: now()
+    }
+  );
+  const server = await createApiServer({
+    agentSessionStore: memory.agentSessionStore,
+    config,
+    providerStore: memory.providerStore,
+    runnerClient: createRunnerClient(),
+    userStore: memory.userStore,
+    workspaceStore: memory.workspaceStore
+  });
+
+  const response = await server.inject({
+    method: "GET",
+    url: "/workspaces/workspace_1/agent-sessions",
+    headers: {
+      cookie: await authCookieFor("user_1")
+    }
+  });
+
+  assert.equal(response.statusCode, 200);
+  assert.deepEqual(
+    response.json().agentSessions.map((session: { id: string }) => session.id),
+    ["session_newer", "session_older"]
+  );
+
+  await server.close();
+});
+
+test("codex agent session events can be replayed for a workspace owner", async () => {
+  const memory = createMemory();
+  memory.sessions.push({
+    id: "session_1",
+    workspaceId: "workspace_1",
+    provider: "CODEX",
+    status: "STOPPED",
+    branchName: null,
+    worktreePath: null,
+    processId: "process_1",
+    startedAt: now(),
+    endedAt: now(),
+    createdAt: now(),
+    updatedAt: now()
+  });
+  const first = now();
+  const second = now();
+  second.setSeconds(second.getSeconds() + 1);
+  memory.terminalEvents.push(
+    {
+      agentSessionId: "session_1",
+      workspaceId: "workspace_1",
+      stream: "STDOUT",
+      data: "> hello codex\r\n",
+      createdAt: first
+    },
+    {
+      agentSessionId: "session_1",
+      workspaceId: "workspace_1",
+      stream: "STDOUT",
+      data: "Hi. What do you want to work on?\r\n",
+      createdAt: second
+    },
+    {
+      agentSessionId: "session_other",
+      workspaceId: "workspace_1",
+      stream: "STDOUT",
+      data: "not this session",
+      createdAt: second
+    }
+  );
+  const server = await createApiServer({
+    agentSessionStore: memory.agentSessionStore,
+    config,
+    providerStore: memory.providerStore,
+    runnerClient: createRunnerClient(),
+    userStore: memory.userStore,
+    workspaceStore: memory.workspaceStore
+  });
+
+  const response = await server.inject({
+    method: "GET",
+    url: "/workspaces/workspace_1/agent-sessions/session_1/events",
+    headers: {
+      cookie: await authCookieFor("user_1")
+    }
+  });
+
+  assert.equal(response.statusCode, 200);
+  assert.deepEqual(
+    response.json().events.map((event: { data: string }) => event.data),
+    ["> hello codex\r\n", "Hi. What do you want to work on?\r\n"]
+  );
+
+  await server.close();
+});
+
+test("codex agent session resumes a stopped provider session", async () => {
+  const memory = createMemory();
+  memory.providers.push({
+    id: "provider_1",
+    userId: "user_1",
+    provider: "CODEX",
+    status: "CONNECTED",
+    authMode: "DEVICE_AUTH",
+    displayName: null,
+    lastVerifiedAt: null,
+    hasCredential: true,
+    createdAt: now(),
+    updatedAt: now()
+  });
+  memory.sessions.push({
+    id: "session_1",
+    workspaceId: "workspace_1",
+    provider: "CODEX",
+    status: "STOPPED",
+    branchName: null,
+    worktreePath: null,
+    processId: "process_1",
+    providerSessionId: "019decfd-a722-7570-bb9c-bd51b394663d",
+    startedAt: now(),
+    endedAt: now(),
+    createdAt: now(),
+    updatedAt: now()
+  });
+  const calls: unknown[] = [];
+  const server = await createApiServer({
+    agentSessionStore: memory.agentSessionStore,
+    config,
+    providerStore: memory.providerStore,
+    runnerClient: {
+      async getHealth() {
+        throw new Error("not used");
+      },
+      async startCodexSession(request) {
+        calls.push(request);
+        return {
+          processId: "process_resumed",
+          status: "RUNNING"
+        };
+      }
+    },
+    userStore: memory.userStore,
+    workspaceStore: memory.workspaceStore
+  });
+
+  const response = await server.inject({
+    method: "POST",
+    url: "/workspaces/workspace_1/agent-sessions/session_1/resume",
+    headers: {
+      cookie: await authCookieFor("user_1")
+    }
+  });
+
+  assert.equal(response.statusCode, 200);
+  assert.deepEqual(calls[0], {
+    agentSessionId: "session_1",
+    containerId: "container_1",
+    resumeProviderSessionId: "019decfd-a722-7570-bb9c-bd51b394663d",
+    userId: "user_1",
+    workspaceId: "workspace_1"
+  });
+  assert.equal(response.json().agentSession.status, "RUNNING");
+  assert.equal(memory.sessions[0]?.endedAt, null);
+
+  await server.close();
+});
+
+test("codex agent session stream persists output and captures resume id", async () => {
+  const memory = createMemory();
+  memory.sessions.push({
+    id: "session_1",
+    workspaceId: "workspace_1",
+    provider: "CODEX",
+    status: "RUNNING",
+    branchName: null,
+    worktreePath: null,
+    processId: "process_1",
+    providerSessionId: null,
+    startedAt: now(),
+    endedAt: null,
+    createdAt: now(),
+    updatedAt: now()
+  });
+  const runnerServer = new WebSocketServer({ port: 0 });
+  await new Promise<void>((resolve) => {
+    runnerServer.once("listening", resolve);
+  });
+  const runnerAddress = runnerServer.address();
+
+  if (!runnerAddress || typeof runnerAddress === "string") {
+    await new Promise<void>((resolve) => runnerServer.close(() => resolve()));
+    throw new Error("Expected runner server address");
+  }
+
+  runnerServer.on("connection", (socket) => {
+    socket.send(
+      JSON.stringify({
+        type: "output",
+        data: "To continue this session, run codex resume 019decfd-a722-7570-bb9c-bd51b394663d\r\n"
+      })
+    );
+  });
+
+  const server = await createApiServer({
+    agentSessionStore: memory.agentSessionStore,
+    config: {
+      ...config,
+      runnerUrl: `http://127.0.0.1:${runnerAddress.port}`
+    },
+    providerStore: memory.providerStore,
+    runnerClient: createRunnerClient(),
+    userStore: memory.userStore,
+    workspaceStore: memory.workspaceStore
+  });
+  try {
+    await server.listen({ port: 0 });
+    const apiAddress = server.server.address();
+
+    if (!apiAddress || typeof apiAddress === "string") {
+      throw new Error("Expected API server address");
+    }
+
+    const cookie = await authCookieFor("user_1");
+    const message = await new Promise<string>((resolve, reject) => {
+      const socket = new WebSocket(
+        `ws://127.0.0.1:${apiAddress.port}/workspaces/workspace_1/agent-sessions/session_1/stream`,
+        {
+          headers: {
+            cookie
+          }
+        }
+      );
+      const timeout = setTimeout(() => {
+        socket.close();
+        reject(new Error("Timed out waiting for agent session stream output"));
+      }, 3000);
+      socket.on("message", (data) => {
+        clearTimeout(timeout);
+        socket.close();
+        resolve(data.toString());
+      });
+      socket.on("close", (code, reason) => {
+        clearTimeout(timeout);
+        reject(
+          new Error(
+            `Agent session stream closed before output: ${code} ${reason.toString()}`
+          )
+        );
+      });
+      socket.on("error", reject);
+    });
+
+    assert.match(message, /019decfd-a722-7570-bb9c-bd51b394663d/);
+    assert.equal(memory.terminalEvents[0]?.agentSessionId, "session_1");
+    assert.match(memory.terminalEvents[0]?.data ?? "", /codex resume/);
+    assert.equal(
+      memory.sessions[0]?.providerSessionId,
+      "019decfd-a722-7570-bb9c-bd51b394663d"
+    );
+  } finally {
+    await server.close();
+    await new Promise<void>((resolve) => runnerServer.close(() => resolve()));
+  }
+});
+
 test("codex agent session requires a running workspace", async () => {
   const memory = createMemory();
   memory.providers.push({
@@ -349,6 +711,63 @@ test("codex agent session requires a running workspace", async () => {
 
   assert.equal(response.statusCode, 409);
   assert.equal(response.json().error, "Workspace must be running before starting Codex");
+
+  await server.close();
+});
+
+test("codex agent session reconciles stopped Docker containers before starting", async () => {
+  const memory = createMemory();
+  memory.providers.push({
+    id: "provider_1",
+    userId: "user_1",
+    provider: "CODEX",
+    status: "CONNECTED",
+    authMode: "DEVICE_AUTH",
+    displayName: null,
+    lastVerifiedAt: null,
+    hasCredential: true,
+    createdAt: now(),
+    updatedAt: now()
+  });
+  let startCalled = false;
+  const server = await createApiServer({
+    agentSessionStore: memory.agentSessionStore,
+    config,
+    providerStore: memory.providerStore,
+    runnerClient: {
+      async getHealth() {
+        throw new Error("not used");
+      },
+      async inspectWorkspace() {
+        return {
+          containerId: "container_1",
+          status: "STOPPED"
+        };
+      },
+      async startCodexSession() {
+        startCalled = true;
+        throw new Error("Codex should not start for stopped containers");
+      }
+    },
+    userStore: memory.userStore,
+    workspaceStore: memory.workspaceStore
+  });
+
+  const response = await server.inject({
+    method: "POST",
+    url: "/workspaces/workspace_1/agent-sessions",
+    headers: {
+      cookie: await authCookieFor("user_1")
+    },
+    payload: {
+      provider: "CODEX"
+    }
+  });
+
+  assert.equal(response.statusCode, 409);
+  assert.equal(response.json().error, "Workspace must be running before starting Codex");
+  assert.equal(startCalled, false);
+  assert.equal((await memory.workspaceStore.findForUser("user_1", "workspace_1"))?.status, "STOPPED");
 
   await server.close();
 });
@@ -563,6 +982,81 @@ test("codex agent session allows only one active session per workspace", async (
 
   assert.equal(response.statusCode, 409);
   assert.equal(response.json().error, "A Codex session is already running");
+
+  await server.close();
+});
+
+test("codex agent session clears stale running database sessions before starting", async () => {
+  const memory = createMemory();
+  memory.providers.push({
+    id: "provider_1",
+    userId: "user_1",
+    provider: "CODEX",
+    status: "CONNECTED",
+    authMode: "DEVICE_AUTH",
+    displayName: null,
+    lastVerifiedAt: null,
+    hasCredential: true,
+    createdAt: now(),
+    updatedAt: now()
+  });
+  memory.sessions.push({
+    id: "session_stale",
+    workspaceId: "workspace_1",
+    provider: "CODEX",
+    status: "RUNNING",
+    branchName: null,
+    worktreePath: null,
+    processId: "session_stale",
+    startedAt: now(),
+    endedAt: null,
+    createdAt: now(),
+    updatedAt: now()
+  });
+  let started = false;
+  const server = await createApiServer({
+    agentSessionStore: memory.agentSessionStore,
+    config,
+    providerStore: memory.providerStore,
+    runnerClient: {
+      async getHealth() {
+        throw new Error("not used");
+      },
+      async getAgentSessionStatus(request) {
+        assert.deepEqual(request, {
+          agentSessionId: "session_stale"
+        });
+        return {
+          status: "STOPPED"
+        };
+      },
+      async startCodexSession() {
+        started = true;
+        return {
+          processId: "process_1",
+          status: "RUNNING"
+        };
+      }
+    },
+    userStore: memory.userStore,
+    workspaceStore: memory.workspaceStore
+  });
+
+  const response = await server.inject({
+    method: "POST",
+    url: "/workspaces/workspace_1/agent-sessions",
+    headers: {
+      cookie: await authCookieFor("user_1")
+    },
+    payload: {
+      provider: "CODEX"
+    }
+  });
+
+  assert.equal(response.statusCode, 201);
+  assert.equal(started, true);
+  assert.equal(memory.sessions[0]?.status, "STOPPED");
+  assert.equal(memory.sessions[1]?.status, "RUNNING");
 
   await server.close();
 });

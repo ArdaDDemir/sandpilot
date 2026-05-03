@@ -16,6 +16,7 @@ const requiredChecks = [
   ["pnpm", ["lint"]],
   ["pnpm", ["--filter", "@sandpilot/api", "test"]],
   ["pnpm", ["--filter", "@sandpilot/runner", "test"]],
+  ["pnpm", ["scripts:test"]],
   ["pnpm", ["--filter", "@sandpilot/db", "db:validate"]]
 ];
 

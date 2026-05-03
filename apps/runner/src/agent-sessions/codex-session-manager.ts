@@ -9,21 +9,113 @@ import type {
   RunnerCodexWorkspaceDiagnosticsResponse,
   RunnerCodexSessionStartResponse
 } from "@sandpilot/shared";
-import { sanitizeCodexAuthLine } from "../provider-auth/codex-auth-manager.js";
 import { createSecretPathResolver } from "../secrets/secret-paths.js";
 
-const containerCodexHome = "/home/agent/.codex";
+const legacyCredentialMountTarget = "/home/agent/.codex";
+const credentialMountTarget = "/home/agent/.sandpilot/provider-auth/codex";
+const writableCodexHomeRoot = "/home/agent/.sandpilot/codex-home";
+const safeSessionSegmentPattern = /^[A-Za-z0-9_-]+$/;
+const dockerDesktopWindowsMountPattern =
+  /^\/(?:run\/desktop\/mnt\/host|host_mnt)\/([a-z])\/(.+)$/iu;
+const maxBufferedSessionMessages = 200;
+const escapeCharacter = String.fromCharCode(27);
+const bellCharacter = String.fromCharCode(7);
+const sensitiveSessionPatterns = [
+  /auth\.json/i,
+  /access[_-]?token/i,
+  /refresh[_-]?token/i,
+  /id[_-]?token/i,
+  /api[_-]?key/i,
+  /bearer\s+[a-z0-9._-]+/i,
+  /"token"\s*:/i,
+  /secret/i
+];
+
+export const normalizeMountPathForComparison = (value: string) => {
+  const dockerDesktopWindowsMount = dockerDesktopWindowsMountPattern.exec(
+    value.replaceAll("\\", "/")
+  );
+
+  if (dockerDesktopWindowsMount) {
+    const [, drive, rest] = dockerDesktopWindowsMount;
+    return path.win32
+      .resolve(`${drive.toUpperCase()}:\\${rest.replaceAll("/", "\\")}`)
+      .toLowerCase();
+  }
+
+  if (/^[a-z]:[\\/]/iu.test(value)) {
+    return path.win32.resolve(value).toLowerCase();
+  }
+
+  return path.resolve(value);
+};
+
+const stripOscCodes = (value: string) => {
+  let output = "";
+
+  for (let index = 0; index < value.length; index += 1) {
+    if (value[index] === escapeCharacter && value[index + 1] === "]") {
+      index += 2;
+
+      while (index < value.length) {
+        if (value[index] === bellCharacter) {
+          break;
+        }
+
+        if (value[index] === escapeCharacter && value[index + 1] === "\\") {
+          index += 1;
+          break;
+        }
+
+        index += 1;
+      }
+
+      continue;
+    }
+
+    output += value[index];
+  }
+
+  return output;
+};
+
+const stripCsiCodes = (value: string) => {
+  let output = "";
+
+  for (let index = 0; index < value.length; index += 1) {
+    if (value[index] === escapeCharacter && value[index + 1] === "[") {
+      index += 2;
+
+      while (index < value.length && !/[A-Za-z]/.test(value[index] ?? "")) {
+        index += 1;
+      }
+
+      continue;
+    }
+
+    output += value[index];
+  }
+
+  return output;
+};
 
 export const sanitizeCodexSessionOutput = (data: string) => {
-  return data
-    .split(/\r?\n/)
-    .map((line) => sanitizeCodexAuthLine(line))
-    .filter((line) => line.length > 0)
-    .join("\n");
+  const withoutOsc = stripOscCodes(data);
+  const normalized = stripCsiCodes(withoutOsc).trim();
+
+  if (
+    normalized &&
+    sensitiveSessionPatterns.some((pattern) => pattern.test(normalized))
+  ) {
+    return "[redacted sensitive auth output]";
+  }
+
+  return withoutOsc;
 };
 
 export type CodexSessionProcess = {
   close(): void;
+  resize(cols: number, rows: number): void;
   write(data: string): void;
 };
 
@@ -45,6 +137,12 @@ export type DockerCodexSessionClient = {
     workingDir: string;
     workspaceId: string;
   }): Promise<CodexSessionProcess>;
+  prepareCodexHome?(input: {
+    containerId: string;
+    sourceCodexHome: string;
+    user: string;
+    writableCodexHome: string;
+  }): Promise<void>;
 };
 
 type CodexSessionManagerOptions = {
@@ -55,11 +153,13 @@ type CodexSessionManagerOptions = {
 type StartInput = {
   agentSessionId: string;
   containerId: string;
+  resumeProviderSessionId?: string | null;
   userId: string;
   workspaceId: string;
 };
 
 type ActiveSession = {
+  outputBuffer: AgentSessionServerMessage[];
   process: CodexSessionProcess;
   subscribers: Set<(message: AgentSessionServerMessage) => void>;
   workspaceId: string;
@@ -86,6 +186,7 @@ export class CodexSessionManager {
   async start({
     agentSessionId,
     containerId,
+    resumeProviderSessionId,
     userId,
     workspaceId
   }: StartInput): Promise<RpcResult<RunnerCodexSessionStartResponse>> {
@@ -104,6 +205,15 @@ export class CodexSessionManager {
       return readiness;
     }
 
+    if (!safeSessionSegmentPattern.test(agentSessionId)) {
+      return {
+        error: {
+          code: "AGENT_SESSION_START_FAILED",
+          message: "Failed to start Codex session."
+        }
+      };
+    }
+
     if (
       !(await this.safeBoolean(() =>
         this.dockerClient.commandExists(containerId, "codex")
@@ -118,7 +228,17 @@ export class CodexSessionManager {
     }
 
     const subscribers = new Set<(message: AgentSessionServerMessage) => void>();
+    const outputBuffer: AgentSessionServerMessage[] = [];
+    const writableCodexHome = `${writableCodexHomeRoot}/${agentSessionId}`;
     const publish = (message: AgentSessionServerMessage) => {
+      if (message.type === "output") {
+        outputBuffer.push(message);
+
+        if (outputBuffer.length > maxBufferedSessionMessages) {
+          outputBuffer.shift();
+        }
+      }
+
       for (const subscriber of subscribers) {
         subscriber(message);
       }
@@ -126,10 +246,19 @@ export class CodexSessionManager {
     let process: CodexSessionProcess;
 
     try {
+      await this.dockerClient.prepareCodexHome?.({
+        containerId,
+        sourceCodexHome: readiness.ok.credentialMountTarget,
+        user: "agent",
+        writableCodexHome
+      });
+
       process = await this.dockerClient.openCodex({
         agentSessionId,
-        codexHome: containerCodexHome,
-        command: ["codex"],
+        codexHome: writableCodexHome,
+        command: resumeProviderSessionId
+          ? ["codex", "resume", resumeProviderSessionId, "--no-alt-screen"]
+          : ["codex", "--no-alt-screen"],
         containerId,
         onClose: () => {
           publish({
@@ -165,6 +294,7 @@ export class CodexSessionManager {
     }
 
     this.sessions.set(agentSessionId, {
+      outputBuffer,
       process,
       subscribers,
       workspaceId
@@ -195,6 +325,14 @@ export class CodexSessionManager {
     };
   }
 
+  status(agentSessionId: string): RunnerAgentSessionStopResponse | {
+    status: "RUNNING";
+  } {
+    return {
+      status: this.sessions.has(agentSessionId) ? "RUNNING" : "STOPPED"
+    };
+  }
+
   subscribe(
     agentSessionId: string,
     subscriber: (message: AgentSessionServerMessage) => void
@@ -213,6 +351,9 @@ export class CodexSessionManager {
     subscriber({
       type: "connected"
     });
+    for (const message of session.outputBuffer) {
+      subscriber(message);
+    }
 
     return () => {
       session.subscribers.delete(subscriber);
@@ -221,6 +362,10 @@ export class CodexSessionManager {
 
   write(agentSessionId: string, data: string) {
     this.sessions.get(agentSessionId)?.process.write(data);
+  }
+
+  resize(agentSessionId: string, cols: number, rows: number) {
+    this.sessions.get(agentSessionId)?.process.resize(cols, rows);
   }
 
   async diagnostics({
@@ -307,7 +452,7 @@ export class CodexSessionManager {
   }: {
     containerId: string;
     userId: string;
-  }): Promise<RpcResult<{ ok: true }>> {
+  }): Promise<RpcResult<{ ok: { credentialMountTarget: string } }>> {
     if (!(await this.dockerClient.isContainerRunning(containerId))) {
       return {
         error: {
@@ -317,7 +462,9 @@ export class CodexSessionManager {
       };
     }
 
-    if (!(await this.safeMount(containerId, userId))) {
+    const credentialMount = await this.safeMount(containerId, userId);
+
+    if (!credentialMount) {
       return {
         error: {
           code: "CODEX_CREDENTIAL_MOUNT_MISSING",
@@ -336,7 +483,11 @@ export class CodexSessionManager {
       };
     }
 
-    return { ok: true };
+    return {
+      ok: {
+        credentialMountTarget: credentialMount.target
+      }
+    };
   }
 
   private async safeBoolean(check: () => Promise<boolean>) {
@@ -349,20 +500,28 @@ export class CodexSessionManager {
 
   private async safeMount(containerId: string, userId: string) {
     try {
-      const mount = await this.dockerClient.getCodexCredentialMount(
-        containerId,
-        containerCodexHome
+      const mounts = await Promise.all(
+        [credentialMountTarget, legacyCredentialMountTarget].map(async (target) => ({
+          mount: await this.dockerClient.getCodexCredentialMount(containerId, target),
+          target
+        }))
       );
+      const mountedCredential = mounts.find(({ mount }) => mount?.readOnly);
 
-      if (!mount?.readOnly) {
+      if (!mountedCredential?.mount) {
         return null;
       }
 
       const expectedSource = this.expectedCodexHostDir(userId);
-      const expected = path.resolve(expectedSource);
-      const actual = path.resolve(mount.source);
+      const expected = normalizeMountPathForComparison(expectedSource);
+      const actual = normalizeMountPathForComparison(mountedCredential.mount.source);
 
-      return expected === actual ? mount : null;
+      return expected === actual
+        ? {
+            ...mountedCredential.mount,
+            target: mountedCredential.target
+          }
+        : null;
     } catch {
       return null;
     }
@@ -402,9 +561,37 @@ const error = (
   status: "ERROR"
 });
 
+export const createCodexHomePreparationScript = () =>
+  [
+    "set -eu",
+    'rm -rf "$SANDPILOT_CODEX_HOME"',
+    'mkdir -p "$SANDPILOT_CODEX_HOME"',
+    'cp -a "$SANDPILOT_CODEX_SOURCE"/. "$SANDPILOT_CODEX_HOME"/',
+    'config_file="$SANDPILOT_CODEX_HOME/config.toml"',
+    'touch "$config_file"',
+    'if ! grep -Eq \'^\\[projects\\."/workspace"\\]\' "$config_file"; then',
+    '  printf \'\\n[projects."/workspace"]\\ntrust_level = "trusted"\\n\' >> "$config_file"',
+    "fi",
+    'chown -R "$SANDPILOT_CODEX_USER:$SANDPILOT_CODEX_USER" "$SANDPILOT_CODEX_HOME"',
+    'chmod -R go-rwx "$SANDPILOT_CODEX_HOME"'
+  ].join("\n");
+
 export const createDockerCodexSessionClient = (
   docker = new Docker()
 ): DockerCodexSessionClient => {
+  const isSafeWritableCodexHome = (value: string) =>
+    value.startsWith(`${writableCodexHomeRoot}/`);
+
+  const waitForExecStream = async (stream: NodeJS.ReadableStream) => {
+    stream.resume();
+
+    await new Promise<void>((resolve, reject) => {
+      stream.once("close", resolve);
+      stream.once("end", resolve);
+      stream.on("error", reject);
+    });
+  };
+
   const commandExists = async (containerId: string, command: string) => {
     const container = docker.getContainer(containerId);
     const exec = await container.exec({
@@ -419,14 +606,44 @@ export const createDockerCodexSessionClient = (
       Detach: false,
       Tty: false
     });
-
-    await new Promise<void>((resolve, reject) => {
-      stream.on("end", resolve);
-      stream.on("error", reject);
-    });
+    await waitForExecStream(stream);
 
     const inspect = await exec.inspect();
     return inspect.ExitCode === 0;
+  };
+
+  const killCodexProcess = async (containerId: string, codexHome: string) => {
+    if (!isSafeWritableCodexHome(codexHome)) {
+      return;
+    }
+
+    const container = docker.getContainer(containerId);
+    const exec = await container.exec({
+      AttachStderr: true,
+      AttachStdout: true,
+      Cmd: [
+        "sh",
+        "-c",
+        [
+          'pid="$(cat "$SANDPILOT_CODEX_PID_FILE" 2>/dev/null || true)"',
+          'case "$pid" in ""|*[!0-9]*) exit 0 ;; esac',
+          'kill -TERM "$pid" 2>/dev/null || true',
+          "sleep 1",
+          'kill -KILL "$pid" 2>/dev/null || true',
+          'rm -f "$SANDPILOT_CODEX_PID_FILE"'
+        ].join("\n")
+      ],
+      Env: [`SANDPILOT_CODEX_PID_FILE=${codexHome}/sandpilot-codex.pid`],
+      Tty: false,
+      User: "root",
+      WorkingDir: "/workspace"
+    });
+    const stream = await exec.start({
+      Detach: false,
+      Tty: false
+    });
+
+    await waitForExecStream(stream);
   };
 
   return {
@@ -446,6 +663,52 @@ export const createDockerCodexSessionClient = (
       const inspect = await docker.getContainer(containerId).inspect();
       return Boolean(inspect.State?.Running);
     },
+    async prepareCodexHome({
+      containerId,
+      sourceCodexHome,
+      user,
+      writableCodexHome
+    }) {
+      if (
+        ![credentialMountTarget, legacyCredentialMountTarget].includes(
+          sourceCodexHome
+        ) ||
+        !isSafeWritableCodexHome(writableCodexHome)
+      ) {
+        throw new Error("Unsafe Codex credential path");
+      }
+
+      const container = docker.getContainer(containerId);
+      const exec = await container.exec({
+        AttachStderr: true,
+        AttachStdout: true,
+        Cmd: [
+          "sh",
+          "-c",
+          createCodexHomePreparationScript()
+        ],
+        Env: [
+          `SANDPILOT_CODEX_HOME=${writableCodexHome}`,
+          `SANDPILOT_CODEX_SOURCE=${sourceCodexHome}`,
+          `SANDPILOT_CODEX_USER=${user}`
+        ],
+        Tty: false,
+        User: "root",
+        WorkingDir: "/workspace"
+      });
+      const stream = await exec.start({
+        Detach: false,
+        Tty: false
+      });
+
+      await waitForExecStream(stream);
+
+      const inspect = await exec.inspect();
+
+      if (inspect.ExitCode !== 0) {
+        throw new Error("Failed to prepare writable Codex home");
+      }
+    },
     async openCodex({
       codexHome,
       command,
@@ -460,8 +723,20 @@ export const createDockerCodexSessionClient = (
         AttachStderr: true,
         AttachStdin: true,
         AttachStdout: true,
-        Cmd: command,
-        Env: [`CODEX_HOME=${codexHome}`],
+        Cmd: [
+          "sh",
+          "-c",
+          'echo $$ > "$SANDPILOT_CODEX_PID_FILE"; exec "$@"',
+          "sandpilot-codex",
+          ...command
+        ],
+        Env: [
+          `CODEX_HOME=${codexHome}`,
+          "HOME=/home/agent",
+          "SHELL=/bin/bash",
+          `SANDPILOT_CODEX_PID_FILE=${codexHome}/sandpilot-codex.pid`,
+          "TERM=xterm-256color"
+        ],
         Tty: true,
         User: user,
         WorkingDir: workingDir
@@ -490,7 +765,16 @@ export const createDockerCodexSessionClient = (
 
       return {
         close() {
-          stream.end();
+          void killCodexProcess(containerId, codexHome).finally(() => {
+            stream.end();
+            (stream as { destroy?: () => void }).destroy?.();
+          });
+        },
+        resize(cols, rows) {
+          void exec.resize({
+            h: rows,
+            w: cols
+          });
         },
         write(data) {
           stream.write(data);

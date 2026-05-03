@@ -116,10 +116,9 @@ export const parseGitStatusPorcelain = (output: string): GitChangedFile[] => {
 };
 
 export const sanitizeGitOutput = (output: string) => {
-  return output.replace(
-    /\b(https?:\/\/)([^:\s/@]+):([^@\s]+)@/giu,
-    "$1[redacted]@"
-  );
+  return output
+    .replace(/\b(https?:\/\/)([^:\s/@]+):([^@\s]+)@/giu, "$1[redacted]@")
+    .replace(/authorization:\s*(basic|bearer)\s+[a-z0-9+/=_-]+/giu, "Authorization: [redacted]");
 };
 
 const gitErrorMessage = (error: unknown) => {

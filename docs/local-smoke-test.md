@@ -47,7 +47,28 @@ pnpm workspace:image:build
 ## 6. Start Sandpilot
 
 ```bash
-pnpm dev
+pnpm dev:safe
+```
+
+`pnpm dev:safe` runs `pnpm dev:preflight` first. The preflight blocks startup
+when any of these ports are already occupied:
+
+- Web: `3000`
+- API: `API_PORT`
+- Runner: `RUNNER_PORT`
+
+On Windows, if port `4001` is occupied, inspect and stop the stale process:
+
+```powershell
+Get-NetTCPConnection -LocalPort 4001 | Select-Object LocalAddress,LocalPort,State,OwningProcess
+Get-Process -Id <PID>
+Stop-Process -Id <PID> -Force
+```
+
+You can also run the explicit helper:
+
+```bash
+pnpm dev:kill-ports -- --yes
 ```
 
 Open `http://localhost:3000/login` and log in with the seeded admin user.
@@ -67,6 +88,27 @@ The page should report:
 - Secrets directory: OK
 
 Codex CLI may show a warning if it is not installed on the runner host.
+
+Test the runner directly:
+
+```powershell
+Invoke-RestMethod http://127.0.0.1:4001/health
+```
+
+On Windows, test Codex CLI resolution with:
+
+```powershell
+where.exe codex
+where.exe codex.cmd
+codex.cmd --version
+codex.cmd login status
+```
+
+If `codex.cmd login status` reports an existing login, Sandpilot Connect should
+import that local login into Sandpilot's user-scoped secret directory. If it is
+not logged in, run `codex.cmd login` first. If `codex.cmd login --device-auth`
+returns `403 Forbidden`, use the normal Codex CLI login flow and retry
+Sandpilot Connect.
 
 ## 8. Create A Workspace
 
@@ -143,7 +185,7 @@ Run:
 pnpm smoke:local
 ```
 
-This runs typecheck, lint, API tests, runner tests, Prisma validation, and a Docker image existence check when Docker is available. If Docker is not available, the script prints a warning instead of failing the whole smoke check.
+This runs typecheck, lint, API tests, runner tests, script tests, Prisma validation, and a Docker image existence check when Docker is available. If Docker is not available, the script prints a warning instead of failing the whole smoke check.
 
 To run the core workspace flow without a browser:
 

@@ -17,6 +17,11 @@ export type ProviderAccountRecord = {
   updatedAt: Date;
 };
 
+export type ProviderCredentialRecord = {
+  encryptedBlob: string;
+  storageMode: "DB_ENCRYPTED" | "LOCAL_SECRET_DIR";
+};
+
 export type ProviderAccountStore = {
   listForUser(userId: string): Promise<ProviderAccountRecord[]>;
   startConnect(
@@ -27,6 +32,20 @@ export type ProviderAccountStore = {
   disconnect(
     userId: string,
     provider: AiProvider
+  ): Promise<ProviderAccountRecord>;
+  getCredential?(
+    userId: string,
+    provider: AiProvider
+  ): Promise<ProviderCredentialRecord | null>;
+  connectWithCredential?(
+    userId: string,
+    provider: AiProvider,
+    authMode: ProviderAuthMode,
+    credential: {
+      encryptedBlob: string;
+      displayName: string | null;
+      storageMode: "DB_ENCRYPTED" | "LOCAL_SECRET_DIR";
+    }
   ): Promise<ProviderAccountRecord>;
   updateStatus(
     userId: string,

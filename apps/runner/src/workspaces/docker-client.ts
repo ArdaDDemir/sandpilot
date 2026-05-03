@@ -2,6 +2,7 @@ import Docker from "dockerode";
 import { PassThrough } from "node:stream";
 import type { WorkspaceStatus } from "@sandpilot/shared";
 import { parseGitBranchName } from "@sandpilot/shared";
+import { sanitizeGitOutput } from "../workspace-git/git-service.js";
 import {
   isSandpilotWorkspaceContainerName,
   isSandpilotWorkspaceVolumeName,
@@ -11,6 +12,7 @@ import {
 export type DockerWorkspaceClient = {
   cloneRepository(input: {
     containerId: string;
+    gitAuthHeader?: string | null;
     repoUrl: string;
   }): Promise<void>;
   createWorkspaceContainer(input: {
@@ -53,12 +55,18 @@ const mapContainerStatus = (inspect: Docker.ContainerInspectInfo): WorkspaceStat
   return "STOPPED";
 };
 
+const dockerStatusCode = (error: unknown) =>
+  (error as { statusCode?: number }).statusCode;
+
+const codexCredentialMountTarget = "/home/agent/.sandpilot/provider-auth/codex";
+
 export const createDockerWorkspaceClient = (
   docker = new Docker()
 ): DockerWorkspaceClient => {
   const runContainerCommand = async (
     containerId: string,
-    command: string[]
+    command: string[],
+    env: string[] = []
   ): Promise<{
     exitCode: number;
     stdout: string;
@@ -69,6 +77,7 @@ export const createDockerWorkspaceClient = (
       AttachStderr: true,
       AttachStdout: true,
       Cmd: command,
+      Env: env,
       Tty: false,
       User: "agent",
       WorkingDir: "/workspace"
@@ -101,16 +110,27 @@ export const createDockerWorkspaceClient = (
   };
 
   return {
-    async cloneRepository({ containerId, repoUrl }) {
+    async cloneRepository({ containerId, gitAuthHeader, repoUrl }) {
+      const env = gitAuthHeader
+        ? [
+            "GIT_CONFIG_COUNT=1",
+            "GIT_CONFIG_KEY_0=http.https://github.com/.extraheader",
+            `GIT_CONFIG_VALUE_0=${gitAuthHeader}`,
+            "GIT_TERMINAL_PROMPT=0"
+          ]
+        : ["GIT_TERMINAL_PROMPT=0"];
       const result = await runContainerCommand(containerId, [
         "git",
         "clone",
         repoUrl,
         "."
-      ]);
+      ], env);
 
       if (result.exitCode !== 0) {
-        throw new Error("git clone failed");
+        const message = sanitizeGitOutput(
+          (result.stderr || result.stdout || "git clone failed").trim()
+        );
+        throw new Error(message || "git clone failed");
       }
     },
     async createWorkspaceContainer({ codexSecretHostDir, image, names, workspaceId }) {
@@ -134,7 +154,7 @@ export const createDockerWorkspaceClient = (
         mounts.push({
           ReadOnly: true,
           Source: codexSecretHostDir,
-          Target: "/home/agent/.codex",
+          Target: codexCredentialMountTarget,
           Type: "bind"
         });
       }
@@ -183,7 +203,13 @@ export const createDockerWorkspaceClient = (
         const inspect = await container.inspect();
 
         if (inspect.State?.Running) {
-          await container.stop();
+          try {
+            await container.stop();
+          } catch (error) {
+            if (dockerStatusCode(error) !== 304 && dockerStatusCode(error) !== 404) {
+              throw error;
+            }
+          }
         }
 
         await container.remove({
@@ -191,7 +217,7 @@ export const createDockerWorkspaceClient = (
         });
         containerRemoved = true;
       } catch (error) {
-        const statusCode = (error as { statusCode?: number }).statusCode;
+        const statusCode = dockerStatusCode(error);
 
         if (statusCode !== 404) {
           throw error;
@@ -205,7 +231,7 @@ export const createDockerWorkspaceClient = (
           await volume.remove();
           volumeRemoved = true;
         } catch (error) {
-          const statusCode = (error as { statusCode?: number }).statusCode;
+          const statusCode = dockerStatusCode(error);
 
           if (statusCode !== 404) {
             throw error;
@@ -254,10 +280,22 @@ export const createDockerWorkspaceClient = (
       return result.stdout.trim().length === 0;
     },
     async startContainer(containerId) {
-      await docker.getContainer(containerId).start();
+      try {
+        await docker.getContainer(containerId).start();
+      } catch (error) {
+        if (dockerStatusCode(error) !== 304) {
+          throw error;
+        }
+      }
     },
     async stopContainer(containerId) {
-      await docker.getContainer(containerId).stop();
+      try {
+        await docker.getContainer(containerId).stop();
+      } catch (error) {
+        if (dockerStatusCode(error) !== 304) {
+          throw error;
+        }
+      }
     }
   };
 };

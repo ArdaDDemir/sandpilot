@@ -18,12 +18,15 @@ import {
   verifySessionToken
 } from "../auth/session.js";
 import type { AuthUserStore } from "../auth/types.js";
+import type { ProviderAccountStore } from "../providers/types.js";
 import type { RunnerClient } from "../runner/client.js";
+import { decryptProviderCredential } from "../providers/credentials.js";
 import type { WorkspaceRecord, WorkspaceStore } from "./types.js";
 
 type WorkspaceRouteOptions = {
   authSecret: string;
   isProduction: boolean;
+  providerStore?: ProviderAccountStore;
   runnerClient: RunnerClient;
   runnerUrl: string;
   userStore: AuthUserStore;
@@ -53,6 +56,33 @@ const toWorkspaceCard = (workspace: WorkspaceRecord): WorkspaceCard => {
     createdAt: workspace.createdAt.toISOString(),
     updatedAt: workspace.updatedAt.toISOString()
   };
+};
+
+const reconcileWorkspaceStatus = async (
+  options: WorkspaceRouteOptions,
+  workspace: WorkspaceRecord
+): Promise<WorkspaceRecord> => {
+  if (!workspace.containerId || !options.runnerClient.inspectWorkspace) {
+    return workspace;
+  }
+
+  const inspected = await options.runnerClient.inspectWorkspace({
+    containerId: workspace.containerId
+  });
+
+  if ("error" in inspected) {
+    if (inspected.error.code === "DOCKER_CONTAINER_NOT_FOUND") {
+      return options.workspaceStore.markError(workspace.id);
+    }
+
+    return workspace;
+  }
+
+  if (inspected.status === workspace.status) {
+    return workspace;
+  }
+
+  return options.workspaceStore.updateStatus(workspace.id, inspected.status);
 };
 
 const parseCreateWorkspaceBody = (
@@ -116,6 +146,31 @@ const parseCreateWorkspaceBody = (
       repoUrl: repoUrl.length > 0 ? repoUrl : null
     }
   };
+};
+
+const githubHostPattern = /^(https:\/\/github\.com\/|http:\/\/github\.com\/)/iu;
+
+const githubAuthHeaderFor = async (
+  options: WorkspaceRouteOptions,
+  userId: string,
+  repoUrl: string | null
+) => {
+  if (!repoUrl || !githubHostPattern.test(repoUrl)) {
+    return null;
+  }
+
+  const credential = await options.providerStore?.getCredential?.(userId, "GITHUB");
+
+  if (!credential || credential.storageMode !== "DB_ENCRYPTED") {
+    return null;
+  }
+
+  const token = decryptProviderCredential(
+    credential.encryptedBlob,
+    options.authSecret
+  );
+
+  return `Authorization: Basic ${Buffer.from(`x-access-token:${token}`).toString("base64")}`;
 };
 
 const sendRunnerError = (
@@ -184,9 +239,12 @@ export const registerWorkspaceRoutes = async (
       }
 
       const workspaces = await options.workspaceStore.listForUser(userId);
+      const reconciledWorkspaces = await Promise.all(
+        workspaces.map((workspace) => reconcileWorkspaceStatus(options, workspace))
+      );
 
       return {
-        workspaces: workspaces.map(toWorkspaceCard)
+        workspaces: reconciledWorkspaces.map(toWorkspaceCard)
       };
     }
   );
@@ -228,6 +286,7 @@ export const registerWorkspaceRoutes = async (
       }
 
       const runnerResponse = await options.runnerClient.createWorkspace({
+        gitAuthHeader: await githubAuthHeaderFor(options, userId, workspace.repoUrl),
         repoUrl: workspace.repoUrl,
         userId,
         workspaceId: workspace.id
@@ -295,8 +354,10 @@ export const registerWorkspaceRoutes = async (
         return undefined;
       }
 
+      const reconciled = await reconcileWorkspaceStatus(options, workspace);
+
       return {
-        workspace: toWorkspaceCard(workspace)
+        workspace: toWorkspaceCard(reconciled)
       };
     }
   );

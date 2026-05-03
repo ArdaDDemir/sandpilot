@@ -58,6 +58,10 @@ export type ProviderConnectResponse = {
   provider: ProviderCard;
 };
 
+export type GitHubProviderConnectRequest = {
+  token: string;
+};
+
 export type ProviderDisconnectResponse = {
   provider: ProviderCard;
 };
@@ -66,10 +70,12 @@ export type ProviderActionResponse = ProviderConnectResponse;
 
 export type RpcErrorCode =
   | "RUNNER_UNAVAILABLE"
+  | "RUNNER_UNREACHABLE"
   | "RUNNER_BAD_RESPONSE"
   | "CODEX_CLI_NOT_FOUND"
   | "CODEX_CREDENTIAL_MOUNT_MISSING"
   | "CODEX_CREDENTIALS_NOT_FOUND"
+  | "DOCKER_CONTAINER_NOT_FOUND"
   | "DOCKER_OPERATION_FAILED"
   | "WORKSPACE_DELETE_FAILED"
   | "GIT_CLONE_FAILED"
@@ -144,7 +150,7 @@ export type CodexAuthStartRequest = {
 };
 
 export type CodexAuthStartResponse = {
-  status: "PENDING";
+  status: "PENDING" | "CONNECTED";
   message: string;
 };
 
@@ -182,6 +188,7 @@ export type CodexAuthEvent =
     };
 
 export type WorkspaceCreateRequest = {
+  gitAuthHeader?: string | null;
   userId: string;
   workspaceId: string;
   repoUrl?: string | null;
@@ -464,6 +471,7 @@ export type AgentSessionCard = {
   branchName: string | null;
   worktreePath: string | null;
   processId: string | null;
+  providerSessionId: string | null;
   startedAt: string | null;
   endedAt: string | null;
   createdAt: string;
@@ -474,6 +482,20 @@ export type AgentSessionResponse = {
   agentSession: AgentSessionCard;
 };
 
+export type AgentSessionsResponse = {
+  agentSessions: AgentSessionCard[];
+};
+
+export type AgentSessionEvent = {
+  createdAt: string;
+  data: string;
+  stream: "STDOUT" | "STDERR" | "STDIN" | "SYSTEM";
+};
+
+export type AgentSessionEventsResponse = {
+  events: AgentSessionEvent[];
+};
+
 export type AgentSessionCreateRequest = {
   provider: "CODEX";
 };
@@ -481,6 +503,7 @@ export type AgentSessionCreateRequest = {
 export type RunnerCodexSessionStartRequest = {
   agentSessionId: string;
   containerId: string;
+  resumeProviderSessionId?: string | null;
   userId: string;
   workspaceId: string;
 };
@@ -509,6 +532,14 @@ export type RunnerAgentSessionStopRequest = {
 
 export type RunnerAgentSessionStopResponse = {
   status: "STOPPED";
+};
+
+export type RunnerAgentSessionStatusRequest = {
+  agentSessionId: string;
+};
+
+export type RunnerAgentSessionStatusResponse = {
+  status: "RUNNING" | "STOPPED";
 };
 
 export type AgentSessionClientMessage = TerminalClientMessage;

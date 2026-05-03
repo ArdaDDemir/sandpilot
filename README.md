@@ -139,7 +139,31 @@ pnpm workspace:image:build
 Start the web app, API, and runner:
 
 ```bash
-pnpm dev
+pnpm dev:safe
+```
+
+`pnpm dev:safe` runs a local preflight first. It checks `.env`, required
+environment variables, port availability for `3000`, `API_PORT`, and
+`RUNNER_PORT`, and warns about optional Docker/Codex CLI readiness.
+
+Run only the preflight:
+
+```bash
+pnpm dev:preflight
+```
+
+If a stale local process is holding the runner port on Windows:
+
+```powershell
+Get-NetTCPConnection -LocalPort 4001 | Select-Object LocalAddress,LocalPort,State,OwningProcess
+Get-Process -Id <PID>
+Stop-Process -Id <PID> -Force
+```
+
+Or use the explicit cleanup helper:
+
+```bash
+pnpm dev:kill-ports -- --yes
 ```
 
 Open:
@@ -160,7 +184,7 @@ The password is stored as a bcrypt hash, not plaintext.
 
 ## Workspace Smoke Test
 
-After `pnpm dev` is running, you can run a browser-free smoke test:
+After `pnpm dev:safe` is running, you can run a browser-free smoke test:
 
 ```bash
 pnpm smoke:workspace
@@ -204,14 +228,51 @@ Codex auth requires the real Codex CLI and an external login flow.
 codex --version
 ```
 
-3. Start Sandpilot with `pnpm dev`.
+On Windows, also verify the npm shim explicitly:
+
+```powershell
+where.exe codex
+where.exe codex.cmd
+codex.cmd --version
+codex.cmd login status
+```
+
+If `codex.cmd login status` says you are already logged in, Sandpilot can import
+that existing local login into its user-scoped secret directory when you click
+`Connect`. If you are not logged in, run `codex.cmd login` first. Some Codex
+CLI/account combinations may reject `codex.cmd login --device-auth` with
+`403 Forbidden`; in that case, use the normal Codex CLI login flow and retry
+Sandpilot Connect.
+
+Test the runner directly:
+
+```powershell
+Invoke-RestMethod http://127.0.0.1:4001/health
+```
+
+3. Start Sandpilot with `pnpm dev:safe`.
 4. Log in.
 5. Open `Settings -> Providers`.
 6. Click `Connect` on Codex.
-7. Complete the external device-auth flow.
-8. Verify the Codex provider status becomes `CONNECTED`.
+7. If the host Codex CLI is already logged in, the provider should become
+   `CONNECTED` immediately.
+8. Otherwise, complete the external login flow.
+9. Verify the Codex provider status becomes `CONNECTED`.
 
 Tokens are never returned to the frontend. See [Provider auth](docs/provider-auth.md).
+
+## GitHub Auth Smoke Test
+
+GitHub uses a v0 personal access token flow.
+
+1. Create a GitHub personal access token.
+2. Open `Settings -> Providers`.
+3. Click `Connect` on GitHub.
+4. Paste the token and submit.
+5. Verify the GitHub provider status becomes `CONNECTED`.
+
+The token is verified with GitHub, stored encrypted, and never returned to the
+frontend. OAuth and SSH key management are future work.
 
 ## Preview Smoke Test
 

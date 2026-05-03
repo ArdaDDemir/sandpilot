@@ -10,12 +10,22 @@ Codex is the first real provider-auth flow. When a user clicks `Connect` for Cod
 - The API asks the runner to start Codex auth for that user.
 - The runner checks that `codex` is available on `PATH`.
 - If the CLI is missing, the runner returns `CODEX_CLI_NOT_FOUND`.
-- If the CLI is available, the runner starts `codex login --device-auth`.
-- The runner sets `CODEX_HOME` to a user-scoped secret directory before spawning the CLI.
+- If the CLI is available and the runner host already has a local Codex login at
+  the host user's `.codex/auth.json`, Sandpilot copies that file into the
+  user-scoped Sandpilot secret directory and marks Codex `CONNECTED`.
+- If no existing local login is available, the runner starts
+  `codex login --device-auth`.
+- The runner sets `CODEX_HOME` to a user-scoped secret directory before spawning
+  the CLI.
 - Safe CLI output is streamed to the browser over server-sent events.
 - When the CLI exits successfully and an auth file exists, the API marks the provider `CONNECTED`.
 
 Tokens are never sent to the frontend. Sandpilot only streams sanitized CLI output such as login URLs, device codes, and status messages. Output lines that look like tokens, bearer headers, secrets, API keys, or `auth.json` content are redacted before crossing the runner boundary.
+
+Some Codex CLI/account combinations may reject `codex login --device-auth` with
+`403 Forbidden`. If `codex login status` already says the host user is logged in,
+clicking `Connect` in Sandpilot imports that existing local login instead of
+requiring a second device-auth flow.
 
 ## Secret Storage
 
@@ -32,10 +42,16 @@ ${SANDPILOT_SECRETS_DIR}/users/<sha256(userId)>/codex
 When a workspace container is created, the runner mounts that user's Codex secret directory into the container as read-only:
 
 ```text
-/home/agent/.codex
+/home/agent/.sandpilot/provider-auth/codex
 ```
 
-Codex agent sessions run with `CODEX_HOME` pointed at that container path. This gives the Codex CLI access to its auth files without sending token contents through the API or frontend. Existing workspace containers created before this mount existed cannot be updated in place by Docker; recreate those workspaces before starting Codex sessions.
+For compatibility, older local workspaces may still have the read-only mount at `/home/agent/.codex`. When a Codex agent session starts, the runner copies the mounted auth files into a user-owned writable session directory inside the container and points `CODEX_HOME` there:
+
+```text
+/home/agent/.sandpilot/codex-home/<agentSessionId>
+```
+
+This gives the Codex CLI access to auth files and a writable runtime directory without sending token contents through the API or frontend. Existing workspace containers created before any Codex mount existed cannot be updated in place by Docker; recreate those workspaces before starting Codex sessions.
 
 Before starting Codex inside a workspace, the runner checks:
 
@@ -44,7 +60,7 @@ Before starting Codex inside a workspace, the runner checks:
 - `${SANDPILOT_SECRETS_DIR}/users/<sha256(userId)>/codex/auth.json` exists;
 - `codex` is available inside the workspace container.
 
-If any check fails, the API returns a typed error such as `WORKSPACE_NOT_RUNNING`, `CODEX_CREDENTIAL_MOUNT_MISSING`, `CODEX_CREDENTIALS_NOT_FOUND`, or `CODEX_CLI_NOT_FOUND`. Token file contents are never read, logged, returned, or stored in `TerminalEvent`.
+If any check fails, the API returns a typed error such as `WORKSPACE_NOT_RUNNING`, `CODEX_CREDENTIAL_MOUNT_MISSING`, `CODEX_CREDENTIALS_NOT_FOUND`, or `CODEX_CLI_NOT_FOUND`. Token file contents are never read, logged, returned, or stored in `TerminalEvent`; only sanitized Codex session output is recorded for chat history replay.
 
 ## Health Checks
 
@@ -81,9 +97,20 @@ pnpm dev
 6. Register or log in through the web app.
 7. Open `Settings -> Providers`.
 8. Click `Connect` on Codex.
-9. Complete the external Codex device-auth flow.
-10. Verify the Codex card becomes `connected`.
+9. If the host user is already logged in, Sandpilot should mark Codex
+   `connected` immediately.
+10. Otherwise, complete the external Codex device-auth flow.
+11. Verify the Codex card becomes `connected`.
+
+## GitHub
+
+GitHub supports a v0 personal access token flow. Sandpilot verifies the token
+with GitHub, stores the credential encrypted in the database, and never returns
+the token to the browser.
+
+OAuth app/device flows and SSH key management are future work.
 
 ## Future Providers
 
-Claude Code, OpenCode, and GitHub currently track provider state only. Credential capture and OAuth-style flows are future work.
+Claude Code and OpenCode currently show provider cards only. Credential capture
+and provider-specific auth flows are future work.

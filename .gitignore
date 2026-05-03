@@ -8,3 +8,5 @@ dist
 *.log
 *.tsbuildinfo
 coverage
+.sandpilot
+**/.sandpilot

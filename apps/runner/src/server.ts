@@ -10,6 +10,8 @@ import type {
   RunnerHealthResponse,
   RunnerAgentSessionStopRequest,
   RunnerAgentSessionStopResponse,
+  RunnerAgentSessionStatusRequest,
+  RunnerAgentSessionStatusResponse,
   RunnerCodexSessionStartRequest,
   RunnerCodexSessionStartResponse,
   RunnerCodexWorkspaceDiagnosticsRequest,
@@ -192,7 +194,7 @@ export const createRunnerServer = async (options: CreateRunnerServerOptions = {}
           rpc: "codex.auth.start",
           userId: request.body.userId
         },
-        "runner RPC stub invoked"
+        "runner Codex auth start requested"
       );
 
       return codexAuthManager.start(request.body);
@@ -208,7 +210,7 @@ export const createRunnerServer = async (options: CreateRunnerServerOptions = {}
           rpc: "codex.auth.status",
           userId: request.body.userId
         },
-        "runner RPC stub invoked"
+        "runner Codex auth status requested"
       );
 
       return codexAuthManager.status(request.body.userId);
@@ -248,7 +250,11 @@ export const createRunnerServer = async (options: CreateRunnerServerOptions = {}
         reply.raw.write(`data: ${JSON.stringify(event)}\n\n`);
 
         if (event.type === "status" && event.status !== "CONNECTING") {
-          reply.raw.end();
+          setTimeout(() => {
+            if (!reply.raw.closed) {
+              reply.raw.end();
+            }
+          }, 1000);
         }
       });
 
@@ -285,7 +291,8 @@ export const createRunnerServer = async (options: CreateRunnerServerOptions = {}
       return workspaceLifecycleService.createWorkspaceContainer(
         request.body.workspaceId,
         request.body.userId,
-        request.body.repoUrl
+        request.body.repoUrl,
+        request.body.gitAuthHeader
       );
     }
   );
@@ -409,6 +416,21 @@ export const createRunnerServer = async (options: CreateRunnerServerOptions = {}
     }
   );
 
+  server.post<{ Body: RunnerAgentSessionStatusRequest }>(
+    "/rpc/agent-sessions/status",
+    async (request): Promise<RunnerAgentSessionStatusResponse> => {
+      request.log.info(
+        {
+          agentSessionId: request.body.agentSessionId,
+          rpc: "agent-sessions.status"
+        },
+        "runner agent session status requested"
+      );
+
+      return codexSessionManager.status(request.body.agentSessionId);
+    }
+  );
+
   server.get<{ Querystring: { agentSessionId?: string } }>(
     "/rpc/agent-sessions/stream",
     {
@@ -444,6 +466,11 @@ export const createRunnerServer = async (options: CreateRunnerServerOptions = {}
 
         if (message.type === "input") {
           codexSessionManager.write(agentSessionId, message.data);
+          return;
+        }
+
+        if (message.type === "resize") {
+          codexSessionManager.resize(agentSessionId, message.cols, message.rows);
         }
       });
 

@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import type { EventEmitter } from "node:events";
-import { access, mkdir, rm } from "node:fs/promises";
+import { access, copyFile, mkdir, rm } from "node:fs/promises";
 import path from "node:path";
 import type {
   CodexAuthDisconnectResponse,
@@ -11,6 +11,11 @@ import type {
   RpcResult
 } from "@sandpilot/shared";
 import { createSecretPathResolver } from "../secrets/secret-paths.js";
+import {
+  CodexCommandNotFoundError,
+  resolveCodexCommand,
+  type ResolvedCodexCommand
+} from "./codex-command.js";
 
 type MinimalChildProcess = EventEmitter & {
   stdout?: EventEmitter;
@@ -23,6 +28,7 @@ type SpawnProcess = (
   args: string[],
   options: {
     env: NodeJS.ProcessEnv;
+    shell?: boolean;
     windowsHide: boolean;
   }
 ) => MinimalChildProcess;
@@ -30,6 +36,7 @@ type SpawnProcess = (
 type CodexAuthJob = {
   child: MinimalChildProcess;
   events: CodexAuthEvent[];
+  lastOutputLine?: string;
   status: CodexAuthStatusResponse["status"];
   subscribers: Set<(event: CodexAuthEvent) => void>;
   timeout: NodeJS.Timeout;
@@ -38,6 +45,8 @@ type CodexAuthJob = {
 
 type CodexAuthManagerOptions = {
   codexCliAvailable?: () => Promise<boolean>;
+  localCodexHome?: string;
+  resolveCodexCommand?: () => Promise<ResolvedCodexCommand>;
   secretsRoot: string;
   spawnProcess?: SpawnProcess;
   timeoutMs?: number;
@@ -60,6 +69,7 @@ const sensitivePatterns = [
 ];
 
 const escapeCharacter = String.fromCharCode(27);
+const bellCharacter = String.fromCharCode(7);
 
 const stripAnsiCodes = (value: string) => {
   let output = "";
@@ -69,6 +79,25 @@ const stripAnsiCodes = (value: string) => {
       index += 2;
 
       while (index < value.length && !/[A-Za-z]/.test(value[index] ?? "")) {
+        index += 1;
+      }
+
+      continue;
+    }
+
+    if (value[index] === escapeCharacter && value[index + 1] === "]") {
+      index += 2;
+
+      while (index < value.length) {
+        if (value[index] === bellCharacter) {
+          break;
+        }
+
+        if (value[index] === escapeCharacter && value[index + 1] === "\\") {
+          index += 1;
+          break;
+        }
+
         index += 1;
       }
 
@@ -98,33 +127,46 @@ export const sanitizeCodexAuthLine = (line: string) => {
 const defaultSpawnProcess: SpawnProcess = (command, args, options) => {
   return spawn(command, args, {
     env: options.env,
+    shell: options.shell,
     windowsHide: options.windowsHide
   });
 };
 
 export const checkCodexCliAvailable = async () => {
-  return new Promise<boolean>((resolve) => {
-    const child = spawn("codex", ["--version"], {
-      windowsHide: true
-    });
-
-    child.once("error", () => resolve(false));
-    child.once("exit", (code) => resolve(code === 0));
-  });
+  try {
+    await resolveCodexCommand();
+    return true;
+  } catch {
+    return false;
+  }
 };
 
 export class CodexAuthManager {
   private readonly codexCliAvailable: () => Promise<boolean>;
+  private readonly localCodexHome: string;
   private readonly jobs = new Map<string, CodexAuthJob>();
   private readonly pathResolver: ReturnType<typeof createSecretPathResolver>;
+  private readonly resolveCodexCommand: () => Promise<ResolvedCodexCommand>;
   private readonly spawnProcess: SpawnProcess;
   private readonly timeoutMs: number;
 
   constructor(options: CodexAuthManagerOptions) {
     this.codexCliAvailable = options.codexCliAvailable ?? checkCodexCliAvailable;
+    this.localCodexHome = path.resolve(
+      options.localCodexHome ??
+        path.join(process.env.USERPROFILE ?? process.env.HOME ?? "", ".codex")
+    );
     this.pathResolver = createSecretPathResolver({
       secretsRoot: options.secretsRoot
     });
+    this.resolveCodexCommand =
+      options.resolveCodexCommand ??
+      (options.codexCliAvailable
+        ? async () => ({
+            argsPrefix: [],
+            command: "codex"
+          })
+        : resolveCodexCommand);
     this.spawnProcess = options.spawnProcess ?? defaultSpawnProcess;
     this.timeoutMs = options.timeoutMs ?? 10 * 60 * 1000;
   }
@@ -153,6 +195,22 @@ export class CodexAuthManager {
       };
     }
 
+    let codexCommand: ResolvedCodexCommand;
+
+    try {
+      codexCommand = await this.resolveCodexCommand();
+    } catch (error) {
+      if (error instanceof CodexCommandNotFoundError) {
+        return {
+          error: codexNotFoundError
+        };
+      }
+
+      return {
+        error: codexNotFoundError
+      };
+    }
+
     if (!(await this.codexCliAvailable())) {
       return {
         error: codexNotFoundError
@@ -162,13 +220,25 @@ export class CodexAuthManager {
     const codexHome = this.codexHomeForUser(request.userId);
     await mkdir(codexHome, { recursive: true });
 
-    const child = this.spawnProcess("codex", ["login", "--device-auth"], {
-      env: {
-        ...process.env,
-        CODEX_HOME: codexHome
-      },
-      windowsHide: true
-    });
+    if (await this.importExistingLocalAuth(codexHome)) {
+      return {
+        status: "CONNECTED",
+        message: "Imported existing local Codex login"
+      };
+    }
+
+    const child = this.spawnProcess(
+      codexCommand.command,
+      [...codexCommand.argsPrefix, "login", "--device-auth"],
+      {
+        env: {
+          ...process.env,
+          CODEX_HOME: codexHome
+        },
+        shell: codexCommand.shell,
+        windowsHide: true
+      }
+    );
 
     const job: CodexAuthJob = {
       child,
@@ -212,9 +282,10 @@ export class CodexAuthManager {
       this.finish(
         request.userId,
         "ERROR",
-        signal
-          ? `Codex auth exited with signal ${signal}`
-          : `Codex auth exited with code ${code ?? "unknown"}`
+        job.lastOutputLine ??
+          (signal
+            ? `Codex auth exited with signal ${signal}`
+            : `Codex auth exited with code ${code ?? "unknown"}`)
       );
     });
 
@@ -304,6 +375,7 @@ export class CodexAuthManager {
       .filter(Boolean);
 
     for (const line of lines) {
+      job.lastOutputLine = line;
       this.emit(job, {
         type: "output",
         stream,
@@ -349,6 +421,23 @@ export class CodexAuthManager {
   private async authFileExists(userId: string) {
     try {
       await access(path.join(this.codexHomeForUser(userId), "auth.json"));
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  private async importExistingLocalAuth(targetCodexHome: string) {
+    const sourceAuthFile = path.join(this.localCodexHome, "auth.json");
+    const targetAuthFile = path.join(targetCodexHome, "auth.json");
+
+    if (path.resolve(sourceAuthFile) === path.resolve(targetAuthFile)) {
+      return false;
+    }
+
+    try {
+      await access(sourceAuthFile);
+      await copyFile(sourceAuthFile, targetAuthFile);
       return true;
     } catch {
       return false;

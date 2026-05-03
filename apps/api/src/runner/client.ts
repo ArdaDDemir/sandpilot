@@ -4,10 +4,14 @@ import type {
   CodexAuthEvent,
   CodexAuthStartRequest,
   CodexAuthStartResponse,
+  CodexAuthStatusRequest,
+  CodexAuthStatusResponse,
   RunnerHealthResponse,
   RunnerDiagnosticsResponse,
   RunnerAgentSessionStopRequest,
   RunnerAgentSessionStopResponse,
+  RunnerAgentSessionStatusRequest,
+  RunnerAgentSessionStatusResponse,
   RunnerCodexSessionStartRequest,
   RunnerCodexSessionStartResponse,
   RunnerCodexWorkspaceDiagnosticsRequest,
@@ -52,6 +56,9 @@ export type RunnerClient = {
   startCodexAuth?(
     request: CodexAuthStartRequest
   ): Promise<RpcResult<CodexAuthStartResponse>>;
+  getCodexAuthStatus?(
+    request: CodexAuthStatusRequest
+  ): Promise<RpcResult<CodexAuthStatusResponse>>;
   disconnectCodexAuth?(
     request: CodexAuthDisconnectRequest
   ): Promise<RpcResult<CodexAuthDisconnectResponse>>;
@@ -84,6 +91,9 @@ export type RunnerClient = {
   stopAgentSession?(
     request: RunnerAgentSessionStopRequest
   ): Promise<RpcResult<RunnerAgentSessionStopResponse>>;
+  getAgentSessionStatus?(
+    request: RunnerAgentSessionStatusRequest
+  ): Promise<RpcResult<RunnerAgentSessionStatusResponse>>;
   listWorkspaceFiles?(
     request: WorkspaceFilesListRequest
   ): Promise<RpcResult<WorkspaceFilesListResponse>>;
@@ -288,6 +298,9 @@ export const createRunnerClient = (runnerUrl: string): RunnerClient => {
     async startCodexAuth(request) {
       return postJson<CodexAuthStartResponse>("/rpc/codex/auth/start", request);
     },
+    async getCodexAuthStatus(request) {
+      return postJson<CodexAuthStatusResponse>("/rpc/codex/auth/status", request);
+    },
     async startCodexSession(request) {
       return postJson<RunnerCodexSessionStartResponse>(
         "/rpc/agent-sessions/codex/start",
@@ -303,6 +316,12 @@ export const createRunnerClient = (runnerUrl: string): RunnerClient => {
     async stopAgentSession(request) {
       return postJson<RunnerAgentSessionStopResponse>(
         "/rpc/agent-sessions/stop",
+        request
+      );
+    },
+    async getAgentSessionStatus(request) {
+      return postJson<RunnerAgentSessionStatusResponse>(
+        "/rpc/agent-sessions/status",
         request
       );
     },

@@ -4,6 +4,8 @@ import WebSocket from "ws";
 import { createApiServer } from "./server.js";
 import { createSessionToken, sessionCookieName } from "./auth/session.js";
 import type { AuthUserRecord } from "./auth/types.js";
+import { encryptProviderCredential } from "./providers/credentials.js";
+import type { ProviderAccountStore } from "./providers/types.js";
 import type { RunnerClient } from "./runner/client.js";
 import type { WorkspaceRecord, WorkspaceStore } from "./workspaces/types.js";
 
@@ -253,6 +255,69 @@ test("authenticated users can create and list their own workspaces", async () =>
   await server.close();
 });
 
+test("workspace creation passes connected GitHub credentials for GitHub HTTPS clones", async () => {
+  const memory = createMemoryStores();
+  let runnerPayload: unknown = null;
+  const credentialProviderStore: ProviderAccountStore = {
+    async listForUser() {
+      return [];
+    },
+    async startConnect() {
+      throw new Error("not used");
+    },
+    async disconnect() {
+      throw new Error("not used");
+    },
+    async getCredential(userId, provider) {
+      assert.equal(userId, "user_1");
+      assert.equal(provider, "GITHUB");
+      return {
+        encryptedBlob: encryptProviderCredential("github_pat_test", config.authSecret),
+        storageMode: "DB_ENCRYPTED"
+      };
+    },
+    async updateStatus() {
+      throw new Error("not used");
+    }
+  };
+  const capturingRunnerClient: RunnerClient = {
+    ...runnerClient,
+    async createWorkspace(request) {
+      runnerPayload = request;
+      return runnerClient.createWorkspace!(request);
+    }
+  };
+  const server = await createApiServer({
+    config,
+    providerStore: credentialProviderStore,
+    runnerClient: capturingRunnerClient,
+    userStore: memory.userStore,
+    workspaceStore: memory.workspaceStore
+  });
+
+  const response = await server.inject({
+    method: "POST",
+    url: "/workspaces",
+    headers: {
+      cookie: await authCookieFor("user_1")
+    },
+    payload: {
+      name: "Private GitHub repo",
+      repoUrl: "https://github.com/example/private.git"
+    }
+  });
+
+  assert.equal(response.statusCode, 201);
+  assert.deepEqual(runnerPayload, {
+    gitAuthHeader: `Authorization: Basic ${Buffer.from("x-access-token:github_pat_test").toString("base64")}`,
+    repoUrl: "https://github.com/example/private.git",
+    userId: "user_1",
+    workspaceId: "workspace_1"
+  });
+
+  await server.close();
+});
+
 test("workspace access is scoped to the current user", async () => {
   const memory = createMemoryStores();
   memory.workspaces.push({
@@ -403,6 +468,31 @@ test("workspace delete returns typed cleanup errors and keeps the database row",
   await server.close();
 });
 
+test("workspace delete is allowed by CORS preflight", async () => {
+  const memory = createMemoryStores();
+  const server = await createApiServer({
+    config,
+    runnerClient,
+    userStore: memory.userStore,
+    workspaceStore: memory.workspaceStore
+  });
+
+  const response = await server.inject({
+    method: "OPTIONS",
+    url: "/workspaces/workspace_1",
+    headers: {
+      "access-control-request-method": "DELETE",
+      origin: "http://localhost:3000"
+    }
+  });
+
+  assert.equal(response.statusCode, 204);
+  assert.match(response.headers["access-control-allow-methods"] as string, /DELETE/);
+  assert.match(response.headers["access-control-allow-methods"] as string, /PUT/);
+
+  await server.close();
+});
+
 test("workspace creation rejects dangerous repository URLs before calling runner", async () => {
   const memory = createMemoryStores();
   let runnerCalled = false;
@@ -484,6 +574,99 @@ test("workspace start and stop persist status changes", async () => {
 
   assert.equal(stopResponse.statusCode, 200);
   assert.equal(stopResponse.json().workspace.status, "STOPPED");
+
+  await server.close();
+});
+
+test("workspace detail reconciles stale database status with runner inspect", async () => {
+  const memory = createMemoryStores();
+  memory.workspaces.push({
+    id: "workspace_1",
+    userId: "user_1",
+    name: "Owned workspace",
+    repoUrl: null,
+    defaultBranch: null,
+    containerId: "container_1",
+    volumeName: "sandpilot_vol_workspace_1",
+    status: "RUNNING",
+    createdAt: new Date(),
+    updatedAt: new Date()
+  });
+  const server = await createApiServer({
+    config,
+    runnerClient: {
+      ...runnerClient,
+      async inspectWorkspace(request) {
+        assert.deepEqual(request, {
+          containerId: "container_1"
+        });
+        return {
+          containerId: "container_1",
+          status: "STOPPED"
+        };
+      }
+    },
+    userStore: memory.userStore,
+    workspaceStore: memory.workspaceStore
+  });
+
+  const response = await server.inject({
+    method: "GET",
+    url: "/workspaces/workspace_1",
+    headers: {
+      cookie: await authCookieFor("user_1")
+    }
+  });
+
+  assert.equal(response.statusCode, 200);
+  assert.equal(response.json().workspace.status, "STOPPED");
+  assert.equal(memory.workspaces[0]?.status, "STOPPED");
+
+  await server.close();
+});
+
+test("workspace detail marks missing Docker containers as error", async () => {
+  const memory = createMemoryStores();
+  memory.workspaces.push({
+    id: "workspace_1",
+    userId: "user_1",
+    name: "Owned workspace",
+    repoUrl: null,
+    defaultBranch: null,
+    containerId: "container_1",
+    volumeName: "sandpilot_vol_workspace_1",
+    status: "RUNNING",
+    createdAt: new Date(),
+    updatedAt: new Date()
+  });
+  const server = await createApiServer({
+    config,
+    runnerClient: {
+      ...runnerClient,
+      async inspectWorkspace() {
+        return {
+          error: {
+            code: "DOCKER_CONTAINER_NOT_FOUND",
+            message: "Workspace container was not found"
+          }
+        };
+      }
+    },
+    userStore: memory.userStore,
+    workspaceStore: memory.workspaceStore
+  });
+
+  const response = await server.inject({
+    method: "GET",
+    url: "/workspaces/workspace_1",
+    headers: {
+      cookie: await authCookieFor("user_1")
+    }
+  });
+
+  assert.equal(response.statusCode, 200);
+  assert.equal(response.json().workspace.status, "ERROR");
+  assert.equal(memory.workspaces[0]?.status, "ERROR");
 
   await server.close();
 });

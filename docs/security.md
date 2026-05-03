@@ -49,8 +49,10 @@ Sandpilot should never print `auth.json`, return token contents to the frontend,
 When a workspace is created, the user's Codex secret directory may be mounted read-only at:
 
 ```text
-/home/agent/.codex
+/home/agent/.sandpilot/provider-auth/codex
 ```
+
+When a Codex session starts, the runner copies those mounted auth files into a writable per-session `CODEX_HOME` under `/home/agent/.sandpilot/codex-home/<agentSessionId>` so the CLI can maintain its runtime state. Token contents are not logged or returned by the API.
 
 Protect `SANDPILOT_SECRETS_DIR` with restrictive host permissions and regular backups appropriate for secrets.
 

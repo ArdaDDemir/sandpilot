@@ -25,11 +25,31 @@ const statusLabel = (status: ProviderSummary["status"]) => {
 
 const actionErrorMessage = async (response: Response) => {
   const body = (await response.json().catch(() => null)) as {
-    error?: string | { message?: string };
+    error?: string | { code?: string; message?: string };
   } | null;
 
   if (typeof body?.error === "string") {
     return body.error;
+  }
+
+  if (body?.error?.code === "RUNNER_UNREACHABLE") {
+    return "Sandpilot runner is not reachable. Make sure the runner service is running and RUNNER_URL is correct.";
+  }
+
+  if (body?.error?.code === "CODEX_CLI_NOT_FOUND") {
+    return "Codex CLI is not installed or not available to the runner.";
+  }
+
+  if (body?.error?.code === "GITHUB_TOKEN_INVALID") {
+    return "GitHub rejected this token. Check that it is valid and active.";
+  }
+
+  if (body?.error?.code === "GITHUB_UNREACHABLE") {
+    return "GitHub could not be reached from the API service.";
+  }
+
+  if (body?.error?.code === "PROVIDER_NOT_IMPLEMENTED") {
+    return "This provider connection flow is not implemented yet.";
   }
 
   return body?.error?.message ?? "Provider action failed";
@@ -42,7 +62,11 @@ export function ProviderCards({ initialProviders }: ProviderCardsProps) {
   const [codexModalOpen, setCodexModalOpen] = useState(false);
   const [codexLines, setCodexLines] = useState<AuthOutputLine[]>([]);
   const [codexStatus, setCodexStatus] = useState("Idle");
+  const [githubModalOpen, setGithubModalOpen] = useState(false);
+  const [githubToken, setGithubToken] = useState("");
   const codexEventSource = useRef<EventSource | null>(null);
+  const codexSawEvent = useRef(false);
+  const codexFinalStatus = useRef(false);
 
   useEffect(() => {
     return () => {
@@ -76,6 +100,8 @@ export function ProviderCards({ initialProviders }: ProviderCardsProps) {
 
   const startCodexEvents = () => {
     codexEventSource.current?.close();
+    codexSawEvent.current = false;
+    codexFinalStatus.current = false;
 
     const eventSource = new EventSource(`${apiUrl}/providers/codex/connect/events`, {
       withCredentials: true
@@ -83,6 +109,7 @@ export function ProviderCards({ initialProviders }: ProviderCardsProps) {
     codexEventSource.current = eventSource;
 
     eventSource.addEventListener("codex-auth", (message) => {
+      codexSawEvent.current = true;
       const event = JSON.parse(message.data) as CodexAuthEvent;
 
       if (event.type === "output") {
@@ -93,12 +120,14 @@ export function ProviderCards({ initialProviders }: ProviderCardsProps) {
       setCodexStatus(event.message);
 
       if (event.status === "CONNECTED") {
+        codexFinalStatus.current = true;
         updateProviderStatus("CODEX", "CONNECTED");
         eventSource.close();
         codexEventSource.current = null;
       }
 
       if (event.status === "ERROR" || event.status === "TIMEOUT") {
+        codexFinalStatus.current = true;
         updateProviderStatus("CODEX", "ERROR");
         setError(event.message);
         eventSource.close();
@@ -106,6 +135,7 @@ export function ProviderCards({ initialProviders }: ProviderCardsProps) {
       }
 
       if (event.status === "CANCELLED") {
+        codexFinalStatus.current = true;
         updateProviderStatus("CODEX", "DISCONNECTED");
         eventSource.close();
         codexEventSource.current = null;
@@ -115,13 +145,21 @@ export function ProviderCards({ initialProviders }: ProviderCardsProps) {
     eventSource.onerror = () => {
       eventSource.close();
       codexEventSource.current = null;
-      setCodexStatus("Auth stream disconnected");
+
+      if (!codexFinalStatus.current) {
+        setCodexStatus(
+          codexSawEvent.current
+            ? "Auth stream closed before Codex returned a final status"
+            : "Auth stream disconnected before any Codex output was received"
+        );
+      }
     };
   };
 
   const runAction = async (
     provider: ProviderSummary,
-    action: "connect/start" | "disconnect"
+    action: "connect/start" | "disconnect",
+    requestBody?: unknown
   ) => {
     setError(null);
     setPendingProvider(provider.provider);
@@ -136,6 +174,12 @@ export function ProviderCards({ initialProviders }: ProviderCardsProps) {
       const response = await fetch(
         `${apiUrl}/providers/${provider.provider.toLowerCase()}/${action}`,
         {
+          body: requestBody ? JSON.stringify(requestBody) : undefined,
+          headers: requestBody
+            ? {
+                "Content-Type": "application/json"
+              }
+            : undefined,
           method: "POST",
           credentials: "include"
         }
@@ -152,11 +196,21 @@ export function ProviderCards({ initialProviders }: ProviderCardsProps) {
         return;
       }
 
-      const body = (await response.json()) as ProviderActionResponse;
-      updateProvider(body.provider);
+      const responseBody = (await response.json()) as ProviderActionResponse;
+      updateProvider(responseBody.provider);
 
       if (provider.provider === "CODEX" && action === "connect/start") {
-        startCodexEvents();
+        if (responseBody.provider.status === "CONNECTED") {
+          setCodexStatus("Connected using existing local Codex login");
+          codexFinalStatus.current = true;
+        } else {
+          startCodexEvents();
+        }
+      }
+
+      if (provider.provider === "GITHUB" && action === "connect/start") {
+        setGithubModalOpen(false);
+        setGithubToken("");
       }
     } finally {
       setPendingProvider(null);
@@ -174,6 +228,8 @@ export function ProviderCards({ initialProviders }: ProviderCardsProps) {
           const isConnecting = provider.status === "CONNECTING";
           const canConnect = provider.status === "DISCONNECTED" || provider.status === "ERROR";
           const canDisconnect = isConnected || isConnecting;
+          const isImplementedProvider =
+            provider.provider === "CODEX" || provider.provider === "GITHUB";
 
           return (
             <article className="provider-card" key={provider.provider}>
@@ -192,11 +248,19 @@ export function ProviderCards({ initialProviders }: ProviderCardsProps) {
               <div className="provider-actions">
                 {canConnect ? (
                   <button
-                    disabled={isPending}
-                    onClick={() => runAction(provider, "connect/start")}
+                    disabled={isPending || !isImplementedProvider}
+                    onClick={() => {
+                      if (provider.provider === "GITHUB") {
+                        setError(null);
+                        setGithubModalOpen(true);
+                        return;
+                      }
+
+                      runAction(provider, "connect/start");
+                    }}
                     type="button"
                   >
-                    Connect
+                    {isImplementedProvider ? "Connect" : "Coming soon"}
                   </button>
                 ) : null}
 
@@ -249,6 +313,71 @@ export function ProviderCards({ initialProviders }: ProviderCardsProps) {
                 <p>Waiting for safe Codex CLI output...</p>
               )}
             </div>
+          </section>
+        </div>
+      ) : null}
+
+      {githubModalOpen ? (
+        <div className="modal-backdrop" role="presentation">
+          <section
+            aria-labelledby="github-auth-title"
+            aria-modal="true"
+            className="auth-modal"
+            role="dialog"
+          >
+            <div className="modal-header">
+              <div>
+                <p className="eyebrow">GitHub</p>
+                <h2 id="github-auth-title">Personal Access Token</h2>
+              </div>
+              <button
+                className="secondary-button"
+                onClick={() => setGithubModalOpen(false)}
+                type="button"
+              >
+                Close
+              </button>
+            </div>
+            <form
+              className="auth-form"
+              onSubmit={(event) => {
+                event.preventDefault();
+                const githubProvider = providers.find(
+                  (provider) => provider.provider === "GITHUB"
+                );
+
+                if (!githubProvider) {
+                  return;
+                }
+
+                runAction(githubProvider, "connect/start", {
+                  token: githubToken
+                });
+              }}
+            >
+              <label>
+                GitHub token
+                <input
+                  autoComplete="off"
+                  name="github-token"
+                  onChange={(event) => setGithubToken(event.target.value)}
+                  placeholder="github_pat_..."
+                  required
+                  type="password"
+                  value={githubToken}
+                />
+              </label>
+              <p className="modal-status">
+                Sandpilot verifies the token with GitHub, stores it encrypted, and
+                never sends it back to the browser.
+              </p>
+              <button
+                disabled={pendingProvider === "GITHUB" || githubToken.trim().length < 20}
+                type="submit"
+              >
+                Connect GitHub
+              </button>
+            </form>
           </section>
         </div>
       ) : null}
