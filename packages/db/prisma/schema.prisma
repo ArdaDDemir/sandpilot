@@ -73,6 +73,7 @@ model User {
   email            String            @unique
   passwordHash     String?
   name             String?
+  auditEvents      AuditEvent[]
   providerAccounts ProviderAccount[]
   workspaces       Workspace[]
   createdAt        DateTime          @default(now())
@@ -124,6 +125,7 @@ model Workspace {
   volumeName     String?
   status         WorkspaceStatus @default(STOPPED)
   user           User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  auditEvents    AuditEvent[]
   agentSessions  AgentSession[]
   terminalEvents TerminalEvent[]
   previewPorts   PreviewPort[]
@@ -195,4 +197,22 @@ model PreviewPort {
   @@index([agentSessionId])
   @@index([status])
   @@index([hostname])
+}
+
+model AuditEvent {
+  id          String    @id @default(cuid())
+  userId      String
+  workspaceId String?
+  action      String
+  subjectType String
+  subjectId   String?
+  metadata    Json?
+  user        User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  workspace   Workspace? @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  createdAt   DateTime  @default(now())
+
+  @@index([userId, createdAt])
+  @@index([workspaceId, createdAt])
+  @@index([action])
+  @@index([subjectType, subjectId])
 }
