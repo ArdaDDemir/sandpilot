@@ -941,8 +941,99 @@ a:focus-visible {
 
 .workspace-tabs {
   display: grid;
-  gap: 0;
+  gap: 14px;
   margin-top: 18px;
+}
+
+.core-loop-panel {
+  display: grid;
+  gap: 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  box-shadow: var(--shadow);
+  padding: 16px;
+}
+
+.core-loop-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.core-loop-header p {
+  margin-top: 6px;
+  color: var(--muted);
+  font-size: 0.92rem;
+}
+
+.core-loop-steps {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.core-loop-step {
+  display: grid;
+  grid-template-columns: 28px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  min-height: 72px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface-soft);
+  padding: 10px;
+}
+
+.core-loop-index {
+  display: grid;
+  width: 28px;
+  height: 28px;
+  place-items: center;
+  border-radius: 50%;
+  background: #e0ecff;
+  color: var(--blue);
+  font-size: 0.8rem;
+  font-weight: 860;
+}
+
+.core-loop-step strong,
+.core-loop-step small {
+  display: block;
+}
+
+.core-loop-step strong {
+  color: var(--ink);
+  font-size: 0.92rem;
+}
+
+.core-loop-step small {
+  margin-top: 4px;
+  color: var(--muted);
+  font-size: 0.78rem;
+  line-height: 1.35;
+}
+
+.core-loop-step-ready {
+  border-color: #bbf7d0;
+  background: #f0fdf4;
+}
+
+.core-loop-step-action {
+  border-color: #fedf89;
+  background: #fffbeb;
+}
+
+.core-loop-step-blocked {
+  border-color: #e5e7eb;
+  opacity: 0.75;
+}
+
+.tiny-button.active {
+  border-color: var(--blue);
+  background: #eff6ff;
+  color: var(--blue);
 }
 
 .workspace-tab-list {
@@ -1558,6 +1649,18 @@ a:focus-visible {
 
   .agent-input-row {
     grid-template-columns: 1fr;
+  }
+
+  .core-loop-header {
+    display: grid;
+  }
+
+  .core-loop-steps {
+    grid-template-columns: 1fr;
+  }
+
+  .core-loop-step {
+    grid-template-columns: 28px minmax(0, 1fr) auto;
   }
 
   .workspace-tab-list {
