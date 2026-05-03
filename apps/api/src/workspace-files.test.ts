@@ -1,6 +1,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createApiServer } from "./server.js";
+import type {
+  AuditEventRecord,
+  AuditEventStore,
+  CreateAuditEventInput
+} from "./audit-events/types.js";
 import { createSessionToken, sessionCookieName } from "./auth/session.js";
 import type { AuthUserRecord } from "./auth/types.js";
 import type { RunnerClient } from "./runner/client.js";
@@ -27,6 +32,7 @@ const authCookieFor = async (userId: string) => {
 };
 
 const createMemory = () => {
+  const auditEvents: CreateAuditEventInput[] = [];
   const users: AuthUserRecord[] = [
     {
       id: "user_1",
@@ -99,8 +105,29 @@ const createMemory = () => {
       throw new Error("not used");
     }
   };
+  const auditEventStore: AuditEventStore = {
+    async create(input): Promise<AuditEventRecord> {
+      auditEvents.push(input);
+
+      return {
+        id: `audit_${auditEvents.length}`,
+        userId: input.userId,
+        workspaceId: input.workspaceId ?? null,
+        action: input.action,
+        subjectType: input.subjectType,
+        subjectId: input.subjectId ?? null,
+        metadata: input.metadata ?? null,
+        createdAt: now()
+      };
+    },
+    async listForWorkspace() {
+      throw new Error("not used");
+    }
+  };
 
   return {
+    auditEventStore,
+    auditEvents,
     userStore: {
       async createUser(): Promise<AuthUserRecord> {
         throw new Error("not used");
@@ -152,6 +179,7 @@ const runnerClient: RunnerClient = {
 test("workspace file routes require authentication", async () => {
   const memory = createMemory();
   const server = await createApiServer({
+    auditEventStore: memory.auditEventStore,
     config,
     runnerClient,
     userStore: memory.userStore,
@@ -171,6 +199,7 @@ test("workspace file routes require authentication", async () => {
 test("workspace file routes are scoped to workspace owner", async () => {
   const memory = createMemory();
   const server = await createApiServer({
+    auditEventStore: memory.auditEventStore,
     config,
     runnerClient,
     userStore: memory.userStore,
@@ -193,6 +222,7 @@ test("workspace file routes are scoped to workspace owner", async () => {
 test("workspace file routes list, read, and write through the runner", async () => {
   const memory = createMemory();
   const server = await createApiServer({
+    auditEventStore: memory.auditEventStore,
     config,
     runnerClient,
     userStore: memory.userStore,
@@ -229,6 +259,19 @@ test("workspace file routes list, read, and write through the runner", async () 
   });
   assert.equal(write.statusCode, 200);
   assert.equal(write.json().size, 7);
+  assert.deepEqual(memory.auditEvents, [
+    {
+      userId: "user_1",
+      workspaceId: "workspace_1",
+      action: "workspace.file_saved",
+      subjectType: "workspace_file",
+      subjectId: "README.md",
+      metadata: {
+        path: "README.md",
+        size: 7
+      }
+    }
+  ]);
 
   await server.close();
 });

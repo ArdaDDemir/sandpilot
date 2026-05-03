@@ -10,12 +10,15 @@ import {
   validateGitPathList,
   validateOptionalGitRef
 } from "@sandpilot/shared";
+import { recordAuditEvent } from "../audit-events/record.js";
+import type { AuditEventStore } from "../audit-events/types.js";
 import { createAuthMiddleware } from "../auth/routes.js";
 import type { AuthUserStore } from "../auth/types.js";
 import type { RunnerClient } from "../runner/client.js";
 import type { WorkspaceStore } from "../workspaces/types.js";
 
 type WorkspaceGitRouteOptions = {
+  auditEventStore?: AuditEventStore;
   authSecret: string;
   isProduction: boolean;
   runnerClient: RunnerClient;
@@ -90,7 +93,9 @@ const getOwnedWorkspaceContainer = async (
   }
 
   return {
-    containerId: workspace.containerId
+    containerId: workspace.containerId,
+    userId,
+    workspaceId: workspace.id
   };
 };
 
@@ -219,6 +224,17 @@ export const registerWorkspaceGitRoutes = async (
         return undefined;
       }
 
+      await recordAuditEvent(options.auditEventStore, request.log, {
+        action: "workspace.git_staged",
+        metadata: {
+          pathCount: paths.paths.length
+        },
+        subjectId: workspace.workspaceId,
+        subjectType: "workspace_git",
+        userId: workspace.userId,
+        workspaceId: workspace.workspaceId
+      });
+
       return result;
     }
   );
@@ -262,6 +278,17 @@ export const registerWorkspaceGitRoutes = async (
         return undefined;
       }
 
+      await recordAuditEvent(options.auditEventStore, request.log, {
+        action: "workspace.git_unstaged",
+        metadata: {
+          pathCount: paths.paths.length
+        },
+        subjectId: workspace.workspaceId,
+        subjectType: "workspace_git",
+        userId: workspace.userId,
+        workspaceId: workspace.workspaceId
+      });
+
       return result;
     }
   );
@@ -304,6 +331,17 @@ export const registerWorkspaceGitRoutes = async (
         sendRunnerError(reply, result.error);
         return undefined;
       }
+
+      await recordAuditEvent(options.auditEventStore, request.log, {
+        action: "workspace.git_committed",
+        metadata: {
+          messageLength: message.message.length
+        },
+        subjectId: workspace.workspaceId,
+        subjectType: "workspace_git",
+        userId: workspace.userId,
+        workspaceId: workspace.workspaceId
+      });
 
       return result;
     }
@@ -363,6 +401,18 @@ export const registerWorkspaceGitRoutes = async (
         sendRunnerError(reply, result.error);
         return undefined;
       }
+
+      await recordAuditEvent(options.auditEventStore, request.log, {
+        action: "workspace.git_pushed",
+        metadata: {
+          branch: result.branch,
+          remote: result.remote
+        },
+        subjectId: workspace.workspaceId,
+        subjectType: "workspace_git",
+        userId: workspace.userId,
+        workspaceId: workspace.workspaceId
+      });
 
       return result;
     }

@@ -5,11 +5,14 @@ import type {
   WorkspaceFileWriteResponse
 } from "@sandpilot/shared";
 import { createAuthMiddleware } from "../auth/routes.js";
+import { recordAuditEvent } from "../audit-events/record.js";
+import type { AuditEventStore } from "../audit-events/types.js";
 import type { AuthUserStore } from "../auth/types.js";
 import type { RunnerClient } from "../runner/client.js";
 import type { WorkspaceStore } from "../workspaces/types.js";
 
 type WorkspaceFileRouteOptions = {
+  auditEventStore?: AuditEventStore;
   authSecret: string;
   isProduction: boolean;
   runnerClient: RunnerClient;
@@ -85,6 +88,7 @@ const getOwnedWorkspaceContainer = async (
 
   return {
     containerId: workspace.containerId,
+    userId,
     workspaceId: workspace.id
   };
 };
@@ -258,6 +262,17 @@ export const registerWorkspaceFileRoutes = async (
         workspace.workspaceId,
         `File saved: ${result.path}`
       );
+      await recordAuditEvent(options.auditEventStore, request.log, {
+        action: "workspace.file_saved",
+        metadata: {
+          path: result.path,
+          size: result.size
+        },
+        subjectId: result.path,
+        subjectType: "workspace_file",
+        userId: workspace.userId,
+        workspaceId: workspace.workspaceId
+      });
 
       return result;
     }

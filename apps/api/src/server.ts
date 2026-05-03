@@ -220,6 +220,7 @@ export const createApiServer = async ({
   });
 
   await registerWorkspaceFileRoutes(server, {
+    auditEventStore,
     authSecret: config.authSecret,
     isProduction: process.env.NODE_ENV === "production",
     runnerClient,
@@ -228,6 +229,7 @@ export const createApiServer = async ({
   });
 
   await registerWorkspaceGitRoutes(server, {
+    auditEventStore,
     authSecret: config.authSecret,
     isProduction: process.env.NODE_ENV === "production",
     runnerClient,
