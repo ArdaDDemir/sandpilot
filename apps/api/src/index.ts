@@ -1,5 +1,5 @@
 import { getRuntimeConfig } from "@sandpilot/config";
-import { prisma } from "@sandpilot/db";
+import { Prisma, prisma } from "@sandpilot/db";
 import net from "node:net";
 import { createApiServer } from "./server.js";
 import type {
@@ -61,6 +61,24 @@ const userStore: AuthUserStore = {
     return prisma.user.create({
       data: input
     });
+  },
+  async createInitialUser(input): Promise<AuthUserRecord | null> {
+    return prisma.$transaction(
+      async (transaction) => {
+        const existingUserCount = await transaction.user.count();
+
+        if (existingUserCount > 0) {
+          return null;
+        }
+
+        return transaction.user.create({
+          data: input
+        });
+      },
+      {
+        isolationLevel: Prisma.TransactionIsolationLevel.Serializable
+      }
+    );
   },
   async findUserByEmail(email): Promise<AuthUserRecord | null> {
     return prisma.user.findUnique({

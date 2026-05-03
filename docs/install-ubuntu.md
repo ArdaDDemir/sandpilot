@@ -97,6 +97,8 @@ Edit `.env` and set at least:
 
 ```text
 AUTH_SECRET=<long-random-secret>
+SANDPILOT_SEED_EMAIL=<your-admin-email>
+SANDPILOT_SEED_PASSWORD=<long-random-password>
 DATABASE_URL=postgresql://sandpilot:sandpilot@127.0.0.1:15432/sandpilot?schema=public
 REDIS_URL=redis://localhost:6379
 RUNNER_URL=http://localhost:4001
@@ -124,12 +126,13 @@ pnpm db:migrate
 pnpm db:seed
 ```
 
-Seed login:
+If you do not set seed variables, the local development seed user is:
 
 - Email: `admin@sandpilot.local`
 - Password: `sandpilot`
 
-Change or remove the seed user before giving others access.
+Registration is first-user setup only. After any user exists, public account
+creation is closed. Change or remove the seed user before giving others access.
 
 ## 10. Build The Workspace Image
 

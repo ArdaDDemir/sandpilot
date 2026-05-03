@@ -23,6 +23,8 @@ For alpha deployments:
 - Put Sandpilot behind TLS.
 - Restrict access with a firewall, VPN, Tailscale, WireGuard, or trusted reverse proxy.
 - Use a strong `AUTH_SECRET`.
+- Change the seeded admin password or provide `SANDPILOT_SEED_PASSWORD` before seeding.
+- Treat `/auth/register` as first-user setup only. It closes automatically after any user exists.
 - Disable unused ports at the firewall.
 - Do not expose the runner directly to the internet.
 

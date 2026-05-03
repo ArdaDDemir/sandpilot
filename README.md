@@ -15,6 +15,7 @@ Sandpilot is usable for local development and dogfooding, but it is not producti
 Current alpha capabilities include:
 
 - Local email/password auth with HTTP-only cookie sessions.
+- First-user setup only; public account creation closes after the initial user exists.
 - Provider settings for Codex, Claude Code, OpenCode, and GitHub.
 - Codex device-auth flow through the runner.
 - Docker workspace image and workspace lifecycle management.
@@ -173,14 +174,21 @@ Open:
 - Runner health: `http://localhost:4001/health`
 - Diagnostics: `http://localhost:3000/system/diagnostics`
 
-## Login Credentials For Seed User
+## Account Setup And Seed Login
+
+The public `/auth/register` endpoint is only for first-user setup. Once any user
+exists in the database, registration returns `403` and new accounts must be
+created through an operator-controlled database/seed workflow.
 
 The seed script creates:
 
 - Email: `admin@sandpilot.local`
 - Password: `sandpilot`
 
-The password is stored as a bcrypt hash, not plaintext.
+The password is stored as a bcrypt hash, not plaintext. For shared or hosted
+instances, set `SANDPILOT_SEED_EMAIL`, `SANDPILOT_SEED_NAME`, and
+`SANDPILOT_SEED_PASSWORD` before running `pnpm db:seed`, or change the seeded
+password immediately after setup.
 
 ## Workspace Smoke Test
 
@@ -294,6 +302,7 @@ Local previews use authenticated API proxy URLs. Production-style preview domain
 Sandpilot runs coding agents that can execute code. Treat it as sensitive infrastructure.
 
 - Do not expose an alpha Sandpilot instance directly to the public internet without strong auth, TLS, firewalling, and network controls.
+- Change `AUTH_SECRET` and any seeded admin password before giving others access.
 - The runner talks to Docker on the host. The Docker socket is not mounted into workspace containers.
 - Workspace containers are useful isolation, but they are not a complete security boundary.
 - Provider auth files are sensitive secrets. Protect `SANDPILOT_SECRETS_DIR`.

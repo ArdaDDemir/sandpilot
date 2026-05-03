@@ -17,6 +17,14 @@ type AuthRouteOptions = {
   userStore: AuthUserStore;
 };
 
+const maxFailedLoginAttempts = 5;
+const loginLockoutMs = 15 * 60 * 1000;
+
+type LoginAttemptRecord = {
+  failedAttempts: number;
+  lockedUntil: number | null;
+};
+
 declare module "fastify" {
   interface FastifyRequest {
     currentUser?: AuthUser;
@@ -71,6 +79,45 @@ export const registerAuthRoutes = async (
   options: AuthRouteOptions
 ) => {
   const authenticate = createAuthMiddleware(options);
+  const loginAttempts = new Map<string, LoginAttemptRecord>();
+
+  const loginAttemptKey = (request: FastifyRequest, email: string) => {
+    return `${request.ip}:${email}`;
+  };
+
+  const isLoginLocked = (key: string) => {
+    const record = loginAttempts.get(key);
+
+    if (!record?.lockedUntil) {
+      return false;
+    }
+
+    if (record.lockedUntil <= Date.now()) {
+      loginAttempts.delete(key);
+      return false;
+    }
+
+    return true;
+  };
+
+  const recordFailedLogin = (key: string) => {
+    const existing = loginAttempts.get(key);
+    const record =
+      existing && (!existing.lockedUntil || existing.lockedUntil > Date.now())
+        ? existing
+        : {
+            failedAttempts: 0,
+            lockedUntil: null
+          };
+
+    record.failedAttempts += 1;
+
+    if (record.failedAttempts >= maxFailedLoginAttempts) {
+      record.lockedUntil = Date.now() + loginLockoutMs;
+    }
+
+    loginAttempts.set(key, record);
+  };
 
   server.post("/auth/register", async (request, reply) => {
     const parsed = parseAuthPayload(request.body);
@@ -81,22 +128,24 @@ export const registerAuthRoutes = async (
       });
     }
 
-    const existingUser = await options.userStore.findUserByEmail(
-      parsed.value.email
-    );
-
-    if (existingUser) {
-      return reply.code(409).send({
-        error: "Email is already registered"
+    if (!options.userStore.createInitialUser) {
+      return reply.code(503).send({
+        error: "Initial user registration is not configured"
       });
     }
 
     const passwordHash = await bcrypt.hash(parsed.value.password, 12);
-    const user = await options.userStore.createUser({
+    const user = await options.userStore.createInitialUser({
       email: parsed.value.email,
       name: parsed.value.name ?? null,
       passwordHash
     });
+
+    if (!user) {
+      return reply.code(403).send({
+        error: "Registration is closed after initial setup"
+      });
+    }
 
     await sendAuthCookie(reply, user.id, options);
 
@@ -114,9 +163,18 @@ export const registerAuthRoutes = async (
       });
     }
 
+    const rateLimitKey = loginAttemptKey(request, parsed.value.email);
+
+    if (isLoginLocked(rateLimitKey)) {
+      return reply.code(429).send({
+        error: "Too many login attempts. Try again later."
+      });
+    }
+
     const user = await options.userStore.findUserByEmail(parsed.value.email);
 
     if (!user?.passwordHash) {
+      recordFailedLogin(rateLimitKey);
       return reply.code(401).send({
         error: "Invalid email or password"
       });
@@ -128,11 +186,13 @@ export const registerAuthRoutes = async (
     );
 
     if (!passwordMatches) {
+      recordFailedLogin(rateLimitKey);
       return reply.code(401).send({
         error: "Invalid email or password"
       });
     }
 
+    loginAttempts.delete(rateLimitKey);
     await sendAuthCookie(reply, user.id, options);
 
     return {

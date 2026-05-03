@@ -12,6 +12,8 @@ export type RuntimeConfig = {
   publicApiUrl: string;
 };
 
+const defaultAuthSecret = "dev-only-change-this-secret-before-running-sandpilot";
+
 const readEnv = (name: string, fallback: string): string => {
   return process.env[name] ?? fallback;
 };
@@ -21,12 +23,31 @@ const readPort = (name: string, fallback: number): number => {
   return Number.isNaN(value) ? fallback : value;
 };
 
+export const validateAuthSecret = (
+  authSecret: string,
+  nodeEnv = process.env.NODE_ENV
+) => {
+  if (nodeEnv !== "production") {
+    return;
+  }
+
+  if (authSecret === defaultAuthSecret) {
+    throw new Error(
+      "AUTH_SECRET must be changed before running Sandpilot in production"
+    );
+  }
+
+  if (authSecret.length < 32) {
+    throw new Error("AUTH_SECRET must be at least 32 characters in production");
+  }
+};
+
 export const getRuntimeConfig = (): RuntimeConfig => {
+  const authSecret = readEnv("AUTH_SECRET", defaultAuthSecret);
+  validateAuthSecret(authSecret);
+
   return {
-    authSecret: readEnv(
-      "AUTH_SECRET",
-      "dev-only-change-this-secret-before-running-sandpilot"
-    ),
+    authSecret,
     corsOrigin: readEnv("CORS_ORIGIN", "http://localhost:3000"),
     databaseUrl: readEnv(
       "DATABASE_URL",

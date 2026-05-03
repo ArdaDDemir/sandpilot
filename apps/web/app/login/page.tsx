@@ -1,4 +1,3 @@
-import Link from "next/link";
 import { AuthForm } from "../auth-form";
 
 export default function LoginPage() {
@@ -9,7 +8,7 @@ export default function LoginPage() {
         <h1>Log in</h1>
         <AuthForm mode="login" />
         <p className="auth-switch">
-          No account yet? <Link href="/register">Create one</Link>
+          Account creation is available only during initial setup.
         </p>
       </section>
     </main>

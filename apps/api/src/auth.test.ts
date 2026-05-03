@@ -40,6 +40,17 @@ const createMemoryStore = () => {
         users.push(user);
         return user;
       },
+      async createInitialUser(input: {
+        email: string;
+        name: string | null;
+        passwordHash: string;
+      }): Promise<AuthUserRecord | null> {
+        if (users.length > 0) {
+          return null;
+        }
+
+        return this.createUser(input);
+      },
       async findUserByEmail(email: string): Promise<AuthUserRecord | null> {
         return users.find((user) => user.email === email) ?? null;
       },
@@ -94,7 +105,7 @@ test("register creates a user with a hashed password and returns a session cooki
   await server.close();
 });
 
-test("register rejects duplicate email addresses", async () => {
+test("register closes public account creation after the initial user exists", async () => {
   const memory = createMemoryStore();
   const server = await createApiServer({
     config,
@@ -117,14 +128,18 @@ test("register rejects duplicate email addresses", async () => {
     201
   );
 
-  const duplicate = await server.inject({
+  const secondUser = await server.inject({
     method: "POST",
     url: "/auth/register",
-    payload
+    payload: {
+      email: "second@sandpilot.local",
+      password: "correct horse battery staple"
+    }
   });
 
-  assert.equal(duplicate.statusCode, 409);
-  assert.equal(duplicate.json().error, "Email is already registered");
+  assert.equal(secondUser.statusCode, 403);
+  assert.equal(secondUser.json().error, "Registration is closed after initial setup");
+  assert.equal(memory.users.length, 1);
 
   await server.close();
 });
@@ -194,6 +209,49 @@ test("login rejects bad credentials", async () => {
 
   assert.equal(response.statusCode, 401);
   assert.equal(response.json().error, "Invalid email or password");
+
+  await server.close();
+});
+
+test("login rate limits repeated bad credentials before checking a valid password", async () => {
+  const memory = createMemoryStore();
+  const passwordHash = await bcrypt.hash("correct horse battery staple", 12);
+  await memory.store.createUser({
+    email: "admin@sandpilot.local",
+    name: "Admin",
+    passwordHash
+  });
+
+  const server = await createApiServer({
+    config,
+    userStore: memory.store
+  });
+
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    const response = await server.inject({
+      method: "POST",
+      url: "/auth/login",
+      payload: {
+        email: "admin@sandpilot.local",
+        password: "wrong password"
+      }
+    });
+
+    assert.equal(response.statusCode, 401);
+    assert.equal(response.json().error, "Invalid email or password");
+  }
+
+  const locked = await server.inject({
+    method: "POST",
+    url: "/auth/login",
+    payload: {
+      email: "admin@sandpilot.local",
+      password: "correct horse battery staple"
+    }
+  });
+
+  assert.equal(locked.statusCode, 429);
+  assert.equal(locked.json().error, "Too many login attempts. Try again later.");
 
   await server.close();
 });
