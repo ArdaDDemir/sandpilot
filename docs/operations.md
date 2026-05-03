@@ -137,6 +137,11 @@ For alpha deployments beyond a local laptop:
 - Put web/API behind TLS.
 - Keep the runner bound to a private interface or localhost.
 - Do not expose `RUNNER_PORT` through a public firewall or reverse proxy.
+- Keep `RUNNER_HOST=127.0.0.1` for single-host installs.
+- Set `RUNNER_HOST` to a private interface only when the API and runner run on
+  separate trusted hosts.
+- Keep `API_HOST=0.0.0.0` only when a firewall or reverse proxy controls public
+  access to the API.
 - Set `RUNNER_URL` to the private runner URL that only the API can reach.
 - Set `NEXT_PUBLIC_API_URL` to the public API origin used by the browser.
 - Set `CORS_ORIGIN` to the exact web origin.

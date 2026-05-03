@@ -101,13 +101,17 @@ SANDPILOT_SEED_EMAIL=<your-admin-email>
 SANDPILOT_SEED_PASSWORD=<long-random-password>
 DATABASE_URL=postgresql://sandpilot:sandpilot@127.0.0.1:15432/sandpilot?schema=public
 REDIS_URL=redis://localhost:6379
+API_HOST=0.0.0.0
+RUNNER_HOST=127.0.0.1
 RUNNER_URL=http://localhost:4001
 NEXT_PUBLIC_API_URL=http://localhost:4000
 SANDPILOT_SECRETS_DIR=.sandpilot/secrets
 SANDPILOT_WORKSPACE_IMAGE=sandpilot-workspace:local
 ```
 
-For a server exposed through a domain, also configure your reverse proxy, TLS, `CORS_ORIGIN`, and any preview-domain settings.
+For a server exposed through a domain, also configure your reverse proxy, TLS,
+`CORS_ORIGIN`, and any preview-domain settings. Keep `RUNNER_HOST` on
+`127.0.0.1` unless the API and runner are split across trusted private hosts.
 
 ## 8. Start Database Services
 
@@ -183,7 +187,7 @@ Production packaging is not complete. Before any internet-facing deployment:
 
 - Run the web, API, and runner under a process manager such as systemd.
 - Put the web/API behind a TLS reverse proxy.
-- Keep the runner on a private interface.
+- Keep the runner on `127.0.0.1` or a private interface.
 - Use a managed or backed-up Postgres.
 - Protect `SANDPILOT_SECRETS_DIR`.
 - Restrict preview domains.

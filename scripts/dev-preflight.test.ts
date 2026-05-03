@@ -50,6 +50,28 @@ test("dev preflight validates URL and port env consistency", () => {
   );
 });
 
+test("dev preflight warns when the runner binds publicly", () => {
+  const results = validateDevConfig({
+    API_PORT: "4000",
+    AUTH_SECRET: "test-secret",
+    DATABASE_URL: "postgresql://sandpilot:sandpilot@127.0.0.1:15432/sandpilot",
+    NEXT_PUBLIC_API_URL: "http://localhost:4000",
+    RUNNER_HOST: "0.0.0.0",
+    RUNNER_PORT: "4001",
+    RUNNER_URL: "http://localhost:4001"
+  });
+
+  assert.equal(
+    results.some(
+      (result) =>
+        result.level === "warning" &&
+        result.name === "RUNNER_HOST" &&
+        result.details.includes("public interfaces")
+    ),
+    true
+  );
+});
+
 test("dev preflight creates a blocking check for occupied ports", () => {
   const result = createPortCheckResult("Runner", 4001, false, {
     pid: 1234,
