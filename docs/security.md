@@ -26,6 +26,7 @@ For alpha deployments:
 - Change the seeded admin password or provide `SANDPILOT_SEED_PASSWORD` before seeding.
 - Treat `/auth/register` as first-user setup only. It closes automatically after any user exists.
 - Disable unused ports at the firewall.
+- Keep `RUNNER_HOST=127.0.0.1` for single-host installs.
 - Do not expose the runner directly to the internet.
 
 ## Docker Socket And Workspaces

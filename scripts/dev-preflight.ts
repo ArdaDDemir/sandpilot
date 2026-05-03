@@ -97,6 +97,7 @@ export const validateDevConfig = (
 ): CheckResult[] => {
   const apiPort = parsePort(env.API_PORT, 4000);
   const runnerPort = parsePort(env.RUNNER_PORT, 4001);
+  const runnerHost = env.RUNNER_HOST ?? "127.0.0.1";
   const runnerUrl = env.RUNNER_URL ?? defaultEnv.RUNNER_URL;
   const publicApiUrl = env.NEXT_PUBLIC_API_URL ?? defaultEnv.NEXT_PUBLIC_API_URL;
   const results: CheckResult[] = [];
@@ -134,6 +135,15 @@ export const validateDevConfig = (
       fix: `Set NEXT_PUBLIC_API_URL=http://localhost:${apiPort}.`,
       level: "error",
       name: "NEXT_PUBLIC_API_URL"
+    });
+  }
+
+  if (runnerHost === "0.0.0.0" || runnerHost === "::") {
+    results.push({
+      details: `RUNNER_HOST (${runnerHost}) binds the runner on public interfaces.`,
+      fix: "Use RUNNER_HOST=127.0.0.1 for single-host installs, or a private interface for split API/runner deployments.",
+      level: "warning",
+      name: "RUNNER_HOST"
     });
   }
 

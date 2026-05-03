@@ -735,7 +735,7 @@ const server = await createApiServer({
 
 try {
   await server.listen({
-    host: "0.0.0.0",
+    host: config.apiHost ?? "0.0.0.0",
     port: config.apiPort
   });
 } catch (error) {

@@ -10,7 +10,7 @@ const server = await createRunnerServer({
 
 try {
   await server.listen({
-    host: "0.0.0.0",
+    host: config.runnerHost ?? "127.0.0.1",
     port: config.runnerPort
   });
 } catch (error) {
