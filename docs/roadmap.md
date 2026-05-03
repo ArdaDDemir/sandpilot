@@ -1,27 +1,61 @@
 # Roadmap
 
-Sandpilot v0 is planned as a sequence of small, verifiable phases.
+Sandpilot v0 is planned as a sequence of small, verifiable phases. The current
+priority is to make the single-operator alpha reliable before expanding into
+team, billing, or cluster workflows.
 
-## Phase 1: Platform Auth
+## Completed Alpha Phases
 
-Add first-party Sandpilot user accounts, login, session management, and basic dashboard access control.
+### Phase 1: Platform Auth
 
-## Phase 2: Provider Auth
+First-party Sandpilot user accounts, first-user setup, login, session
+management, logout, and dashboard access control.
 
-Let users connect provider authentication such as Codex auth. Store provider connection metadata without starting agent execution yet.
+### Phase 2: Provider Auth
 
-## Phase 3: Workspace Runner
+Provider connection records, Codex auth through the runner, GitHub personal
+access token verification, and safe handling of provider credential metadata.
+Claude Code and OpenCode remain placeholder provider cards.
 
-Create isolated Docker workspaces on demand and track their lifecycle from the runner service.
+### Phase 3: Workspace Runner
 
-## Phase 4: Codex Session
+Docker-backed workspace creation, repository clone support, lifecycle tracking,
+start, stop, inspect, delete, and local diagnostics.
 
-Start a Codex session inside a workspace and stream terminal output back to the dashboard.
+### Phase 4: Codex Session
 
-## Phase 5: Git Diff
+Codex sessions inside running workspaces, stream replay, resume, stop,
+diagnostics, and sanitized output.
 
-Inspect workspace changes, show diffs in the dashboard, and prepare commits.
+### Phase 5: Git Diff
 
-## Phase 6: Preview Ports
+Workspace Git status, selected diffs, stage, unstage, commit, and push flows.
 
-Expose selected workspace ports for app previews while preserving isolation boundaries.
+### Phase 6: Preview Ports
+
+Manual internal port exposure, authenticated local preview proxying, and
+production-domain URL generation hooks.
+
+## Current Phase: Alpha Hardening
+
+Make the local/self-hosted alpha easier to trust and operate:
+
+- Keep CI aligned with the release checklist.
+- Keep architecture, security, installation, preview, and limitation docs in
+  sync with the implemented system.
+- Strengthen smoke-test coverage for the full dogfood loop: provider auth,
+  workspace creation, terminal, files, Git, preview, and cleanup.
+- Document backup, restore, cleanup, and disk-usage expectations.
+- Clarify deployment guidance for TLS, private runner access, firewalling, and
+  preview domains.
+
+## Later Phases
+
+These are intentionally deferred until the single-operator alpha is dependable:
+
+- Team and organization model.
+- RBAC and audit review workflows.
+- Workspace quotas and cost controls.
+- Kubernetes or multi-host scheduling.
+- OAuth, SSH key management, and additional provider-specific auth flows.
+- Production packaging with systemd or containerized deployment presets.

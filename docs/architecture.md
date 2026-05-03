@@ -1,30 +1,107 @@
 # Architecture
 
-Sandpilot is organized as a TypeScript monorepo with three applications and three shared packages.
+Sandpilot is organized as a TypeScript monorepo with a browser dashboard, an
+API control plane, a trusted runner service, and shared packages for types,
+configuration, and database access.
 
 ## Applications
 
-- `apps/web`: Next.js dashboard for users to inspect Sandpilot state and eventually manage workspaces, provider auth, agent sessions, diffs, preview ports, and Git actions.
-- `apps/api`: Fastify API server for platform control-plane endpoints. The scaffold exposes only `GET /health`.
-- `apps/runner`: Node.js runner service for workspace operations. The scaffold exposes only `GET /health`.
+- `apps/web`: Next.js dashboard for auth, provider settings, workspace
+  management, terminal access, Codex sessions, file editing, Git review, preview
+  ports, and local diagnostics.
+- `apps/api`: Fastify API server. It owns browser authentication, session
+  cookies, workspace ownership checks, provider account records, and the API
+  boundary between the dashboard and runner.
+- `apps/runner`: Fastify service for host operations. It owns Docker workspace
+  lifecycle, provider-auth file handling, terminal and Codex process streams,
+  workspace file access, Git commands, exec calls, previews, and runner
+  diagnostics.
 
 ## Packages
 
-- `packages/shared`: Shared TypeScript types used across apps.
-- `packages/config`: Shared environment and runtime config helpers.
-- `packages/db`: Prisma schema and database client package.
+- `packages/shared`: Shared TypeScript response, request, and RPC types used by
+  the web app, API, and runner.
+- `packages/config`: Shared runtime environment parsing and defaults.
+- `packages/db`: Prisma schema, migrations, seed script, and database client.
 
 ## Infrastructure
 
 Local development uses Docker Compose for PostgreSQL and Redis:
 
-- PostgreSQL stores platform data.
-- Redis is reserved for coordination, queues, and short-lived runner state in later phases.
+- PostgreSQL stores users, provider accounts, credentials metadata, workspaces,
+  agent sessions, terminal events, and preview ports.
+- Redis is reserved for future coordination, queues, and short-lived runner
+  state.
 
-## Current Data Flow
+Workspace execution uses the `sandpilot-workspace:local` Docker image. Each
+workspace receives a Docker volume mounted at `/workspace` and runs commands as
+the non-root `agent` user. The host Docker socket is used by the runner and is
+not mounted into workspace containers.
 
-The current scaffold has no authentication, provider sessions, workspace execution, queues, or Git workflows. The web app renders a static dashboard page. The API and runner each expose a health endpoint so local process wiring can be verified before agent logic is added.
+## Runtime Flow
 
-## Future Direction
+The browser talks to `apps/api` with HTTP-only cookie sessions. The API checks
+authentication and workspace ownership before it forwards host operations to
+`apps/runner` through typed HTTP and WebSocket RPC calls. The runner performs
+Docker, process, file, Git, and preview operations, then returns typed results
+to the API.
 
-The API will become the main control plane. The runner will own Docker workspace lifecycle operations and stream terminal/session state back to the platform. Provider auth will be stored and managed by the platform without baking provider-specific assumptions into the runner.
+```text
+Browser dashboard
+  -> apps/api
+      -> PostgreSQL
+      -> apps/runner
+          -> Docker workspace containers
+          -> provider auth secret directories
+```
+
+The runner is trusted infrastructure. It should only be reachable by the API or
+trusted operators, not exposed directly to the public internet.
+
+## Current Alpha Surface
+
+The current alpha includes:
+
+- First-user setup, login, logout, and `/auth/me` session checks.
+- Provider cards for Codex, Claude Code, OpenCode, and GitHub.
+- Codex auth through runner-managed secret directories.
+- GitHub personal access token verification and encrypted storage.
+- Docker workspace create, start, stop, inspect, delete, and clone operations.
+- Browser terminal WebSocket connections into running workspace containers.
+- Codex agent sessions with stream replay, resume, stop, diagnostics, and
+  sanitized terminal output.
+- Workspace file list, read, and write operations under `/workspace`.
+- Git status, diff, stage, unstage, commit, and push operations.
+- Manual preview-port exposure through an authenticated API proxy.
+- Local diagnostics and smoke-test scripts.
+
+Claude Code and OpenCode provider cards are placeholders until their dedicated
+credential flows are implemented.
+
+## Security Boundaries
+
+The API is the user-facing trust boundary. It must verify authentication and
+workspace ownership before every workspace, provider, file, terminal, Git,
+preview, and agent-session operation.
+
+The runner is the host-operation boundary. It can talk to Docker and read
+provider-auth secrets, so deployments must keep it private. Runner services use
+argument arrays and path normalization for workspace exec, file, and Git
+operations to avoid shell string interpolation and path traversal.
+
+Workspace containers are useful process isolation, but they are not a complete
+multi-tenant security boundary. Sandpilot alpha should be used only on
+infrastructure controlled by the operator.
+
+## Near-Term Direction
+
+The next architecture work should prioritize alpha hardening before broadening
+the product surface:
+
+- Keep release verification aligned with the documented checklist.
+- Add clearer cleanup, backup, and operational guidance for Docker volumes,
+  provider secrets, and database state.
+- Improve production deployment notes for keeping the runner private behind the
+  API.
+- Add audit-oriented records for important workspace, provider, Git, and
+  preview actions before supporting team or RBAC workflows.

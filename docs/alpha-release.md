@@ -23,6 +23,11 @@ pnpm --filter @sandpilot/runner test
 pnpm --filter @sandpilot/web build
 ```
 
+The GitHub Actions workflow should cover the same static/unit release gate:
+typecheck, lint, API tests, runner tests, web production build, and Prisma
+schema validation. Local smoke tests still need to run on a machine with Docker
+and the workspace image available.
+
 For a local end-to-end check:
 
 ```bash
@@ -67,5 +72,9 @@ Release screenshots are stored in `docs/assets/screenshots/`:
 - Confirm `package.json` version is `0.1.0-alpha.3`.
 - Confirm `.env.example` contains safe defaults and no secrets.
 - Confirm README screenshots render on GitHub.
-- Confirm security and known-limitation docs are linked from README.
+- Confirm architecture, security, installation, preview, roadmap, and
+  known-limitation docs describe the implemented alpha rather than old scaffold
+  behavior.
 - Confirm no local-only output directories, Playwright traces, or temporary logs are staged.
+- Confirm Docker volumes, provider secret directories, and local database state
+  used during smoke testing are either intentionally retained or cleaned up.

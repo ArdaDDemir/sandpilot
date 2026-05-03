@@ -62,5 +62,8 @@ jobs:
       - name: Runner tests
         run: pnpm --filter @sandpilot/runner test
 
+      - name: Web production build
+        run: pnpm --filter @sandpilot/web build
+
       - name: Prisma validate
         run: pnpm --filter @sandpilot/db exec prisma validate --schema=./prisma/schema.prisma

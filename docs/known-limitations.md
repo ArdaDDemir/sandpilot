@@ -36,7 +36,17 @@ Linux servers are the target for alpha. Windows with Docker Desktop can work for
 
 ## Limited Operational Tooling
 
-There is no backup/restore workflow, no workspace quota enforcement, limited cleanup automation, and no production observability stack.
+There is no backup/restore workflow, no workspace quota enforcement, limited
+cleanup automation, and no production observability stack. Operators are
+responsible for monitoring Postgres, Docker volumes, workspace containers,
+workspace images, preview usage, and provider secret directories.
+
+## No Audit Log
+
+Sandpilot stores terminal events for workspace and agent-session streams, but it
+does not yet provide an operator-facing audit log for every provider auth
+change, workspace lifecycle action, file edit, Git operation, preview exposure,
+or administrative decision.
 
 ## Provider Coverage Is Incomplete
 
