@@ -172,6 +172,7 @@ pnpm typecheck
 pnpm lint
 pnpm --filter @sandpilot/api test
 pnpm --filter @sandpilot/runner test
+pnpm --filter @sandpilot/web build
 pnpm --filter @sandpilot/db exec prisma validate --schema=./prisma/schema.prisma
 ```
 

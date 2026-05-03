@@ -173,6 +173,10 @@ http://localhost:3000/system/diagnostics
 
 Follow [Local smoke test](local-smoke-test.md) for workspace, terminal, preview, and Git checks.
 
+Before keeping a server around for dogfooding, review
+[Alpha operations](operations.md) for backup, restore, cleanup, disk usage, and
+private runner guidance.
+
 ## Optional Production Notes
 
 Production packaging is not complete. Before any internet-facing deployment:

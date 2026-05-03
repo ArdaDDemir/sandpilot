@@ -57,6 +57,7 @@ When a workspace is created, the user's Codex secret directory may be mounted re
 When a Codex session starts, the runner copies those mounted auth files into a writable per-session `CODEX_HOME` under `/home/agent/.sandpilot/codex-home/<agentSessionId>` so the CLI can maintain its runtime state. Token contents are not logged or returned by the API.
 
 Protect `SANDPILOT_SECRETS_DIR` with restrictive host permissions and regular backups appropriate for secrets.
+See [Alpha operations](operations.md) for backup and restore commands.
 
 ## Preview Ports
 

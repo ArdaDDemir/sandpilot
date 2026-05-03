@@ -3,6 +3,7 @@
 import { useState } from "react";
 import type { WorkspaceCard } from "@sandpilot/shared";
 import { AgentPanel } from "./agent-panel";
+import { CoreLoopPanel, type CoreLoopTab } from "./core-loop-panel";
 import { FilesPanel } from "./files-panel";
 import { GitPanel } from "./git-panel";
 import { PreviewPanel } from "./preview-panel";
@@ -20,6 +21,12 @@ export function WorkspaceTabs({ workspace }: WorkspaceTabsProps) {
 
   return (
     <section className="workspace-tabs" aria-label="Workspace tools">
+      <CoreLoopPanel
+        activeTab={activeTab}
+        onSelectTab={(tab: CoreLoopTab) => setActiveTab(tab)}
+        workspace={workspace}
+      />
+
       <div className="workspace-tab-list" role="tablist">
         {tabs.map((tab) => (
           <button

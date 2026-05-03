@@ -60,6 +60,7 @@ Before publishing a GitHub release, review:
 
 - [Alpha release checklist](docs/alpha-release.md)
 - [Security notes](docs/security.md)
+- [Alpha operations](docs/operations.md)
 - [Known limitations](docs/known-limitations.md)
 - [Changelog](CHANGELOG.md)
 
@@ -94,6 +95,7 @@ More detail:
 - [Provider auth](docs/provider-auth.md)
 - [Preview ports](docs/preview.md)
 - [Security](docs/security.md)
+- [Alpha operations](docs/operations.md)
 - [Known limitations](docs/known-limitations.md)
 
 ## Requirements
