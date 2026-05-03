@@ -1,7 +1,7 @@
 import { cookies } from "next/headers";
-import Link from "next/link";
 import { redirect } from "next/navigation";
 import type { WorkspacesResponse } from "@sandpilot/shared";
+import { AppNav } from "../app-nav";
 import { LogoutButton } from "../logout-button";
 import { WorkspaceList } from "./workspace-list";
 
@@ -40,19 +40,12 @@ export default async function WorkspacesPage() {
           <h1>Workspaces</h1>
           <p>Create and control Docker-backed coding workspaces.</p>
         </div>
-        <div className="header-actions">
-          <Link className="text-button" href="/dashboard">
-            Dashboard
-          </Link>
-          <Link className="text-button" href="/settings/providers">
-            Providers
-          </Link>
+        <AppNav active="workspaces">
           <LogoutButton />
-        </div>
+        </AppNav>
       </section>
 
       <WorkspaceList initialWorkspaces={workspaces} />
     </main>
   );
 }
-

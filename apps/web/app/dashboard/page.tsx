@@ -1,23 +1,47 @@
 import { cookies } from "next/headers";
-import Link from "next/link";
 import { redirect } from "next/navigation";
 import type { AuthResponse, ServiceName } from "@sandpilot/shared";
+import { AppNav } from "../app-nav";
 import { LogoutButton } from "../logout-button";
 
 export const dynamic = "force-dynamic";
 
 type DashboardService = {
+  icon: string;
   name: ServiceName | "web";
   label: string;
+  meta: string;
   status: string;
+  tone: "blue" | "green" | "violet";
 };
 
 const apiUrl = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:4000";
 
 const services: DashboardService[] = [
-  { name: "web", label: "Dashboard", status: "Authenticated" },
-  { name: "api", label: "API server", status: "Auth routes available" },
-  { name: "runner", label: "Runner service", status: "Health endpoint available" }
+  {
+    icon: "D",
+    name: "web",
+    label: "Dashboard",
+    meta: "Session ready",
+    status: "Authenticated",
+    tone: "blue"
+  },
+  {
+    icon: "A",
+    name: "api",
+    label: "API server",
+    meta: "Routes online",
+    status: "Auth routes available",
+    tone: "green"
+  },
+  {
+    icon: "R",
+    name: "runner",
+    label: "Runner service",
+    meta: "Local health",
+    status: "Health endpoint available",
+    tone: "violet"
+  }
 ];
 
 const getCurrentUser = async () => {
@@ -52,25 +76,22 @@ export default async function DashboardPage() {
           <h1>Dashboard</h1>
           <p>{user.email}</p>
         </div>
-        <div className="header-actions">
-          <Link className="text-button" href="/workspaces">
-            Workspaces
-          </Link>
-          <Link className="text-button" href="/settings/providers">
-            Providers
-          </Link>
-          <Link className="text-button" href="/system/diagnostics">
-            Diagnostics
-          </Link>
+        <AppNav active="dashboard">
           <LogoutButton />
-        </div>
+        </AppNav>
       </section>
 
       <section className="grid" aria-label="Service status">
         {services.map((service) => (
           <article className="panel" key={service.name}>
-            <span>{service.label}</span>
+            <div className="panel-head">
+              <span className={`panel-icon panel-icon-${service.tone}`}>
+                {service.icon}
+              </span>
+              <span>{service.label}</span>
+            </div>
             <strong>{service.status}</strong>
+            <small>{service.meta}</small>
           </article>
         ))}
       </section>
@@ -83,9 +104,52 @@ export default async function DashboardPage() {
             through the runner lifecycle RPC.
           </p>
         </div>
-        <Link className="badge" href="/workspaces">
+        <a className="badge" href="/workspaces">
           Open workspaces
-        </Link>
+        </a>
+      </section>
+
+      <section className="dashboard-split" aria-label="Operations overview">
+        <article className="dashboard-table-panel">
+          <div className="section-toolbar">
+            <div>
+              <h2>Service matrix</h2>
+              <p>Local Sandpilot surfaces and readiness signals.</p>
+            </div>
+            <span className="status-pill status-connected">online</span>
+          </div>
+          <div className="service-table" role="table" aria-label="Service matrix">
+            {services.map((service) => (
+              <div className="service-row" role="row" key={service.name}>
+                <span className={`panel-icon panel-icon-${service.tone}`}>
+                  {service.icon}
+                </span>
+                <div>
+                  <strong>{service.label}</strong>
+                  <small>{service.meta}</small>
+                </div>
+                <span className="status-pill status-connected">healthy</span>
+              </div>
+            ))}
+          </div>
+        </article>
+
+        <article className="dashboard-terminal-panel">
+          <div className="section-toolbar">
+            <div>
+              <h2>Runner console</h2>
+              <p>Quick local status preview.</p>
+            </div>
+            <span className="status-pill status-running">connected</span>
+          </div>
+          <pre className="terminal-output terminal-preview" aria-label="Runner console preview">
+{`$ sandpilot status
+[INFO] dashboard authenticated
+[INFO] api server reachable at :4000
+[INFO] runner service reachable at :4001
+[OK] workspace lifecycle RPC ready`}
+          </pre>
+        </article>
       </section>
     </main>
   );

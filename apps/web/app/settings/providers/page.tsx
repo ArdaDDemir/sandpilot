@@ -1,7 +1,7 @@
 import { cookies } from "next/headers";
-import Link from "next/link";
 import { redirect } from "next/navigation";
 import type { ProvidersResponse } from "@sandpilot/shared";
+import { AppNav } from "../../app-nav";
 import { LogoutButton } from "../../logout-button";
 import { ProviderCards } from "./provider-cards";
 
@@ -42,12 +42,9 @@ export default async function ProviderSettingsPage() {
             Connect local provider accounts for future Sandpilot agent sessions.
           </p>
         </div>
-        <div className="header-actions">
-          <Link className="text-button" href="/dashboard">
-            Dashboard
-          </Link>
+        <AppNav active="providers">
           <LogoutButton />
-        </div>
+        </AppNav>
       </section>
 
       <ProviderCards initialProviders={providers} />

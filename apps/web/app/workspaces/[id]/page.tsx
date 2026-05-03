@@ -1,7 +1,7 @@
 import { cookies } from "next/headers";
-import Link from "next/link";
 import { redirect } from "next/navigation";
 import type { WorkspaceResponse } from "@sandpilot/shared";
+import { AppNav } from "../../app-nav";
 import { LogoutButton } from "../../logout-button";
 import { DeleteWorkspaceButton } from "./delete-workspace-button";
 import { WorkspaceTabs } from "./workspace-tabs";
@@ -50,16 +50,13 @@ export default async function WorkspaceDetailPage({
           <h1>{workspace.name}</h1>
           <p>{workspace.repoUrl ?? "No repository configured"}</p>
         </div>
-        <div className="header-actions">
-          <Link className="text-button" href="/workspaces">
-            Workspaces
-          </Link>
+        <AppNav active="workspaces">
           <DeleteWorkspaceButton
             workspaceId={workspace.id}
             workspaceName={workspace.name}
           />
           <LogoutButton />
-        </div>
+        </AppNav>
       </section>
 
       <section className="workspace-detail-grid" aria-label="Workspace details">

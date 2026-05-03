@@ -1,0 +1,31 @@
+# Changelog
+
+## 0.1.0-alpha.2 - 2026-05-03
+
+Sandpilot `0.1.0-alpha.2` is the current public alpha target for local development and self-hosted dogfooding.
+
+### Added
+
+- Next.js web dashboard for authenticated Sandpilot users.
+- Fastify API with local email/password auth and HTTP-only cookie sessions.
+- First-user setup flow with registration closed after the initial account exists.
+- Runner service for host-side Docker, workspace, provider auth, and exec operations.
+- Docker-backed workspace lifecycle management.
+- Browser terminal, file browser, CodeMirror text editing, Git status/diff/stage/commit/push, and preview port tooling.
+- Provider settings for Codex, Claude Code, OpenCode, and GitHub, with Codex and GitHub connection flows.
+- Local diagnostics, preflight checks, and smoke-test scripts.
+- Refreshed alpha UI with desktop sidebar navigation, mobile hamburger navigation, dashboard status panels, and release screenshots.
+
+### Security
+
+- Provider auth material is handled by the runner and is not sent back to the browser.
+- Workspace containers do not receive the host Docker socket.
+- Alpha instances should not be exposed directly to the public internet without TLS, firewalling, strong auth, and operator review.
+
+### Known Limitations
+
+- This is an alpha release with breaking changes expected.
+- OAuth, SSH key management, multi-user administration, production packaging, and hardened deployment automation are still future work.
+- Workspace containers provide useful isolation but are not a complete security boundary.
+
+See [Known limitations](docs/known-limitations.md) and [Security](docs/security.md) before running Sandpilot beyond local development.

@@ -1,11 +1,11 @@
 import { cookies } from "next/headers";
-import Link from "next/link";
 import { redirect } from "next/navigation";
 import type {
   DiagnosticCheck,
   DiagnosticStatus,
   SystemDiagnosticsResponse
 } from "@sandpilot/shared";
+import { AppNav } from "../../app-nav";
 import { LogoutButton } from "../../logout-button";
 
 export const dynamic = "force-dynamic";
@@ -71,12 +71,9 @@ export default async function DiagnosticsPage() {
             <h1>Diagnostics</h1>
             <p>Unable to load diagnostics from the API.</p>
           </div>
-          <div className="header-actions">
-            <Link className="text-button" href="/dashboard">
-              Dashboard
-            </Link>
+          <AppNav active="diagnostics">
             <LogoutButton />
-          </div>
+          </AppNav>
         </section>
       </main>
     );
@@ -92,15 +89,9 @@ export default async function DiagnosticsPage() {
           <h1>Diagnostics</h1>
           <p>Local development readiness checks for Sandpilot.</p>
         </div>
-        <div className="header-actions">
-          <Link className="text-button" href="/dashboard">
-            Dashboard
-          </Link>
-          <Link className="text-button" href="/workspaces">
-            Workspaces
-          </Link>
+        <AppNav active="diagnostics">
           <LogoutButton />
-        </div>
+        </AppNav>
       </section>
 
       <section className="diagnostics-section">

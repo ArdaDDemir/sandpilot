@@ -37,13 +37,31 @@ Current alpha capabilities include:
 
 ## Screenshots
 
-Screenshots are not included yet. Suggested alpha screenshots before publishing:
+### Dashboard
 
-- Dashboard and workspace list.
-- Provider settings with Codex connected.
-- Workspace terminal tab.
-- Files and Git diff tabs.
-- Preview tab with a running local app.
+![Sandpilot dashboard](docs/assets/screenshots/dashboard-desktop.png)
+
+### Mobile Navigation
+
+<p>
+  <img src="docs/assets/screenshots/dashboard-mobile.png" alt="Sandpilot mobile dashboard" width="280">
+  <img src="docs/assets/screenshots/mobile-menu.png" alt="Sandpilot mobile menu" width="280">
+</p>
+
+### Workspaces
+
+![Sandpilot workspaces](docs/assets/screenshots/workspaces-desktop.png)
+
+## Alpha Release Notes
+
+The current package version is `0.1.0-alpha.2`. This release is intended for local development, self-hosted trials, and dogfooding on infrastructure you control.
+
+Before publishing a GitHub release, review:
+
+- [Alpha release checklist](docs/alpha-release.md)
+- [Security notes](docs/security.md)
+- [Known limitations](docs/known-limitations.md)
+- [Changelog](CHANGELOG.md)
 
 ## Architecture Overview
 
