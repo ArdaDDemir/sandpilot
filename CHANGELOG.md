@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.1.0-alpha.3 - 2026-05-03
+
+Sandpilot `0.1.0-alpha.3` fixes the GitHub Actions CI setup for pnpm/Corepack and supersedes `0.1.0-alpha.2`.
+
+### Fixed
+
+- Enabled pnpm before configuring the GitHub Actions pnpm cache so CI can install dependencies on clean runners.
+
 ## 0.1.0-alpha.2 - 2026-05-03
 
 Sandpilot `0.1.0-alpha.2` is the current public alpha target for local development and self-hosted dogfooding.

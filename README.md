@@ -54,7 +54,7 @@ Current alpha capabilities include:
 
 ## Alpha Release Notes
 
-The current package version is `0.1.0-alpha.2`. This release is intended for local development, self-hosted trials, and dogfooding on infrastructure you control.
+The current package version is `0.1.0-alpha.3`. This release is intended for local development, self-hosted trials, and dogfooding on infrastructure you control.
 
 Before publishing a GitHub release, review:
 

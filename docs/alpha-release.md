@@ -1,11 +1,11 @@
 # Sandpilot Alpha Release Checklist
 
-Use this checklist before publishing `v0.1.0-alpha.2` on GitHub.
+Use this checklist before publishing `v0.1.0-alpha.3` on GitHub.
 
 ## Release Identity
 
-- Tag: `v0.1.0-alpha.2`
-- GitHub release title: `Sandpilot v0.1.0-alpha.2`
+- Tag: `v0.1.0-alpha.3`
+- GitHub release title: `Sandpilot v0.1.0-alpha.3`
 - Mark the GitHub release as a pre-release.
 - Target audience: local development, self-hosted trials, and dogfooding on infrastructure controlled by the operator.
 
@@ -33,7 +33,7 @@ pnpm smoke:workspace
 ## GitHub Release Notes Draft
 
 ```markdown
-Sandpilot `v0.1.0-alpha.2` is the current public alpha target for a self-hosted coding-agent control plane.
+Sandpilot `v0.1.0-alpha.3` is the current public alpha target for a self-hosted coding-agent control plane.
 
 This release includes:
 
@@ -64,7 +64,7 @@ Release screenshots are stored in `docs/assets/screenshots/`:
 
 ## Pre-Publish Checks
 
-- Confirm `package.json` version is `0.1.0-alpha.2`.
+- Confirm `package.json` version is `0.1.0-alpha.3`.
 - Confirm `.env.example` contains safe defaults and no secrets.
 - Confirm README screenshots render on GitHub.
 - Confirm security and known-limitation docs are linked from README.
