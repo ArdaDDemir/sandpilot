@@ -12,6 +12,8 @@ import {
   validateWorkspaceExecArgv,
   validateWorkspaceRepoUrl
 } from "@sandpilot/shared";
+import { recordAuditEvent } from "../audit-events/record.js";
+import type { AuditEventStore } from "../audit-events/types.js";
 import { createAuthMiddleware } from "../auth/routes.js";
 import {
   getSessionCookie,
@@ -24,6 +26,7 @@ import { decryptProviderCredential } from "../providers/credentials.js";
 import type { WorkspaceRecord, WorkspaceStore } from "./types.js";
 
 type WorkspaceRouteOptions = {
+  auditEventStore?: AuditEventStore;
   authSecret: string;
   isProduction: boolean;
   providerStore?: ProviderAccountStore;
@@ -322,6 +325,16 @@ export const registerWorkspaceRoutes = async (
           `Detected default branch: ${runnerResponse.defaultBranch}`
         );
       }
+      await recordAuditEvent(options.auditEventStore, request.log, {
+        action: "workspace.created",
+        metadata: {
+          repoUrl: workspace.repoUrl
+        },
+        subjectId: workspace.id,
+        subjectType: "workspace",
+        userId,
+        workspaceId: workspace.id
+      });
 
       return reply.code(201).send({
         workspace: toWorkspaceCard(updated)
@@ -418,6 +431,14 @@ export const registerWorkspaceRoutes = async (
         });
         return undefined;
       }
+      await recordAuditEvent(options.auditEventStore, request.log, {
+        action: "workspace.deleted",
+        metadata: null,
+        subjectId: workspace.id,
+        subjectType: "workspace",
+        userId,
+        workspaceId: null
+      });
 
       return {
         cleanup: runnerResponse,
@@ -484,6 +505,14 @@ export const registerWorkspaceRoutes = async (
       workspace.id,
       runnerResponse.status
     );
+    await recordAuditEvent(options.auditEventStore, request.log, {
+      action: action === "start" ? "workspace.started" : "workspace.stopped",
+      metadata: null,
+      subjectId: workspace.id,
+      subjectType: "workspace",
+      userId,
+      workspaceId: workspace.id
+    });
 
     return {
       workspace: toWorkspaceCard(updated)

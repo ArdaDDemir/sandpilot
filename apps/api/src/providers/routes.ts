@@ -9,6 +9,8 @@ import {
   type ProvidersResponse,
   type ProviderSummary
 } from "@sandpilot/shared";
+import { recordAuditEvent } from "../audit-events/record.js";
+import type { AuditEventStore } from "../audit-events/types.js";
 import { createAuthMiddleware } from "../auth/routes.js";
 import type { AuthUserStore } from "../auth/types.js";
 import { encryptProviderCredential } from "./credentials.js";
@@ -17,6 +19,7 @@ import type { ProviderAccountRecord, ProviderAccountStore } from "./types.js";
 import type { RunnerClient } from "../runner/client.js";
 
 type ProviderRouteOptions = {
+  auditEventStore?: AuditEventStore;
   authSecret: string;
   isProduction: boolean;
   providerStore: ProviderAccountStore;
@@ -285,6 +288,17 @@ export const registerProviderRoutes = async (
             storageMode: "DB_ENCRYPTED"
           }
         );
+        await recordAuditEvent(options.auditEventStore, request.log, {
+          action: "provider.connected",
+          metadata: {
+            authMode: authModeForProvider("GITHUB"),
+            provider
+          },
+          subjectId: provider,
+          subjectType: "provider",
+          userId,
+          workspaceId: null
+        });
 
         return {
           provider: toProviderSummary(provider, account)
@@ -296,6 +310,17 @@ export const registerProviderRoutes = async (
         provider,
         authModeForProvider(provider)
       );
+      await recordAuditEvent(options.auditEventStore, request.log, {
+        action: "provider.connect_started",
+        metadata: {
+          authMode: authModeForProvider(provider),
+          provider
+        },
+        subjectId: provider,
+        subjectType: "provider",
+        userId,
+        workspaceId: null
+      });
 
       if (provider === "CODEX") {
         const runnerResponse = await options.runnerClient.startCodexAuth?.({
@@ -324,6 +349,17 @@ export const registerProviderRoutes = async (
             provider,
             "CONNECTED"
           );
+          await recordAuditEvent(options.auditEventStore, request.log, {
+            action: "provider.connected",
+            metadata: {
+              authMode: authModeForProvider(provider),
+              provider
+            },
+            subjectId: provider,
+            subjectType: "provider",
+            userId,
+            workspaceId: null
+          });
 
           return {
             provider: toProviderSummary(provider, connectedAccount)
@@ -457,6 +493,16 @@ export const registerProviderRoutes = async (
       }
 
       const account = await options.providerStore.disconnect(userId, provider);
+      await recordAuditEvent(options.auditEventStore, request.log, {
+        action: "provider.disconnected",
+        metadata: {
+          provider
+        },
+        subjectId: provider,
+        subjectType: "provider",
+        userId,
+        workspaceId: null
+      });
 
       return {
         provider: toProviderSummary(provider, account)

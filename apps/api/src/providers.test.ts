@@ -1,6 +1,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createApiServer } from "./server.js";
+import type {
+  AuditEventRecord,
+  AuditEventStore,
+  CreateAuditEventInput
+} from "./audit-events/types.js";
 import { createSessionToken, sessionCookieName } from "./auth/session.js";
 import type { AuthUserRecord } from "./auth/types.js";
 import type { ProviderAccountRecord, ProviderAccountStore } from "./providers/types.js";
@@ -21,6 +26,7 @@ const config = {
 
 const createMemoryStores = () => {
   const now = new Date();
+  const auditEvents: CreateAuditEventInput[] = [];
   const users: AuthUserRecord[] = [
     {
       id: "user_1",
@@ -147,8 +153,29 @@ const createMemoryStores = () => {
       return existing;
     }
   };
+  const auditEventStore: AuditEventStore = {
+    async create(input): Promise<AuditEventRecord> {
+      auditEvents.push(input);
+
+      return {
+        id: `audit_${auditEvents.length}`,
+        userId: input.userId,
+        workspaceId: input.workspaceId ?? null,
+        action: input.action,
+        subjectType: input.subjectType,
+        subjectId: input.subjectId ?? null,
+        metadata: input.metadata ?? null,
+        createdAt: new Date()
+      };
+    },
+    async listForWorkspace() {
+      throw new Error("not used");
+    }
+  };
 
   return {
+    auditEventStore,
+    auditEvents,
     credentialDeletes,
     providerAccounts,
     providerStore,
@@ -174,6 +201,7 @@ const authCookieFor = async (userId: string) => {
 test("providers endpoints require authentication", async () => {
   const memory = createMemoryStores();
   const server = await createApiServer({
+    auditEventStore: memory.auditEventStore,
     config,
     providerStore: memory.providerStore,
     userStore: memory.userStore
@@ -234,6 +262,7 @@ test("providers list returns all provider cards with user-specific statuses", as
   });
 
   const server = await createApiServer({
+    auditEventStore: memory.auditEventStore,
     config,
     providerStore: memory.providerStore,
     userStore: memory.userStore
@@ -284,6 +313,7 @@ test("providers list reconciles a completed Codex auth job", async () => {
     }
   };
   const server = await createApiServer({
+    auditEventStore: memory.auditEventStore,
     config,
     providerStore: memory.providerStore,
     runnerClient,
@@ -517,6 +547,7 @@ test("github connect verifies and stores a token-backed credential", async () =>
       }
     )) as typeof fetch;
   const server = await createApiServer({
+    auditEventStore: memory.auditEventStore,
     config,
     providerStore: memory.providerStore,
     userStore: memory.userStore
@@ -541,6 +572,20 @@ test("github connect verifies and stores a token-backed credential", async () =>
     assert.equal(response.json().provider.displayName, "sandpilot-user");
     assert.equal(response.json().provider.hasCredential, true);
     assert.equal(memory.providerAccounts[0]?.hasCredential, true);
+    assert.deepEqual(memory.auditEvents, [
+      {
+        userId: "user_1",
+        workspaceId: null,
+        action: "provider.connected",
+        subjectType: "provider",
+        subjectId: "GITHUB",
+        metadata: {
+          authMode: "API_KEY",
+          provider: "GITHUB"
+        }
+      }
+    ]);
+    assert.equal(JSON.stringify(memory.auditEvents).includes("github_pat_test_token"), false);
   } finally {
     globalThis.fetch = originalFetch;
     await server.close();
@@ -555,6 +600,7 @@ test("github connect rejects invalid tokens without creating credentials", async
       status: 401
     })) as typeof fetch;
   const server = await createApiServer({
+    auditEventStore: memory.auditEventStore,
     config,
     providerStore: memory.providerStore,
     userStore: memory.userStore
@@ -690,6 +736,7 @@ test("disconnect sets status to disconnected and removes an existing credential"
   });
 
   const server = await createApiServer({
+    auditEventStore: memory.auditEventStore,
     config,
     providerStore: memory.providerStore,
     userStore: memory.userStore
@@ -706,6 +753,18 @@ test("disconnect sets status to disconnected and removes an existing credential"
   assert.equal(response.statusCode, 200);
   assert.equal(response.json().provider.status, "DISCONNECTED");
   assert.deepEqual(memory.credentialDeletes, ["provider_1"]);
+  assert.deepEqual(memory.auditEvents, [
+    {
+      userId: "user_1",
+      workspaceId: null,
+      action: "provider.disconnected",
+      subjectType: "provider",
+      subjectId: "GITHUB",
+      metadata: {
+        provider: "GITHUB"
+      }
+    }
+  ]);
 
   await server.close();
 });

@@ -1,6 +1,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createApiServer } from "./server.js";
+import type {
+  AuditEventRecord,
+  AuditEventStore,
+  CreateAuditEventInput
+} from "./audit-events/types.js";
 import { createSessionToken, sessionCookieName } from "./auth/session.js";
 import type { AuthUserRecord } from "./auth/types.js";
 import type { PreviewPortRecord, PreviewPortStore } from "./preview-ports/types.js";
@@ -29,6 +34,7 @@ const authCookieFor = async (userId: string) => {
 };
 
 const createMemory = () => {
+  const auditEvents: CreateAuditEventInput[] = [];
   const users: AuthUserRecord[] = [
     {
       id: "user_1",
@@ -159,8 +165,29 @@ const createMemory = () => {
       return previewPorts.filter((port) => port.workspaceId === workspaceId);
     }
   };
+  const auditEventStore: AuditEventStore = {
+    async create(input): Promise<AuditEventRecord> {
+      auditEvents.push(input);
+
+      return {
+        id: `audit_${auditEvents.length}`,
+        userId: input.userId,
+        workspaceId: input.workspaceId ?? null,
+        action: input.action,
+        subjectType: input.subjectType,
+        subjectId: input.subjectId ?? null,
+        metadata: input.metadata ?? null,
+        createdAt: now()
+      };
+    },
+    async listForWorkspace() {
+      throw new Error("not used");
+    }
+  };
 
   return {
+    auditEventStore,
+    auditEvents,
     previewPortStore,
     previewPorts,
     userStore: {
@@ -196,6 +223,7 @@ const runnerClient: RunnerClient = {
 test("preview port routes require authentication", async () => {
   const memory = createMemory();
   const server = await createApiServer({
+    auditEventStore: memory.auditEventStore,
     config,
     previewPortStore: memory.previewPortStore,
     runnerClient,
@@ -242,6 +270,7 @@ test("preview port routes are scoped to workspace owner", async () => {
 test("authenticated users can create, list, and remove preview ports", async () => {
   const memory = createMemory();
   const server = await createApiServer({
+    auditEventStore: memory.auditEventStore,
     config,
     previewPortStore: memory.previewPortStore,
     runnerClient,
@@ -280,6 +309,28 @@ test("authenticated users can create, list, and remove preview ports", async () 
   });
   assert.equal(remove.statusCode, 204);
   assert.equal(memory.previewPorts.length, 0);
+  assert.deepEqual(memory.auditEvents, [
+    {
+      userId: "user_1",
+      workspaceId: "workspace_1",
+      action: "workspace.preview_exposed",
+      subjectType: "preview_port",
+      subjectId: "preview_1",
+      metadata: {
+        internalPort: 3000
+      }
+    },
+    {
+      userId: "user_1",
+      workspaceId: "workspace_1",
+      action: "workspace.preview_removed",
+      subjectType: "preview_port",
+      subjectId: "preview_1",
+      metadata: {
+        internalPort: 3000
+      }
+    }
+  ]);
 
   await server.close();
 });

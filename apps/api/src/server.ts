@@ -36,8 +36,17 @@ export type CreateApiServerOptions = {
 
 const createDefaultAuditEventStore = (): AuditEventStore => {
   return {
-    async create() {
-      throw new Error("Audit event store is not configured");
+    async create(input) {
+      return {
+        id: "audit_event_store_unconfigured",
+        userId: input.userId,
+        workspaceId: input.workspaceId ?? null,
+        action: input.action,
+        subjectType: input.subjectType,
+        subjectId: input.subjectId ?? null,
+        metadata: input.metadata ?? null,
+        createdAt: new Date()
+      };
     },
     async listForWorkspace() {
       throw new Error("Audit event store is not configured");
@@ -174,6 +183,7 @@ export const createApiServer = async ({
   });
 
   await registerProviderRoutes(server, {
+    auditEventStore,
     authSecret: config.authSecret,
     isProduction: process.env.NODE_ENV === "production",
     providerStore,
@@ -191,6 +201,7 @@ export const createApiServer = async ({
   });
 
   await registerWorkspaceRoutes(server, {
+    auditEventStore,
     authSecret: config.authSecret,
     isProduction: process.env.NODE_ENV === "production",
     providerStore,
@@ -238,6 +249,7 @@ export const createApiServer = async ({
   });
 
   await registerPreviewPortRoutes(server, {
+    auditEventStore,
     authSecret: config.authSecret,
     config,
     isProduction: process.env.NODE_ENV === "production",
