@@ -8,6 +8,7 @@ Sandpilot `0.1.0-alpha.3` fixes the GitHub Actions CI setup for pnpm/Corepack an
 
 - Enabled pnpm before configuring the GitHub Actions pnpm cache so CI can install dependencies on clean runners.
 - Declared the shared package's URL type environment explicitly for clean Linux typechecks.
+- Added the runner's Docker client type dependency explicitly for clean installs.
 
 ## 0.1.0-alpha.2 - 2026-05-03
 
