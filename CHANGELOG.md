@@ -1,5 +1,31 @@
 # Changelog
 
+## 0.1.0-alpha.4 - 2026-05-03
+
+Sandpilot `0.1.0-alpha.4` adds the stable dogfood loop, safer alpha operation
+defaults, and a first workspace audit trail.
+
+### Added
+
+- Core dogfood loop panel on workspace detail pages for the run, edit, review,
+  preview, and cleanup flow.
+- Backend audit events for provider, workspace, file, Git, and preview actions.
+- Workspace Activity tab for recent audit events with safe metadata rendering.
+- Release documentation for the `v0.1.0-alpha.4` pre-release.
+
+### Security
+
+- Runner defaults and docs now emphasize keeping the runner private by default.
+- Audit event metadata intentionally avoids token contents, file contents,
+  diffs, terminal output, auth headers, and commit-message contents.
+
+### Known Limitations
+
+- Docker-backed workspace smoke testing still requires a host with Docker
+  running and the workspace image available.
+- The audit trail is workspace-scoped; organization-wide feeds, retention,
+  export, and approval workflows remain future work.
+
 ## 0.1.0-alpha.3 - 2026-05-03
 
 Sandpilot `0.1.0-alpha.3` fixes the GitHub Actions CI setup for pnpm/Corepack and supersedes `0.1.0-alpha.2`.
@@ -12,7 +38,7 @@ Sandpilot `0.1.0-alpha.3` fixes the GitHub Actions CI setup for pnpm/Corepack an
 
 ## 0.1.0-alpha.2 - 2026-05-03
 
-Sandpilot `0.1.0-alpha.2` is the current public alpha target for local development and self-hosted dogfooding.
+Sandpilot `0.1.0-alpha.2` was the first broad public alpha target for local development and self-hosted dogfooding.
 
 ### Added
 

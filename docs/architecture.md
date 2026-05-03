@@ -73,6 +73,8 @@ The current alpha includes:
 - Workspace file list, read, and write operations under `/workspace`.
 - Git status, diff, stage, unstage, commit, and push operations.
 - Manual preview-port exposure through an authenticated API proxy.
+- Workspace audit events and an Activity tab for recent provider, workspace,
+  file, Git, and preview actions.
 - Local diagnostics and smoke-test scripts.
 
 Claude Code and OpenCode provider cards are placeholders until their dedicated
@@ -103,5 +105,5 @@ the product surface:
   provider secrets, and database state.
 - Improve production deployment notes for keeping the runner private behind the
   API.
-- Add audit-oriented records for important workspace, provider, Git, and
-  preview actions before supporting team or RBAC workflows.
+- Expand audit-oriented records into retention, export, and organization-wide
+  review workflows before supporting team or RBAC workflows.

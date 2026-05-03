@@ -41,12 +41,13 @@ cleanup automation, and no production observability stack. Operators are
 responsible for monitoring Postgres, Docker volumes, workspace containers,
 workspace images, preview usage, and provider secret directories.
 
-## No Audit Log
+## Audit Log Is Workspace-Scoped
 
-Sandpilot stores terminal events for workspace and agent-session streams, but it
-does not yet provide an operator-facing audit log for every provider auth
-change, workspace lifecycle action, file edit, Git operation, preview exposure,
-or administrative decision.
+Sandpilot now records workspace-scoped audit events for key provider,
+workspace, file, Git, and preview actions and shows them in the workspace
+Activity tab. The alpha does not yet provide organization-wide audit feeds,
+retention controls, export tooling, approval workflows, or byte-level terminal
+audit records.
 
 ## Provider Coverage Is Incomplete
 

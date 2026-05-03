@@ -36,6 +36,12 @@ Workspace Git status, selected diffs, stage, unstage, commit, and push flows.
 Manual internal port exposure, authenticated local preview proxying, and
 production-domain URL generation hooks.
 
+### Phase 7: Core Dogfood And Audit Trail
+
+Workspace detail guidance for the run, edit, review, preview, and cleanup loop,
+plus backend audit events and a workspace Activity tab for provider, workspace,
+file, Git, and preview actions.
+
 ## Current Phase: Alpha Hardening
 
 Make the local/self-hosted alpha easier to trust and operate:
@@ -44,7 +50,8 @@ Make the local/self-hosted alpha easier to trust and operate:
 - Keep architecture, security, installation, preview, and limitation docs in
   sync with the implemented system.
 - Strengthen smoke-test coverage for the full dogfood loop: provider auth,
-  workspace creation, terminal, files, Git, preview, and cleanup.
+  workspace creation, terminal, files, Git, preview, activity review, and
+  cleanup.
 - Document backup, restore, cleanup, and disk-usage expectations.
 - Clarify deployment guidance for TLS, private runner access, firewalling, and
   preview domains.
@@ -54,7 +61,7 @@ Make the local/self-hosted alpha easier to trust and operate:
 These are intentionally deferred until the single-operator alpha is dependable:
 
 - Team and organization model.
-- RBAC and audit review workflows.
+- RBAC, audit review workflows, and organization-wide audit feeds.
 - Workspace quotas and cost controls.
 - Kubernetes or multi-host scheduling.
 - OAuth, SSH key management, and additional provider-specific auth flows.

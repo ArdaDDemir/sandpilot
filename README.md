@@ -25,6 +25,8 @@ Current alpha capabilities include:
 - File browser and basic text editor.
 - Git status, diff, stage, unstage, commit, and push.
 - Manual preview port exposure.
+- Workspace Activity tab backed by audit events for workspace, file, Git,
+  preview, and provider actions.
 - Local diagnostics and smoke-test scripts.
 
 ## Features
@@ -54,7 +56,7 @@ Current alpha capabilities include:
 
 ## Alpha Release Notes
 
-The current package version is `0.1.0-alpha.3`. This release is intended for local development, self-hosted trials, and dogfooding on infrastructure you control.
+The current package version is `0.1.0-alpha.4`. This release is intended for local development, self-hosted trials, and dogfooding on infrastructure you control.
 
 Before publishing a GitHub release, review:
 

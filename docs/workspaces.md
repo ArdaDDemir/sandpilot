@@ -184,6 +184,25 @@ Local preview URLs use the API path proxy:
 
 For production, configure `PREVIEW_BASE_DOMAIN` and put a wildcard-capable reverse proxy such as Caddy in front of Sandpilot. See `docs/preview.md`.
 
+## Activity And Audit Events
+
+The workspace detail page includes an Activity tab. The browser calls:
+
+```text
+GET /workspaces/:id/audit-events
+```
+
+The API verifies the user session and workspace ownership before returning
+recent audit events newest-first. The alpha records events for key provider,
+workspace lifecycle, file save, Git mutation, and preview exposure/removal
+actions.
+
+Audit metadata is intentionally narrow. Sandpilot should not store token
+contents, file contents, diffs, terminal output, auth headers, or commit-message
+contents in audit events. The Activity tab also renders only a small allowlist
+of metadata fields such as path, size, port, provider, branch, remote, and
+counts.
+
 ## Codex Agent Sessions
 
 The workspace detail page has an Agent tab. Starting a Codex session calls the API, which verifies:

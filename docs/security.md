@@ -72,13 +72,22 @@ Sandpilot validates workspace ownership before file, terminal, Git, and preview 
 
 Even with those checks, a user with workspace access can run arbitrary code inside their workspace. Treat workspace access as equivalent to shell access inside that container.
 
+## Audit Event Hygiene
+
+Workspace Activity is backed by audit events for important provider, workspace,
+file, Git, and preview actions. Audit metadata is intentionally narrow: token
+contents, file contents, diffs, terminal output, auth headers, and commit-message
+contents should not be stored or displayed. The Activity UI also filters
+metadata to a small allowlist before rendering it.
+
 ## Alpha Limitations
 
 Current alpha limitations include:
 
 - No team/RBAC model.
 - No production-grade sandboxing.
-- No audit log for every terminal byte or file edit.
+- No organization-wide audit feed, retention policy, export tooling, or
+  byte-level terminal audit log.
 - Limited preview auth options.
 - No Kubernetes isolation.
 - No hardened multi-tenant scheduler.
