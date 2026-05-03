@@ -3,6 +3,10 @@ import { Prisma, prisma } from "@sandpilot/db";
 import net from "node:net";
 import { createApiServer } from "./server.js";
 import type {
+  AuditEventRecord,
+  AuditEventStore
+} from "./audit-events/types.js";
+import type {
   AgentSessionRecord,
   AgentSessionStore
 } from "./agent-sessions/types.js";
@@ -495,6 +499,59 @@ const workspaceStore: WorkspaceStore = {
   }
 };
 
+const toAuditEventRecord = (
+  event: Awaited<ReturnType<typeof prisma.auditEvent.findFirst>>
+): AuditEventRecord => {
+  if (!event) {
+    throw new Error("Audit event was not found");
+  }
+
+  return {
+    id: event.id,
+    userId: event.userId,
+    workspaceId: event.workspaceId,
+    action: event.action,
+    subjectType: event.subjectType,
+    subjectId: event.subjectId,
+    metadata: event.metadata as Record<string, unknown> | null,
+    createdAt: event.createdAt
+  };
+};
+
+const auditEventStore: AuditEventStore = {
+  async create(input): Promise<AuditEventRecord> {
+    const event = await prisma.auditEvent.create({
+      data: {
+        action: input.action,
+        metadata:
+          input.metadata === undefined
+            ? undefined
+            : (input.metadata as Prisma.InputJsonValue),
+        subjectId: input.subjectId ?? null,
+        subjectType: input.subjectType,
+        userId: input.userId,
+        workspaceId: input.workspaceId ?? null
+      }
+    });
+
+    return toAuditEventRecord(event);
+  },
+  async listForWorkspace(userId, workspaceId, limit): Promise<AuditEventRecord[]> {
+    const events = await prisma.auditEvent.findMany({
+      orderBy: {
+        createdAt: "desc"
+      },
+      take: limit,
+      where: {
+        userId,
+        workspaceId
+      }
+    });
+
+    return events.map(toAuditEventRecord);
+  }
+};
+
 const toAgentSessionRecord = (
   session: Awaited<ReturnType<typeof prisma.agentSession.findFirst>>
 ): AgentSessionRecord => {
@@ -717,6 +774,7 @@ const previewPortStore: PreviewPortStore = {
 };
 
 const server = await createApiServer({
+  auditEventStore,
   agentSessionStore,
   config,
   diagnosticChecks: {

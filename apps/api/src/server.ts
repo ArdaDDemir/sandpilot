@@ -4,6 +4,8 @@ import websocket from "@fastify/websocket";
 import Fastify from "fastify";
 import type { RuntimeConfig } from "@sandpilot/config";
 import type { HealthResponse } from "@sandpilot/shared";
+import { registerAuditEventRoutes } from "./audit-events/routes.js";
+import type { AuditEventStore } from "./audit-events/types.js";
 import { registerAgentSessionRoutes } from "./agent-sessions/routes.js";
 import type { AgentSessionStore } from "./agent-sessions/types.js";
 import { registerAuthRoutes } from "./auth/routes.js";
@@ -21,6 +23,7 @@ import { registerWorkspaceFileRoutes } from "./workspace-files/routes.js";
 import { registerWorkspaceGitRoutes } from "./workspace-git/routes.js";
 
 export type CreateApiServerOptions = {
+  auditEventStore?: AuditEventStore;
   agentSessionStore?: AgentSessionStore;
   config: RuntimeConfig;
   diagnosticChecks?: ApiDiagnosticChecks;
@@ -29,6 +32,26 @@ export type CreateApiServerOptions = {
   runnerClient?: RunnerClient;
   userStore: AuthUserStore;
   workspaceStore?: WorkspaceStore;
+};
+
+const createDefaultAuditEventStore = (): AuditEventStore => {
+  return {
+    async create(input) {
+      return {
+        id: "audit_event_store_unconfigured",
+        userId: input.userId,
+        workspaceId: input.workspaceId ?? null,
+        action: input.action,
+        subjectType: input.subjectType,
+        subjectId: input.subjectId ?? null,
+        metadata: input.metadata ?? null,
+        createdAt: new Date()
+      };
+    },
+    async listForWorkspace() {
+      throw new Error("Audit event store is not configured");
+    }
+  };
 };
 
 const createDefaultProviderStore = (): ProviderAccountStore => {
@@ -121,6 +144,7 @@ const createDefaultPreviewPortStore = (): PreviewPortStore => {
 };
 
 export const createApiServer = async ({
+  auditEventStore = createDefaultAuditEventStore(),
   agentSessionStore = createDefaultAgentSessionStore(),
   config,
   diagnosticChecks,
@@ -159,6 +183,7 @@ export const createApiServer = async ({
   });
 
   await registerProviderRoutes(server, {
+    auditEventStore,
     authSecret: config.authSecret,
     isProduction: process.env.NODE_ENV === "production",
     providerStore,
@@ -176,11 +201,20 @@ export const createApiServer = async ({
   });
 
   await registerWorkspaceRoutes(server, {
+    auditEventStore,
     authSecret: config.authSecret,
     isProduction: process.env.NODE_ENV === "production",
     providerStore,
     runnerClient,
     runnerUrl: config.runnerUrl,
+    userStore,
+    workspaceStore
+  });
+
+  await registerAuditEventRoutes(server, {
+    auditEventStore,
+    authSecret: config.authSecret,
+    isProduction: process.env.NODE_ENV === "production",
     userStore,
     workspaceStore
   });
@@ -197,6 +231,7 @@ export const createApiServer = async ({
   });
 
   await registerWorkspaceFileRoutes(server, {
+    auditEventStore,
     authSecret: config.authSecret,
     isProduction: process.env.NODE_ENV === "production",
     runnerClient,
@@ -205,6 +240,7 @@ export const createApiServer = async ({
   });
 
   await registerWorkspaceGitRoutes(server, {
+    auditEventStore,
     authSecret: config.authSecret,
     isProduction: process.env.NODE_ENV === "production",
     runnerClient,
@@ -213,6 +249,7 @@ export const createApiServer = async ({
   });
 
   await registerPreviewPortRoutes(server, {
+    auditEventStore,
     authSecret: config.authSecret,
     config,
     isProduction: process.env.NODE_ENV === "production",

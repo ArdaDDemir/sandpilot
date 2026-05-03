@@ -6,6 +6,8 @@ import type {
   PreviewPortsResponse
 } from "@sandpilot/shared";
 import { validatePreviewInternalPort } from "@sandpilot/shared";
+import { recordAuditEvent } from "../audit-events/record.js";
+import type { AuditEventStore } from "../audit-events/types.js";
 import { createAuthMiddleware } from "../auth/routes.js";
 import { getSessionCookie, verifySessionToken } from "../auth/session.js";
 import type { AuthUserStore } from "../auth/types.js";
@@ -14,6 +16,7 @@ import type { WorkspaceStore } from "../workspaces/types.js";
 import type { PreviewPortRecord, PreviewPortStore } from "./types.js";
 
 type PreviewPortRouteOptions = {
+  auditEventStore?: AuditEventStore;
   authSecret: string;
   config: RuntimeConfig;
   isProduction: boolean;
@@ -303,6 +306,16 @@ export const registerPreviewPortRoutes = async (
               workspaceId: workspace.id
             })
           : previewPort;
+      await recordAuditEvent(options.auditEventStore, request.log, {
+        action: "workspace.preview_exposed",
+        metadata: {
+          internalPort: updatedPreviewPort.internalPort
+        },
+        subjectId: updatedPreviewPort.id,
+        subjectType: "preview_port",
+        userId: workspace.userId,
+        workspaceId: workspace.id
+      });
 
       return reply.code(201).send({
         previewPort: toPreviewPortCard(updatedPreviewPort, options.config)
@@ -333,6 +346,16 @@ export const registerPreviewPortRoutes = async (
         });
         return;
       }
+      await recordAuditEvent(options.auditEventStore, request.log, {
+        action: "workspace.preview_removed",
+        metadata: {
+          internalPort: deleted.internalPort
+        },
+        subjectId: deleted.id,
+        subjectType: "preview_port",
+        userId: workspace.userId,
+        workspaceId: workspace.id
+      });
 
       reply.code(204).send();
     }

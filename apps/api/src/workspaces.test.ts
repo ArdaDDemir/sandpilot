@@ -2,6 +2,11 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import WebSocket from "ws";
 import { createApiServer } from "./server.js";
+import type {
+  AuditEventRecord,
+  AuditEventStore,
+  CreateAuditEventInput
+} from "./audit-events/types.js";
 import { createSessionToken, sessionCookieName } from "./auth/session.js";
 import type { AuthUserRecord } from "./auth/types.js";
 import { encryptProviderCredential } from "./providers/credentials.js";
@@ -24,6 +29,7 @@ const config = {
 
 const createMemoryStores = () => {
   const now = new Date();
+  const auditEvents: CreateAuditEventInput[] = [];
   const users: AuthUserRecord[] = [
     {
       id: "user_1",
@@ -117,8 +123,29 @@ const createMemoryStores = () => {
       return workspace;
     }
   };
+  const auditEventStore: AuditEventStore = {
+    async create(input): Promise<AuditEventRecord> {
+      auditEvents.push(input);
+
+      return {
+        id: `audit_${auditEvents.length}`,
+        userId: input.userId,
+        workspaceId: input.workspaceId ?? null,
+        action: input.action,
+        subjectType: input.subjectType,
+        subjectId: input.subjectId ?? null,
+        metadata: input.metadata ?? null,
+        createdAt: new Date()
+      };
+    },
+    async listForWorkspace() {
+      throw new Error("not used");
+    }
+  };
 
   return {
+    auditEventStore,
+    auditEvents,
     workspaceStore,
     systemEvents,
     workspaces,
@@ -182,6 +209,7 @@ const runnerClient: RunnerClient = {
 test("workspace endpoints require authentication", async () => {
   const memory = createMemoryStores();
   const server = await createApiServer({
+    auditEventStore: memory.auditEventStore,
     config,
     runnerClient,
     userStore: memory.userStore,
@@ -202,6 +230,7 @@ test("workspace endpoints require authentication", async () => {
 test("authenticated users can create and list their own workspaces", async () => {
   const memory = createMemoryStores();
   const server = await createApiServer({
+    auditEventStore: memory.auditEventStore,
     config,
     runnerClient,
     userStore: memory.userStore,
@@ -238,6 +267,18 @@ test("authenticated users can create and list their own workspaces", async () =>
     {
       data: "Detected default branch: main",
       workspaceId: "workspace_1"
+    }
+  ]);
+  assert.deepEqual(memory.auditEvents, [
+    {
+      userId: "user_1",
+      workspaceId: "workspace_1",
+      action: "workspace.created",
+      subjectType: "workspace",
+      subjectId: "workspace_1",
+      metadata: {
+        repoUrl: "https://github.com/example/sandpilot.git"
+      }
     }
   ]);
 
@@ -288,6 +329,7 @@ test("workspace creation passes connected GitHub credentials for GitHub HTTPS cl
     }
   };
   const server = await createApiServer({
+    auditEventStore: memory.auditEventStore,
     config,
     providerStore: credentialProviderStore,
     runnerClient: capturingRunnerClient,
@@ -333,6 +375,7 @@ test("workspace access is scoped to the current user", async () => {
     updatedAt: new Date()
   });
   const server = await createApiServer({
+    auditEventStore: memory.auditEventStore,
     config,
     runnerClient,
     userStore: memory.userStore,
@@ -390,6 +433,7 @@ test("authenticated users can delete their own workspace and remove it from the 
     }
   };
   const server = await createApiServer({
+    auditEventStore: memory.auditEventStore,
     config,
     runnerClient: deleteRunnerClient,
     userStore: memory.userStore,
@@ -418,6 +462,16 @@ test("authenticated users can delete their own workspace and remove it from the 
     workspaceId: "workspace_1"
   });
   assert.equal(memory.workspaces.length, 0);
+  assert.deepEqual(memory.auditEvents, [
+    {
+      userId: "user_1",
+      workspaceId: null,
+      action: "workspace.deleted",
+      subjectType: "workspace",
+      subjectId: "workspace_1",
+      metadata: null
+    }
+  ]);
 
   await server.close();
 });
@@ -437,6 +491,7 @@ test("workspace delete returns typed cleanup errors and keeps the database row",
     updatedAt: new Date()
   });
   const server = await createApiServer({
+    auditEventStore: memory.auditEventStore,
     config,
     runnerClient: {
       ...runnerClient,
@@ -471,6 +526,7 @@ test("workspace delete returns typed cleanup errors and keeps the database row",
 test("workspace delete is allowed by CORS preflight", async () => {
   const memory = createMemoryStores();
   const server = await createApiServer({
+    auditEventStore: memory.auditEventStore,
     config,
     runnerClient,
     userStore: memory.userStore,
@@ -506,6 +562,7 @@ test("workspace creation rejects dangerous repository URLs before calling runner
     }
   };
   const server = await createApiServer({
+    auditEventStore: memory.auditEventStore,
     config,
     runnerClient: rejectingRunnerClient,
     userStore: memory.userStore,
@@ -547,6 +604,7 @@ test("workspace start and stop persist status changes", async () => {
     updatedAt: new Date()
   });
   const server = await createApiServer({
+    auditEventStore: memory.auditEventStore,
     config,
     runnerClient,
     userStore: memory.userStore,
@@ -574,6 +632,24 @@ test("workspace start and stop persist status changes", async () => {
 
   assert.equal(stopResponse.statusCode, 200);
   assert.equal(stopResponse.json().workspace.status, "STOPPED");
+  assert.deepEqual(memory.auditEvents, [
+    {
+      userId: "user_1",
+      workspaceId: "workspace_1",
+      action: "workspace.started",
+      subjectType: "workspace",
+      subjectId: "workspace_1",
+      metadata: null
+    },
+    {
+      userId: "user_1",
+      workspaceId: "workspace_1",
+      action: "workspace.stopped",
+      subjectType: "workspace",
+      subjectId: "workspace_1",
+      metadata: null
+    }
+  ]);
 
   await server.close();
 });

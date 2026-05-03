@@ -1,6 +1,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createApiServer } from "./server.js";
+import type {
+  AuditEventRecord,
+  AuditEventStore,
+  CreateAuditEventInput
+} from "./audit-events/types.js";
 import { createSessionToken, sessionCookieName } from "./auth/session.js";
 import type { AuthUserRecord } from "./auth/types.js";
 import type { RunnerClient } from "./runner/client.js";
@@ -27,6 +32,7 @@ const authCookieFor = async (userId: string) => {
 };
 
 const createMemory = () => {
+  const auditEvents: CreateAuditEventInput[] = [];
   const users: AuthUserRecord[] = [
     {
       id: "user_1",
@@ -99,8 +105,29 @@ const createMemory = () => {
       throw new Error("not used");
     }
   };
+  const auditEventStore: AuditEventStore = {
+    async create(input): Promise<AuditEventRecord> {
+      auditEvents.push(input);
+
+      return {
+        id: `audit_${auditEvents.length}`,
+        userId: input.userId,
+        workspaceId: input.workspaceId ?? null,
+        action: input.action,
+        subjectType: input.subjectType,
+        subjectId: input.subjectId ?? null,
+        metadata: input.metadata ?? null,
+        createdAt: now()
+      };
+    },
+    async listForWorkspace() {
+      throw new Error("not used");
+    }
+  };
 
   return {
+    auditEventStore,
+    auditEvents,
     userStore: {
       async createUser(): Promise<AuthUserRecord> {
         throw new Error("not used");
@@ -191,6 +218,7 @@ const runnerClient: RunnerClient = {
 test("workspace git routes require authentication", async () => {
   const memory = createMemory();
   const server = await createApiServer({
+    auditEventStore: memory.auditEventStore,
     config,
     runnerClient,
     userStore: memory.userStore,
@@ -220,6 +248,7 @@ test("workspace git routes require authentication", async () => {
 test("workspace git write routes proxy stage, unstage, commit, and push", async () => {
   const memory = createMemory();
   const server = await createApiServer({
+    auditEventStore: memory.auditEventStore,
     config,
     runnerClient,
     userStore: memory.userStore,
@@ -260,6 +289,20 @@ test("workspace git write routes proxy stage, unstage, commit, and push", async 
   });
   assert.equal(commit.statusCode, 200);
   assert.match(commit.json().stdout, /initial/);
+  assert.deepEqual(
+    memory.auditEvents.find((event) => event.action === "workspace.git_committed"),
+    {
+      userId: "user_1",
+      workspaceId: "workspace_1",
+      action: "workspace.git_committed",
+      subjectType: "workspace_git",
+      subjectId: "workspace_1",
+      metadata: {
+        messageLength: 7
+      }
+    }
+  );
+  assert.equal(JSON.stringify(memory.auditEvents).includes("initial"), false);
 
   const push = await server.inject({
     method: "POST",
