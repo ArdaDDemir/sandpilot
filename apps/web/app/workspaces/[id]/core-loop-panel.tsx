@@ -9,7 +9,7 @@ import {
 export type { CoreLoopTab };
 
 type CoreLoopPanelProps = {
-  activeTab: CoreLoopTab | "Agent";
+  activeTab: CoreLoopTab | "Agent" | "Activity";
   onSelectTab: (tab: CoreLoopTab) => void;
   workspace: WorkspaceCard;
 };

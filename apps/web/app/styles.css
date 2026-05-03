@@ -1173,6 +1173,13 @@ a:focus-visible {
   margin-top: 18px;
 }
 
+.activity-panel {
+  display: grid;
+  gap: 14px;
+  margin-top: 18px;
+  padding: 16px;
+}
+
 .files-sidebar,
 .file-editor-panel,
 .git-sidebar,
@@ -1191,6 +1198,89 @@ a:focus-visible {
   gap: 6px;
   max-height: 560px;
   overflow: auto;
+}
+
+.activity-list {
+  display: grid;
+  gap: 10px;
+}
+
+.activity-event {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface-soft);
+  padding: 12px;
+}
+
+.activity-event-main {
+  display: grid;
+  grid-template-columns: 14px minmax(0, 1fr);
+  gap: 10px;
+  min-width: 0;
+}
+
+.activity-dot {
+  width: 10px;
+  height: 10px;
+  margin-top: 5px;
+  border-radius: 50%;
+  background: var(--blue);
+  box-shadow: 0 0 0 4px #dbeafe;
+}
+
+.activity-event h3 {
+  color: var(--ink);
+  font-size: 0.96rem;
+  line-height: 1.25;
+  margin: 0;
+}
+
+.activity-event p,
+.activity-event time {
+  color: var(--muted);
+  font-size: 0.82rem;
+  line-height: 1.4;
+  margin: 4px 0 0;
+}
+
+.activity-event time {
+  margin: 0;
+  white-space: nowrap;
+}
+
+.activity-metadata {
+  display: flex;
+  grid-column: 1 / -1;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0 0 0 24px;
+}
+
+.activity-metadata div {
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface);
+  padding: 7px 9px;
+}
+
+.activity-metadata dt {
+  color: var(--subtle);
+  font-size: 0.7rem;
+  font-weight: 820;
+  text-transform: uppercase;
+}
+
+.activity-metadata dd {
+  max-width: min(520px, 78vw);
+  overflow-wrap: anywhere;
+  color: var(--ink);
+  font-size: 0.82rem;
+  font-weight: 720;
+  margin: 3px 0 0;
 }
 
 .file-row,
@@ -1611,6 +1701,7 @@ a:focus-visible {
   }
 
   .terminal-panel,
+  .activity-panel,
   .files-sidebar,
   .file-editor-panel,
   .git-sidebar,
@@ -1670,6 +1761,19 @@ a:focus-visible {
 
   .tab-button {
     flex: 0 0 auto;
+  }
+
+  .activity-event {
+    grid-template-columns: 1fr;
+  }
+
+  .activity-event time {
+    margin-left: 24px;
+    white-space: normal;
+  }
+
+  .activity-metadata {
+    margin-left: 24px;
   }
 
   .preview-actions {

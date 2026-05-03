@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import type { WorkspaceCard } from "@sandpilot/shared";
+import { ActivityPanel } from "./activity-panel";
 import { AgentPanel } from "./agent-panel";
 import { CoreLoopPanel, type CoreLoopTab } from "./core-loop-panel";
 import { FilesPanel } from "./files-panel";
@@ -13,7 +14,7 @@ type WorkspaceTabsProps = {
   workspace: WorkspaceCard;
 };
 
-const tabs = ["Terminal", "Agent", "Files", "Git", "Preview"] as const;
+const tabs = ["Terminal", "Agent", "Files", "Git", "Preview", "Activity"] as const;
 type WorkspaceTab = (typeof tabs)[number];
 
 export function WorkspaceTabs({ workspace }: WorkspaceTabsProps) {
@@ -63,6 +64,7 @@ export function WorkspaceTabs({ workspace }: WorkspaceTabsProps) {
       {activeTab === "Preview" ? (
         <PreviewPanel workspaceId={workspace.id} />
       ) : null}
+      {activeTab === "Activity" ? <ActivityPanel workspaceId={workspace.id} /> : null}
     </section>
   );
 }
