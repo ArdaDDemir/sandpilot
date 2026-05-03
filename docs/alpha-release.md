@@ -54,6 +54,7 @@ Read before running:
 
 - README.md
 - docs/security.md
+- docs/operations.md
 - docs/known-limitations.md
 - docs/install-ubuntu.md
 ```
