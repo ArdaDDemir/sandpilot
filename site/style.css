@@ -1,0 +1,729 @@
+/* The colours and the typeface of the dashboard, see apps/web/app/styles.css. */
+@font-face {
+  font-family: "B612";
+  font-weight: 400;
+  font-display: swap;
+  src: url("fonts/b612-latin-400-normal.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "B612";
+  font-weight: 700;
+  font-display: swap;
+  src: url("fonts/b612-latin-700-normal.woff2") format("woff2");
+}
+
+:root {
+  color-scheme: light dark;
+  --ground: #e8ecf1;
+  --panel: #ffffff;
+  --ink: #15233b;
+  --muted: #55647b;
+  --line: #c9d2dd;
+  --blue: #1b4f91;
+  --blue-strong: #143d72;
+  --on-blue: #ffffff;
+  --magenta: #a61e5e;
+  --green: #1a7044;
+  --amber: #8a5200;
+  --terminal: #0e1724;
+  --deck: #14294a;
+  --frame: #14294a;
+  --on-deck: #ffffff;
+  --on-deck-muted: #b9c9e0;
+  --on-deck-magenta: #f39ac2;
+  --lowland: #dce8da;
+  --upland: rgb(190 150 84 / 0.17);
+  --contour: rgb(122 92 44 / 0.5);
+  --gutter: max(1.25rem, (100vw - 76rem) / 2);
+  font-family: "B612", "Segoe UI", system-ui, sans-serif;
+  font-size: 106.25%;
+  line-height: 1.6;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --ground: #121b29;
+    --panel: #1a2536;
+    --ink: #e3eaf3;
+    --muted: #9fafc4;
+    --line: #34445c;
+    --blue: #86b5ec;
+    --blue-strong: #a9cbf3;
+    --on-blue: #0e1a2c;
+    --magenta: #ee7db0;
+    --green: #6bcb9b;
+    --amber: #e6b25a;
+    --deck: #0b1422;
+    --frame: #34445c;
+    --lowland: #16263a;
+    --upland: rgb(134 181 236 / 0.07);
+    --contour: rgb(134 181 236 / 0.34);
+  }
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html {
+  scroll-padding-top: 1.5rem;
+}
+
+body {
+  margin: 0;
+  background: var(--ground);
+  color: var(--ink);
+}
+
+h1,
+h2,
+h3,
+p,
+ol,
+dl,
+dd,
+pre {
+  margin: 0;
+  padding: 0;
+}
+
+ol {
+  list-style: none;
+}
+
+h1,
+h2,
+h3 {
+  line-height: 1.15;
+  text-wrap: balance;
+}
+
+h2 {
+  font-size: clamp(1.6rem, 1.2rem + 1.6vw, 2.3rem);
+}
+
+h3 {
+  font-size: 1.15rem;
+}
+
+p {
+  max-width: 62ch;
+}
+
+a {
+  color: var(--blue);
+  text-underline-offset: 0.2em;
+}
+
+a:hover {
+  color: var(--blue-strong);
+}
+
+:focus-visible {
+  outline: 3px solid var(--magenta);
+  outline-offset: 3px;
+}
+
+.skip {
+  position: absolute;
+  z-index: 2;
+  padding: 0.6rem 1rem;
+  background: var(--panel);
+  transform: translateY(-110%);
+}
+
+.skip:focus {
+  transform: none;
+}
+
+/* Top bar */
+
+.topbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.25rem 2rem;
+  padding: 0.6rem var(--gutter);
+  background: var(--deck);
+}
+
+.topbar :focus-visible {
+  outline-color: var(--on-deck-magenta);
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  color: var(--on-deck);
+  font-size: 1.15rem;
+  font-weight: 700;
+  text-decoration: none;
+}
+
+.brand:hover {
+  color: var(--on-deck);
+}
+
+.brand svg {
+  width: 1.9rem;
+  fill: none;
+  stroke: var(--on-deck-magenta);
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 2.6;
+}
+
+.topbar nav {
+  display: flex;
+  gap: 1.5rem;
+}
+
+.topbar nav a {
+  padding: 0.5rem 0;
+  color: var(--on-deck-muted);
+  text-decoration: none;
+}
+
+.topbar nav a:hover {
+  color: var(--on-deck);
+  text-decoration: underline;
+}
+
+/* Chart */
+
+.hero {
+  position: relative;
+  overflow: hidden;
+  background: var(--lowland);
+}
+
+.hero-text {
+  position: relative;
+  display: grid;
+  gap: 1.4rem;
+  padding: clamp(3rem, 7vw, 6rem) var(--gutter) clamp(7rem, 13vw, 11rem);
+}
+
+h1 {
+  max-width: 13ch;
+  font-size: clamp(2.5rem, 1.5rem + 3.6vw, 4.25rem);
+  letter-spacing: -0.02em;
+  line-height: 1.04;
+}
+
+.hero-text p {
+  max-width: 44ch;
+  font-size: 1.15rem;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+}
+
+.button {
+  padding: 0.65rem 1.2rem;
+  border: 1.5px solid var(--blue);
+  border-radius: 6px;
+  background: var(--blue);
+  color: var(--on-blue);
+  font-size: 1rem;
+  font-weight: 700;
+  text-decoration: none;
+}
+
+.button:hover {
+  border-color: var(--blue-strong);
+  background: var(--blue-strong);
+  color: var(--on-blue);
+}
+
+.button-plain {
+  background: var(--panel);
+  color: var(--blue);
+}
+
+.button-plain:hover {
+  background: var(--panel);
+  color: var(--blue-strong);
+}
+
+.chart {
+  position: absolute;
+  width: 100%;
+  height: 100%;
+  fill: none;
+}
+
+.terrain path {
+  fill: var(--upland);
+  stroke: var(--contour);
+  stroke-width: 1.2;
+}
+
+.grid {
+  stroke: var(--muted);
+  stroke-opacity: 0.25;
+}
+
+.airspace,
+.rose {
+  stroke: var(--blue);
+  stroke-opacity: 0.75;
+  stroke-width: 2;
+}
+
+.course {
+  stroke: var(--magenta);
+  stroke-dasharray: 1;
+  stroke-linejoin: round;
+  stroke-width: 5;
+}
+
+.fix path {
+  fill: var(--lowland);
+  stroke: var(--magenta);
+  stroke-linejoin: round;
+  stroke-width: 3;
+}
+
+.fix text {
+  fill: var(--magenta);
+  font-size: 21px;
+  font-weight: 700;
+  paint-order: stroke;
+  stroke: var(--lowland);
+  stroke-linejoin: round;
+  stroke-width: 7;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .course {
+    animation: plot 1.6s ease-in-out;
+  }
+}
+
+@keyframes plot {
+  from {
+    stroke-dashoffset: 1;
+  }
+}
+
+/* Demo */
+
+.demo {
+  position: relative;
+  display: grid;
+  gap: 1.25rem;
+  margin: clamp(-7.5rem, -9vw, -4rem) var(--gutter) 0;
+  padding: clamp(1.1rem, 2.5vw, 2rem);
+  border-radius: 10px;
+  background: var(--deck);
+  color: var(--on-deck);
+}
+
+.demo :focus-visible {
+  outline-color: var(--on-deck-magenta);
+}
+
+.demo-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 17.5rem;
+  gap: 2rem;
+}
+
+video {
+  display: block;
+  width: 100%;
+  height: auto;
+  border-radius: 6px;
+  background: var(--terminal);
+}
+
+.note {
+  color: var(--on-deck-muted);
+  font-size: 0.9rem;
+}
+
+/* The steps are a course with a fix for each, like the one on the chart. */
+.route {
+  display: grid;
+  align-content: space-between;
+}
+
+.route li {
+  position: relative;
+  padding-left: 2.4rem;
+}
+
+.route li:not(:last-child)::before {
+  position: absolute;
+  top: 1.3rem;
+  bottom: -1.3rem;
+  left: 0.56rem;
+  border-left: 2px dashed #5f7aa5;
+  content: "";
+}
+
+.route li.passed::before {
+  border-left: 3px solid var(--on-deck-magenta);
+  margin-left: -0.5px;
+}
+
+.route a {
+  display: block;
+  padding: 0.35rem 0;
+  color: var(--on-deck-muted);
+  line-height: 1.35;
+  text-decoration: none;
+}
+
+.route a::before {
+  position: absolute;
+  top: 0.55rem;
+  left: 0;
+  width: 1.25rem;
+  height: 1.1rem;
+  background: #8ea5c8;
+  clip-path: polygon(50% 0, 100% 100%, 0 100%);
+  content: "";
+}
+
+.route a:hover {
+  color: var(--on-deck);
+  text-decoration: underline;
+}
+
+.route .passed a::before,
+.route a[aria-current]::before {
+  background: var(--on-deck-magenta);
+}
+
+.route a[aria-current] {
+  color: var(--on-deck);
+  font-weight: 700;
+}
+
+/* Sections */
+
+.agents,
+.keys,
+.phone,
+.install {
+  display: grid;
+  gap: 1.25rem;
+  padding: clamp(3.5rem, 8vw, 6.5rem) var(--gutter) 0;
+}
+
+.agents {
+  grid-template-columns: 5fr 6fr;
+  align-items: start;
+  gap: 2rem 4rem;
+}
+
+.agents > div {
+  display: grid;
+  gap: 1.25rem;
+}
+
+table {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: left;
+}
+
+th,
+td {
+  padding: 0.85rem 1rem 0.85rem 0;
+  border-bottom: 1px solid var(--line);
+  vertical-align: top;
+}
+
+thead th {
+  padding-top: 0;
+  color: var(--muted);
+  font-weight: 400;
+}
+
+tbody th {
+  white-space: nowrap;
+}
+
+/* Identifiers in a box, like the ones of radio beacons on a chart. */
+.sign {
+  --sign: var(--blue);
+  display: inline-block;
+  width: 2.3rem;
+  margin-right: 0.5rem;
+  border: 1.5px solid var(--sign);
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--sign) 9%, transparent);
+  color: var(--sign);
+  font-size: 0.85rem;
+  text-align: center;
+}
+
+.sign-claude {
+  --sign: var(--magenta);
+}
+
+.sign-opencode {
+  --sign: var(--green);
+}
+
+.path {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 4.5rem;
+  margin: 1rem 0;
+}
+
+.path li {
+  position: relative;
+  display: grid;
+  align-content: center;
+  gap: 0.3rem;
+  min-height: 8rem;
+  padding: 1.1rem 1.4rem;
+  border: 2px solid var(--blue);
+  border-radius: 6px;
+  background: var(--panel);
+}
+
+.path strong {
+  font-size: 1.15rem;
+}
+
+.path span {
+  color: var(--muted);
+}
+
+.path .path-workspace {
+  border-style: dashed;
+}
+
+.path li:not(:last-child)::after {
+  position: absolute;
+  top: calc(50% - 2.5px);
+  left: calc(100% + 2px);
+  width: calc(4.5rem - 4px);
+  height: 5px;
+  background: linear-gradient(var(--magenta) 0 0) 0 / calc(100% - 12px) 100% no-repeat;
+  content: "";
+}
+
+.path li:not(:first-child)::before {
+  position: absolute;
+  top: calc(50% - 10px);
+  left: -17px;
+  width: 15px;
+  height: 20px;
+  background: var(--magenta);
+  clip-path: polygon(0 0, 100% 50%, 0 100%);
+  content: "";
+}
+
+.phone {
+  grid-template-columns: 19rem 1fr;
+  align-items: center;
+  gap: 2rem clamp(2rem, 7vw, 6rem);
+}
+
+.phone img {
+  display: block;
+  width: 100%;
+  height: auto;
+  border: 9px solid var(--frame);
+  border-radius: 30px;
+}
+
+.phone > div {
+  display: grid;
+  gap: 1.25rem;
+}
+
+.phone h3 {
+  margin-top: 1rem;
+}
+
+dl div {
+  display: grid;
+  grid-template-columns: 7rem 1fr;
+  gap: 1rem;
+  padding: 0.55rem 0;
+  border-top: 1px solid var(--line);
+}
+
+dt {
+  font-weight: 700;
+}
+
+/* Install */
+
+.install {
+  gap: 2rem;
+}
+
+.caution {
+  display: grid;
+  gap: 0.4rem;
+  padding: 0.3rem 0 0.3rem 1.25rem;
+  border-left: 5px solid var(--amber);
+}
+
+.install-ways {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 2.5rem;
+}
+
+.install-ways > div {
+  display: grid;
+  align-content: start;
+  justify-items: start;
+  gap: 0.85rem;
+}
+
+pre {
+  overflow-x: auto;
+  width: 100%;
+  padding: 1rem 1.2rem;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--terminal);
+  color: #e3eaf3;
+}
+
+code {
+  font-family: ui-monospace, "SF Mono", "Cascadia Mono", Consolas, "Liberation Mono", monospace;
+  font-size: 0.85rem;
+}
+
+button {
+  padding: 0.4rem 0.9rem;
+  border: 1.5px solid var(--line);
+  border-radius: 6px;
+  background: var(--panel);
+  color: var(--ink);
+  cursor: pointer;
+  font: inherit;
+  font-size: 0.9rem;
+}
+
+button:hover {
+  border-color: var(--blue);
+}
+
+footer {
+  display: grid;
+  gap: 0.75rem;
+  margin-top: clamp(3.5rem, 8vw, 6.5rem);
+  padding: 2rem var(--gutter) 2.5rem;
+  border-top: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+
+footer p {
+  max-width: 80ch;
+}
+
+@media (max-width: 72rem) {
+  .hero-text {
+    padding-bottom: 2rem;
+  }
+
+  .chart {
+    position: static;
+    display: block;
+    height: clamp(15rem, 42vw, 25rem);
+  }
+
+  .hero {
+    display: flex;
+    flex-direction: column-reverse;
+  }
+}
+
+@media (max-width: 64rem) {
+  .demo-body,
+  .agents,
+  .install-ways {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .demo-body {
+    gap: 1.25rem;
+  }
+
+  .path {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 2.5rem;
+  }
+
+  .path li {
+    min-height: 0;
+  }
+
+  .path li:not(:last-child)::after {
+    top: calc(100% + 2px);
+    left: 2rem;
+    width: 5px;
+    height: calc(2.5rem - 4px);
+    background-size: 100% calc(100% - 12px);
+  }
+
+  .path li:not(:first-child)::before {
+    top: -17px;
+    left: calc(2rem - 7.5px);
+    width: 20px;
+    height: 15px;
+    clip-path: polygon(0 0, 100% 0, 50% 100%);
+  }
+}
+
+@media (max-width: 48rem) {
+  .demo {
+    margin: 0;
+    border-radius: 0;
+  }
+
+  .phone {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .phone img {
+    width: min(100%, 17rem);
+  }
+
+  .topbar nav {
+    gap: 1.25rem;
+  }
+
+  tr {
+    display: grid;
+  }
+
+  thead {
+    display: none;
+  }
+
+  tbody th {
+    padding-bottom: 0.2rem;
+    border: 0;
+  }
+
+  tbody td {
+    padding-top: 0;
+  }
+
+  dl div {
+    grid-template-columns: 5.5rem 1fr;
+  }
+}
