@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import type { TerminalServerMessage } from "@sandpilot/shared";
+import { limitTerminalRepeats, type TerminalServerMessage } from "@sandpilot/shared";
 import { apiSocketUrl } from "../../api";
 import { terminalOptions } from "../../terminal-theme";
 
@@ -37,6 +37,7 @@ export function TerminalPanel({ workspaceId }: TerminalPanelProps) {
       const socket = new WebSocket(terminalUrlFor(workspaceId));
       socketRef.current = socket;
 
+      limitTerminalRepeats(terminal);
       terminal.loadAddon(fitAddon);
       terminal.open(containerRef.current);
       fitAddon.fit();

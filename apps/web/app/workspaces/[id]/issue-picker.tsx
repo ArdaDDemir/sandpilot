@@ -88,6 +88,12 @@ export function IssuePicker({ onClose, onPick, workspaceId }: IssuePickerProps) 
       ) : null}
 
       {found ? (
+        <p className="helper-text">
+          From {found.repository.owner}/{found.repository.name}
+        </p>
+      ) : null}
+
+      {found ? (
         <ul className="issue-list">
           {found.issues.map((issue) => (
             <li key={issue.number}>
@@ -109,7 +115,7 @@ export function IssuePicker({ onClose, onPick, workspaceId }: IssuePickerProps) 
           : found?.issues.length === 0
             ? searched
               ? "No open issue matches."
-              : `${found.repository.owner}/${found.repository.name} has no open issues.`
+              : "It has no open issues."
             : ""}
       </p>
 

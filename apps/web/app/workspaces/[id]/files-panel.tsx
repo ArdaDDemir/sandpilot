@@ -27,6 +27,8 @@ type FilesPanelProps = {
   workspaceId: string;
 };
 
+const emptyStatus = "Select a file to preview or edit.";
+
 const rootOf = (folder: string | null) =>
   folder ? `${worktreeRoot.replace("/workspace/", "")}/${folder}` : "";
 
@@ -71,11 +73,12 @@ export function FilesPanel({
   const [loading, setLoading] = useState(true);
   const [openFile, setOpenFile] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
-  const [status, setStatus] = useState("Select a file to preview or edit.");
+  const [status, setStatus] = useState(emptyStatus);
 
   // Always current, unlike the value captured by a running save.
   const contentRef = useRef("");
   const directoryRequest = useRef(0);
+  const fileRequest = useRef(0);
   const shownRoot = useRef(root);
   const [prefersDark, setPrefersDark] = useState(false);
 
@@ -131,11 +134,32 @@ export function FilesPanel({
     }
   };
 
+  const closeFile = () => {
+    fileRequest.current += 1;
+    contentRef.current = "";
+    setContent("");
+    setDirty(false);
+    setOpenFile(null);
+    setStatus(emptyStatus);
+  };
+
+  const changeFolder = (next: string | null) => {
+    if (!dirty || window.confirm(discardMessage)) {
+      closeFile();
+      onFolder(next);
+    }
+  };
+
   const openTextFile = async (path: string) => {
     if (dirty && !window.confirm(discardMessage)) {
       return;
     }
 
+    const request = ++fileRequest.current;
+    const contentBefore = contentRef.current;
+    // Another file can be chosen and typing goes on while this request runs.
+    const isLatest = () =>
+      request === fileRequest.current && contentRef.current === contentBefore;
     setError(null);
     setStatus("Opening file...");
 
@@ -149,6 +173,10 @@ export function FilesPanel({
       const body = (await response.json()) as
         | WorkspaceFileReadResponse
         | { error?: string | { message?: string } };
+
+      if (!isLatest()) {
+        return;
+      }
 
       if (!response.ok) {
         const errorBody = body as { error?: string | { message?: string } };
@@ -168,8 +196,10 @@ export function FilesPanel({
       setOpenFile(next.path);
       setStatus(formatBytes(next.size));
     } catch {
-      setError("Failed to open file");
-      setStatus("Open failed");
+      if (isLatest()) {
+        setError("Failed to open file");
+        setStatus("Open failed");
+      }
     }
   };
 
@@ -238,11 +268,17 @@ export function FilesPanel({
       return;
     }
 
-    void loadDirectory(shownRoot.current === root ? currentPath : root);
+    const isSameRoot = shownRoot.current === root;
     shownRoot.current = root;
+    void loadDirectory(isSameRoot ? currentPath : root);
 
     if (openFile && !dirty) {
-      void openTextFile(openFile);
+      // The Git tab and a removed folder change the folder as well.
+      if (isSameRoot) {
+        void openTextFile(openFile);
+      } else {
+        closeFile();
+      }
     }
   }, [active, root, workspaceId]);
 
@@ -289,7 +325,7 @@ export function FilesPanel({
           </button>
         </div>
 
-        <FolderSelect folder={folder} folders={folders} onChange={onFolder} />
+        <FolderSelect folder={folder} folders={folders} onChange={changeFolder} />
 
         {currentPath && currentPath !== root ? (
           <button

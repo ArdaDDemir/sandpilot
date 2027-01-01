@@ -12,7 +12,7 @@ import { reviewPromptFor, type DiffComment } from "./diff-model";
 import { DeleteWorkspaceButton } from "./delete-workspace-button";
 import { FilesPanel } from "./files-panel";
 import { GitPanel } from "./git-panel";
-import { emptySessionForm, newSessionDraft } from "./new-session-form";
+import { emptySessionForm, newSessionDraft, type ChangeDraft } from "./new-session-form";
 import { PreviewPanel } from "./preview-panel";
 import { firstSession, sessionIn } from "./session-model";
 import { TerminalPanel } from "./terminal-panel";
@@ -64,7 +64,9 @@ export function WorkspaceView({
     ? wantedFolder
     : null;
   const folderComments = comments[folder ?? projectFolder] ?? [];
-  const questions = sessions?.filter(({ activity }) => activity === "ASKING").length ?? 0;
+  const questions = isRunning
+    ? (sessions?.filter(({ activity }) => activity === "ASKING").length ?? 0)
+    : 0;
   const sessionId = !sessions
     ? undefined
     : wantedSession === null || sessions.some(({ id }) => id === wantedSession)
@@ -147,7 +149,7 @@ export function WorkspaceView({
     }
   }, [activeTab, isRunning, refreshFolders]);
 
-  const changeDraft = (key: string, change: (draft: string) => string) =>
+  const changeDraft: ChangeDraft = (key, change) =>
     setDrafts((current) => ({ ...current, [key]: change(current[key] ?? "") }));
 
   const changeComments = (next: DiffComment[]) =>
@@ -158,11 +160,12 @@ export function WorkspaceView({
     const session = sessionIn(sessions ?? [], folder);
 
     if (!session) {
-      setForm({
-        ...emptySessionForm,
+      // The task can have the text of an issue already, which keeps its warning.
+      setForm((current) => ({
+        ...current,
         branch: folders?.worktrees.find(({ name }) => name === folder)?.branch ?? null,
         place: folder ? "branch" : "project"
-      });
+      }));
     }
 
     changeDraft(session?.id ?? newSessionDraft, (draft) =>
@@ -321,7 +324,7 @@ export function WorkspaceView({
               form={form}
               isVisible={activeTab === "agent"}
               linkedId={linkedSession}
-              onDraft={(key, draft) => changeDraft(key, () => draft)}
+              onDraft={changeDraft}
               onForm={setForm}
               onReview={(next) => {
                 setFolder(next);

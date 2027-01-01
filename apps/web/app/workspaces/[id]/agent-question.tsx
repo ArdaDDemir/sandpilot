@@ -5,7 +5,10 @@ import type { AgentInputResponse, AgentQuestion, AgentSessionCard } from "@sandp
 import { callApi } from "../../api";
 
 type AgentQuestionFormProps = {
+  /** An answer in own words, which stays while something else is on the screen. */
+  draft: string;
   onAnswered: () => void;
+  onDraft: (draft: string) => void;
   onOpenTerminal: () => void;
   question: AgentQuestion;
   session: AgentSessionCard;
@@ -13,7 +16,9 @@ type AgentQuestionFormProps = {
 
 /** The question that an agent shows in its terminal. Its answers press the keys there. */
 export function AgentQuestionForm({
+  draft,
   onAnswered,
+  onDraft,
   onOpenTerminal,
   question,
   session
@@ -21,10 +26,14 @@ export function AgentQuestionForm({
   // The next question has another id, and can be answered at once.
   const [answered, setAnswered] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [text, setText] = useState("");
   const isSent = answered === question.id;
+  const needsTerminal = question.needsTerminal || question.options.length === 0;
 
   const answer = async (option: number, ownAnswer?: string) => {
+    if (isSent) {
+      return;
+    }
+
     setAnswered(question.id);
     setError(null);
     const result = await callApi<AgentInputResponse>(
@@ -33,22 +42,23 @@ export function AgentQuestionForm({
       { body: { option, questionId: question.id, text: ownAnswer } }
     );
 
-    if (result.ok) {
-      setText("");
-    } else {
+    if (!result.ok) {
       setAnswered(null);
       setError(result.message);
+    } else if (ownAnswer) {
+      onDraft("");
     }
 
     onAnswered();
   };
 
+  // Buttons that are disabled would lose the focus, also when the same question goes on.
   return (
-    <section aria-label="Question of the agent" className="agent-question">
+    <section aria-label="Question of the agent" className="agent-question" tabIndex={-1}>
       <p className="agent-question-text">{question.details}</p>
-      {question.complete && question.options.length > 0 ? null : (
+      {question.complete && !needsTerminal ? null : (
         <p className="helper-text">
-          {question.complete
+          {needsTerminal
             ? "This one needs the terminal."
             : "Only the end of the question fits here."}{" "}
           <button className="tiny-button" onClick={onOpenTerminal} type="button">
@@ -63,26 +73,29 @@ export function AgentQuestionForm({
               <form
                 onSubmit={(event) => {
                   event.preventDefault();
-                  void answer(index, text);
+
+                  if (draft.trim()) {
+                    void answer(index, draft);
+                  }
                 }}
               >
                 <input
                   aria-label={option.label}
-                  disabled={isSent}
                   maxLength={20_000}
-                  onChange={(event) => setText(event.target.value)}
+                  onChange={(event) => onDraft(event.target.value)}
                   placeholder={option.label}
-                  value={text}
+                  readOnly={isSent}
+                  value={draft}
                 />
-                <button disabled={isSent || !text.trim()} type="submit">
+                <button aria-disabled={isSent || !draft.trim()} type="submit">
                   Answer
                 </button>
               </form>
             ) : (
               <button
+                aria-disabled={isSent}
                 aria-pressed={option.checked}
                 className="secondary-button"
-                disabled={isSent}
                 onClick={() => void answer(index)}
                 type="button"
               >

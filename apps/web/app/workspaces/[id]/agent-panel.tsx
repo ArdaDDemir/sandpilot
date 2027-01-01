@@ -1,15 +1,19 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import type { AgentSessionCard, ProviderCard, ProvidersResponse } from "@sandpilot/shared";
 import { callApi } from "../../api";
 import { CallSign, Icon } from "../../icons";
 import { NotificationControl } from "../../notification-control";
-import type { SentPrompt } from "./chat-model";
 import { NewSession } from "./new-session";
-import { emptySessionForm, newSessionDraft, type NewSessionForm } from "./new-session-form";
+import {
+  emptySessionForm,
+  newSessionDraft,
+  type ChangeDraft,
+  type NewSessionForm
+} from "./new-session-form";
 import { isLive, nameOf, stateOf } from "./session-model";
-import { SessionView } from "./session-view";
+import { emptyNotes, SessionView, type SessionNotes } from "./session-view";
 import type { AgentSessions } from "./use-agent-sessions";
 
 const sessionsAtOnce = 8;
@@ -85,8 +89,8 @@ type AgentPanelProps = {
   isVisible: boolean;
   /** The session that the address named when the page opened. */
   linkedId: string | null;
-  onDraft: (key: string, draft: string) => void;
-  onForm: (form: NewSessionForm) => void;
+  onDraft: ChangeDraft;
+  onForm: Dispatch<SetStateAction<NewSessionForm>>;
   onReview: (folder: string | null) => void;
   onSelect: (sessionId: string | null) => void;
   /** Null for a new session, and undefined until the sessions are loaded. */
@@ -108,11 +112,18 @@ export function AgentPanel({
   workspaceId
 }: AgentPanelProps) {
   const main = useRef<HTMLDivElement | null>(null);
+  const latestId = useRef(selectedId);
   const [accountsError, setAccountsError] = useState<string | null>(null);
+  const [notes, setNotes] = useState<Record<string, SessionNotes>>({});
   const [providers, setProviders] = useState<ProviderCard[] | null>(null);
-  const [sent, setSent] = useState<Record<string, SentPrompt | null>>({});
+  const [startedId, setStartedId] = useState<string | null>(null);
   const sessions = agents.sessions ?? [];
   const selected = sessions.find(({ id }) => id === selectedId);
+  const isNew = selectedId === null;
+
+  useEffect(() => {
+    latestId.current = selectedId;
+  });
 
   // Accounts can change on another page while this one stays open.
   useEffect(() => {
@@ -136,6 +147,7 @@ export function AgentPanel({
   };
 
   const choose = (sessionId: string | null) => {
+    setStartedId(null);
     onSelect(sessionId);
     showMain();
   };
@@ -147,8 +159,8 @@ export function AgentPanel({
     }
   }, [linkedId, selected?.id]);
 
-  const remember = (id: string, prompt: SentPrompt | null) =>
-    setSent((current) => ({ ...current, [id]: prompt }));
+  const note = (id: string, changes: Partial<SessionNotes>) =>
+    setNotes((current) => ({ ...current, [id]: { ...(current[id] ?? emptyNotes), ...changes } }));
 
   const error = accountsError ?? agents.error;
 
@@ -156,8 +168,8 @@ export function AgentPanel({
     <section className="agent-session-layout" aria-label="Agents">
       <aside className="agent-session-sidebar" aria-label="Sessions">
         <button
-          aria-current={selectedId === null ? "true" : undefined}
-          className={selectedId === null ? undefined : "secondary-button"}
+          aria-current={isNew ? "true" : undefined}
+          className={isNew ? undefined : "secondary-button"}
           onClick={() => choose(null)}
           type="button"
         >
@@ -189,41 +201,49 @@ export function AgentPanel({
         {selected ? (
           <SessionView
             agents={agents}
-            draft={drafts[selected.id] ?? ""}
+            drafts={drafts}
             isVisible={isVisible}
             key={selected.id}
-            onDraft={(draft) => onDraft(selected.id, draft)}
+            notes={notes[selected.id] ?? emptyNotes}
+            onDraft={onDraft}
+            onNotes={(changes) => note(selected.id, changes)}
             onReview={onReview}
-            onSent={(prompt) => remember(selected.id, prompt)}
             providers={providers}
-            sent={sent[selected.id] ?? null}
             session={selected}
+            takesFocus={selected.id === startedId}
           />
-        ) : selectedId === null ? (
+        ) : isNew || error ? null : (
+          <p role="status">Loading sessions...</p>
+        )}
+        {/* A start takes a while, and goes on while another session is on the screen. */}
+        <div hidden={!isNew}>
           <NewSession
             agents={agents}
             form={form}
-            isVisible={isVisible}
+            isVisible={isVisible && isNew}
             onForm={onForm}
             onStarted={(session, task) => {
               if (task) {
-                remember(session.id, { before: 0, sentAt: Date.now(), text: task });
+                note(session.id, { sent: { before: 0, sentAt: Date.now(), text: task } });
               }
 
-              onDraft(newSessionDraft, "");
-              onForm(emptySessionForm);
+              // Review comments can change both in the meantime.
+              onDraft(newSessionDraft, (draft) => (draft.trim() === task ? "" : draft));
+              onForm((current) => (current === form ? emptySessionForm : current));
               agents.put(session);
               void agents.refreshFolders();
-              choose(session.id);
+
+              if (latestId.current === null) {
+                choose(session.id);
+                setStartedId(session.id);
+              }
             }}
-            onTask={(task) => onDraft(newSessionDraft, task)}
+            onTask={(task) => onDraft(newSessionDraft, () => task)}
             providers={providers}
             task={drafts[newSessionDraft] ?? ""}
             workspaceId={workspaceId}
           />
-        ) : error ? null : (
-          <p role="status">Loading sessions...</p>
-        )}
+        </div>
       </div>
     </section>
   );

@@ -62,3 +62,14 @@ export const branchFor = (
 
 export const taskFrom = ({ body, number, title, url }: GitHubIssue) =>
   [`Work on GitHub issue #${number}: ${title}`, body, url].filter(Boolean).join("\n\n");
+
+/** The task without the text of an issue. Null when that text was edited, and is not found. */
+export const taskWithout = (issue: GitHubIssue, task: string) => {
+  const text = taskFrom(issue);
+
+  return task.includes(text)
+    ? task.replace(text, () => "").trim()
+    : task.trim()
+      ? null
+      : "";
+};

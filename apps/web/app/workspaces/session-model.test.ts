@@ -8,7 +8,8 @@ import {
   nameOf,
   sessionIn,
   stateOf,
-  taskFrom
+  taskFrom,
+  taskWithout
 } from "./[id]/session-model";
 import { hashFor, locationFrom } from "./[id]/workspace-location";
 
@@ -116,6 +117,11 @@ test("the task of an issue has its text and its address", () => {
     "Work on GitHub issue #12: Show minutes, not seconds!\n\nThe list shows seconds.\n\nhttps://github.com/example/repo/issues/12"
   );
   assert.equal(taskFrom({ ...issue, body: "" }).split("\n\n").length, 2);
+
+  // What the user wrote around it stays, and edited text is not taken for their own.
+  assert.equal(taskWithout(issue, `Be brief.\n\n${taskFrom(issue)}`), "Be brief.");
+  assert.equal(taskWithout(issue, taskFrom(issue).replace("seconds.", "hours.")), null);
+  assert.equal(taskWithout(issue, " \n"), "");
 });
 
 test("the address names the tab and the session", () => {

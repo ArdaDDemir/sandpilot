@@ -17,6 +17,7 @@ import { terminalKeys } from "./agent-input";
 import { AgentQuestionForm } from "./agent-question";
 import { ChatLog } from "./chat-log";
 import { isRecorded, isSending, userMessagesIn, type SentPrompt } from "./chat-model";
+import type { ChangeDraft } from "./new-session-form";
 import { RemoveFolder } from "./remove-folder";
 import { folderOf, isLive, nameOf, stateOf } from "./session-model";
 import {
@@ -51,39 +52,53 @@ const storeView = (view: View) => {
   }
 };
 
-type SessionViewProps = {
-  agents: AgentSessions;
-  draft: string;
-  isVisible: boolean;
-  onDraft: (draft: string) => void;
-  onReview: (folder: string | null) => void;
-  onSent: (prompt: SentPrompt | null) => void;
-  providers: ProviderCard[] | null;
+/** What stays known about a session while another one is on the screen. */
+export type SessionNotes = {
+  error: string | null;
+  /** True while a message or another request is on its way. */
+  pending: boolean;
   /** The last prompt, which the agent may not have recorded yet. */
   sent: SentPrompt | null;
+};
+
+export const emptyNotes: SessionNotes = { error: null, pending: false, sent: null };
+
+type SessionViewProps = {
+  agents: AgentSessions;
+  drafts: Record<string, string>;
+  isVisible: boolean;
+  notes: SessionNotes;
+  onDraft: ChangeDraft;
+  onNotes: (changes: Partial<SessionNotes>) => void;
+  onReview: (folder: string | null) => void;
+  providers: ProviderCard[] | null;
   session: AgentSessionCard;
+  /** True for a session that the user has just started. */
+  takesFocus: boolean;
 };
 
 export function SessionView({
   agents,
-  draft,
+  drafts,
   isVisible,
+  notes: { error, pending, sent },
   onDraft,
+  onNotes,
   onReview,
-  onSent,
   providers,
-  sent,
-  session
+  session,
+  takesFocus
 }: SessionViewProps) {
-  const [error, setError] = useState<string | null>(null);
-  const [pending, setPending] = useState(false);
   const [view, setView] = useState(storedView);
   const [wantedAccount, setWantedAccount] = useState<string | null>(null);
+  const hasFocus = useRef(takesFocus);
+  const root = useRef<HTMLDivElement | null>(null);
   // The run whose output is in the terminal.
   const shownRun = useRef<string | null>(null);
   const size = useRef<TerminalSize | null>(null);
   const terminal = useRef<SessionTerminalHandle | null>(null);
 
+  const draft = drafts[session.id] ?? "";
   const isRunning = isLive(session);
   const agentName = agentNames[session.provider];
   const path = `/workspaces/${session.workspaceId}/agent-sessions/${session.id}`;
@@ -144,7 +159,7 @@ export function SessionView({
         shownRun.current = session.startedAt;
         result.value.events.forEach((event) => terminal.current?.write(event.data));
       } else {
-        setError(result.message);
+        onNotes({ error: result.message });
       }
     });
 
@@ -155,14 +170,16 @@ export function SessionView({
 
   // An agent can end before it takes the prompt, for example when its folder is not trusted.
   useEffect(() => {
-    if (isRunning || !sent || !chat.isLoaded || chat.activity !== null) {
+    const isOver = chat.isLoaded && chat.endedRun === session.startedAt && chat.activity === null;
+
+    if (isRunning || !sent || !isOver) {
       return;
     }
 
-    onSent(null);
+    onNotes({ sent: null });
 
-    if (!isRecorded(sent, chat.items) && !draft) {
-      onDraft(sent.text);
+    if (!isRecorded(sent, chat.items)) {
+      onDraft(session.id, (current) => current || sent.text);
     }
   }, [chat, isRunning]);
 
@@ -185,6 +202,24 @@ export function SessionView({
   const isBusy = activity === "WORKING" || activity === "ASKING";
   const state = stateOf({ ...session, activity });
   const question = view === "chat" && isRunning ? chat.question : null;
+  const answerKey = `${session.id} ${question?.details}`;
+
+  /** A question gets the focus, and none of its buttons, because the next key would press it. */
+  const focusReply = () => {
+    // On a phone, the message field would open the keyboard.
+    if (question || window.matchMedia("(pointer: fine)").matches) {
+      root.current
+        ?.querySelector<HTMLElement>(".agent-question, .composer textarea")
+        ?.focus({ preventScroll: true });
+    }
+  };
+
+  // What was used can go away, such as an answer, and the focus with it.
+  useEffect(() => {
+    if (hasFocus.current && !root.current?.contains(document.activeElement)) {
+      focusReply();
+    }
+  });
 
   const wanted =
     wantedAccount ??
@@ -195,22 +230,17 @@ export function SessionView({
   const accounts = accountOptions(known, session.provider);
 
   const run = async <Value,>(action: string, fallback: string, body?: object) => {
-    setError(null);
-    setPending(true);
+    onNotes({ error: null, pending: true });
     const result = await callApi<Value>(`${path}/${action}`, fallback, { body, method: "POST" });
-    setPending(false);
+    onNotes({ error: result.ok ? null : result.message, pending: false });
 
-    if (!result.ok) {
-      setError(result.message);
-      return null;
-    }
-
-    return result.value;
+    return result.ok ? result.value : null;
   };
 
   const rememberSent = (text: string) => {
-    onSent({ before: userMessagesIn(chat.items), sentAt: Date.now(), text });
-    onDraft("");
+    onNotes({ sent: { before: userMessagesIn(chat.items), sentAt: Date.now(), text } });
+    // Review comments can be added while the message is on its way.
+    onDraft(session.id, (current) => (current.trim() === text ? "" : current));
   };
 
   const sendPrompt = async () => {
@@ -230,8 +260,12 @@ export function SessionView({
   };
 
   const resume = async () => {
+    if (!providers) {
+      return;
+    }
+
     if (account === null && accounts.length > 0) {
-      setError(accountMissingMessage);
+      onNotes({ error: accountMissingMessage });
       return;
     }
 
@@ -253,6 +287,10 @@ export function SessionView({
   };
 
   const stop = async () => {
+    if (pending) {
+      return;
+    }
+
     const stopped = await run<AgentSessionResponse>("stop", "The session could not be stopped");
 
     if (stopped) {
@@ -260,10 +298,24 @@ export function SessionView({
     }
   };
 
-  const submit = () => (isRunning ? sendPrompt() : resume());
+  const submit = () => {
+    if (!pending) {
+      focusReply();
+      void (isRunning ? sendPrompt() : resume());
+    }
+  };
 
   return (
-    <div className="session-view">
+    <div
+      className="session-view"
+      onBlur={({ currentTarget, relatedTarget }) => {
+        hasFocus.current = currentTarget.contains(relatedTarget);
+      }}
+      onFocus={() => {
+        hasFocus.current = true;
+      }}
+      ref={root}
+    >
       <header className="agent-bar">
         <div className="agent-bar-title">
           <CallSign provider={session.provider} />
@@ -302,8 +354,8 @@ export function SessionView({
           ) : null}
           {isRunning ? (
             <button
+              aria-disabled={pending}
               className="secondary-button"
-              disabled={pending}
               onClick={() => void stop()}
               type="button"
             >
@@ -358,6 +410,7 @@ export function SessionView({
       ) : null}
 
       <SessionTerminal
+        isRunning={isRunning}
         isVisible={isVisible && view === "terminal"}
         key={session.startedAt}
         onInput={(data) => send({ data, type: "input" })}
@@ -393,7 +446,10 @@ export function SessionView({
 
       {question ? (
         <AgentQuestionForm
+          draft={drafts[answerKey] ?? ""}
+          key={question.details}
           onAnswered={() => read(300)}
+          onDraft={(text) => onDraft(answerKey, () => text)}
           onOpenTerminal={() => openView("terminal")}
           question={question}
           session={session}
@@ -403,21 +459,21 @@ export function SessionView({
           className="composer"
           onSubmit={(event) => {
             event.preventDefault();
-            void submit();
+            submit();
           }}
         >
           <textarea
             aria-label={`Message to ${agentName}`}
-            disabled={pending}
             maxLength={20_000}
-            onChange={(event) => onDraft(event.target.value)}
+            onChange={({ target }) => onDraft(session.id, () => target.value)}
             onKeyDown={(event) => {
               if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) {
                 event.preventDefault();
-                void submit();
+                submit();
               }
             }}
             placeholder={isRunning ? `Write to ${agentName}` : "Write what comes next, or only resume"}
+            readOnly={pending}
             rows={Math.min(10, Math.max(2, draft.split("\n").length))}
             value={draft}
           />

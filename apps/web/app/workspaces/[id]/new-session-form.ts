@@ -19,3 +19,5 @@ export const emptySessionForm: NewSessionForm = {
 
 /** The draft of the task, next to the drafts for the sessions. */
 export const newSessionDraft = "new";
+
+export type ChangeDraft = (key: string, change: (draft: string) => string) => void;

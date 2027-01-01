@@ -3,6 +3,7 @@
 import { useEffect, useImperativeHandle, useRef, useState, type Ref } from "react";
 import type { FitAddon } from "@xterm/addon-fit";
 import type { Terminal } from "@xterm/xterm";
+import { limitTerminalRepeats } from "@sandpilot/shared";
 import { terminalOptions } from "../../terminal-theme";
 
 export type TerminalSize = { cols: number; rows: number };
@@ -13,21 +14,29 @@ const hiddenSize: TerminalSize = { cols: 120, rows: 60 };
 const smallestSide = 120;
 
 type SessionTerminalProps = {
+  /** False for the output of a session that ended. */
+  isRunning: boolean;
   isVisible: boolean;
   onInput: (data: string) => void;
   onSize: (size: TerminalSize) => void;
   ref: Ref<SessionTerminalHandle>;
 };
 
-export function SessionTerminal({ isVisible, onInput, onSize, ref }: SessionTerminalProps) {
+export function SessionTerminal({
+  isRunning,
+  isVisible,
+  onInput,
+  onSize,
+  ref
+}: SessionTerminalProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
-  const handlers = useRef({ onInput, onSize });
+  const latest = useRef({ isRunning, onInput, onSize });
   // Output can arrive before the terminal is loaded.
   const early = useRef<string[]>([]);
   const [loaded, setLoaded] = useState<{ fit: FitAddon; terminal: Terminal } | null>(null);
 
   useEffect(() => {
-    handlers.current = { onInput, onSize };
+    latest.current = { isRunning, onInput, onSize };
   });
 
   useImperativeHandle(
@@ -56,8 +65,13 @@ export function SessionTerminal({ isVisible, onInput, onSize, ref }: SessionTerm
 
         const fit = new addon.FitAddon();
         terminal = new xterm.Terminal({ ...terminalOptions, ...hiddenSize });
+        limitTerminalRepeats(terminal);
         terminal.loadAddon(fit);
-        terminal.onData((data) => handlers.current.onInput(data));
+        terminal.onData((data) => latest.current.onInput(data));
+        // Nothing reads the keys of an ended session, so Tab leads to what comes next.
+        terminal.attachCustomKeyEventHandler(
+          ({ key }) => latest.current.isRunning || key !== "Tab"
+        );
         early.current.splice(0).forEach((data) => terminal?.write(data));
         setLoaded({ fit, terminal });
       }
@@ -81,7 +95,7 @@ export function SessionTerminal({ isVisible, onInput, onSize, ref }: SessionTerm
 
     if (!isVisible) {
       terminal.resize(hiddenSize.cols, hiddenSize.rows);
-      handlers.current.onSize(hiddenSize);
+      latest.current.onSize(hiddenSize);
       return;
     }
 
@@ -94,14 +108,14 @@ export function SessionTerminal({ isVisible, onInput, onSize, ref }: SessionTerm
 
       if (height >= smallestSide && width >= smallestSide) {
         fit.fit();
-        handlers.current.onSize({ cols: terminal.cols, rows: terminal.rows });
+        latest.current.onSize({ cols: terminal.cols, rows: terminal.rows });
       }
     };
     const observer = new ResizeObserver(fitTerminal);
     observer.observe(container);
 
     // On a phone, this would open the keyboard.
-    if (window.matchMedia("(pointer: fine)").matches) {
+    if (latest.current.isRunning && window.matchMedia("(pointer: fine)").matches) {
       terminal.focus();
     }
 

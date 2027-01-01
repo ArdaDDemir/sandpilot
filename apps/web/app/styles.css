@@ -165,7 +165,8 @@ pre {
   background: var(--blue-strong);
 }
 
-button:disabled {
+button:disabled,
+button[aria-disabled="true"] {
   cursor: not-allowed;
   opacity: 0.55;
 }
@@ -1923,6 +1924,10 @@ button.diff-line-number[aria-expanded="true"] {
   background: none;
   outline: none;
   resize: none;
+}
+
+.composer textarea:read-only {
+  color: var(--muted);
 }
 
 .composer > div {

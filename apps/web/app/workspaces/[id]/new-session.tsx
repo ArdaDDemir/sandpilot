@@ -8,6 +8,7 @@ import {
   type AgentSessionResponse,
   type CodexWorkspaceDiagnosticsResponse,
   type DiagnosticCheck,
+  type GitHubIssue,
   type ProviderCard,
   type WorkspaceGitBranchesResponse
 } from "@sandpilot/shared";
@@ -17,7 +18,7 @@ import { accountOptions, firstReadyAgent, selectedAccount } from "./account-choi
 import { accountMissingMessage, AccountSelect } from "./account-select";
 import { IssuePicker } from "./issue-picker";
 import type { NewSessionForm } from "./new-session-form";
-import { branchFor, folderOf, isLive, taskFrom } from "./session-model";
+import { branchFor, folderOf, isLive, taskFrom, taskWithout } from "./session-model";
 import type { AgentSessions } from "./use-agent-sessions";
 
 const agentProviders: AgentProvider[] = ["CODEX", "CLAUDE", "OPENCODE"];
@@ -54,6 +55,8 @@ export function NewSession({
 
   useEffect(() => {
     if (!isVisible) {
+      // An open dialog would block the page, even when it is not on the screen.
+      setIsPicking(false);
       return;
     }
 
@@ -88,10 +91,27 @@ export function NewSession({
       : [];
 
   const change = (changes: Partial<NewSessionForm>) => onForm({ ...form, ...changes });
-  const taskWithoutIssue = () =>
-    (form.issue ? task.replace(taskFrom(form.issue), "") : task).trim();
+
+  /** Puts an issue in the place of the chosen one, whose text must not stay without its warning. */
+  const changeIssue = (issue: GitHubIssue | null) => {
+    const rest = form.issue ? taskWithout(form.issue, task) : task.trim();
+
+    if (
+      rest === null &&
+      !window.confirm("You changed the text of the issue. Delete the whole task?")
+    ) {
+      return;
+    }
+
+    change({ branch: null, issue });
+    onTask([rest, issue ? taskFrom(issue) : null].filter(Boolean).join("\n\n"));
+  };
 
   const start = async () => {
+    if (!providers || pending) {
+      return;
+    }
+
     if (account === null && accountOptions(known, agent).length > 0) {
       setError(accountMissingMessage);
       return;
@@ -210,10 +230,7 @@ export function NewSession({
               <button
                 className="tiny-button"
                 disabled={pending}
-                onClick={() => {
-                  change({ issue: null });
-                  onTask(taskWithoutIssue());
-                }}
+                onClick={() => changeIssue(null)}
                 type="button"
               >
                 Remove
@@ -325,8 +342,7 @@ export function NewSession({
         <IssuePicker
           onClose={() => setIsPicking(false)}
           onPick={(issue) => {
-            change({ branch: null, issue });
-            onTask([taskWithoutIssue(), taskFrom(issue)].filter(Boolean).join("\n\n"));
+            changeIssue(issue);
             setIsPicking(false);
           }}
           workspaceId={workspaceId}

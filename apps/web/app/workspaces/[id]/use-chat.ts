@@ -16,6 +16,8 @@ const waitingMs = 15_000;
 
 type Chat = {
   activity: AgentActivity | null;
+  /** The start of the run that was over when the conversation was read. */
+  endedRun: string | null;
   error: string | null;
   isLoaded: boolean;
   items: ChatItem[];
@@ -25,6 +27,7 @@ type Chat = {
 
 const emptyChat: Chat = {
   activity: null,
+  endedRun: null,
   error: null,
   isLoaded: false,
   items: [],
@@ -34,7 +37,7 @@ const emptyChat: Chat = {
 
 /** The conversation of a session, which is read while it is on the screen. */
 export const useChat = (session: AgentSessionCard, isVisible: boolean) => {
-  const { id, workspaceId } = session;
+  const { id, startedAt, workspaceId } = session;
   const isRunning = isLive(session);
   const [chat, setChat] = useState(emptyChat);
   const cursor = useRef<string | null>(null);
@@ -71,6 +74,7 @@ export const useChat = (session: AgentSessionCard, isVisible: boolean) => {
       cursor.current = value.cursor;
       setChat((current) => ({
         activity: value.activity,
+        endedRun: isRunning ? null : startedAt,
         error: null,
         isLoaded: true,
         items: mergeChat(current.items, value),
@@ -91,7 +95,7 @@ export const useChat = (session: AgentSessionCard, isVisible: boolean) => {
       poller.current = null;
       document.removeEventListener("visibilitychange", readWhenVisible);
     };
-  }, [id, isRunning, isVisible, workspaceId]);
+  }, [id, isRunning, isVisible, startedAt, workspaceId]);
 
   const read = useCallback((delay?: number) => poller.current?.poke(delay), []);
 
