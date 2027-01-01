@@ -145,6 +145,11 @@ model AgentSession {
   workspaceId    String
   provider       AgentProvider
   status         AgentSessionStatus @default(STARTING)
+  /// The task in short. Null until the agent gets one.
+  title          String?
+  /// The GitHub issue that the session started from.
+  issueNumber    Int?
+  /// Both are null for a session in the project folder.
   branchName     String?
   worktreePath   String?
   processId      String?
