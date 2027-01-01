@@ -2,9 +2,11 @@
 
 import { useEffect, useState, type ReactNode } from "react";
 import type {
+  AgentSessionCard,
   WorkspaceGitBranchesResponse,
   WorkspaceGitSwitchResponse,
-  WorkspacePullRequestResponse
+  WorkspacePullRequestResponse,
+  WorkspaceWorktreesResponse
 } from "@sandpilot/shared";
 import { apiUrl, errorMessageFrom } from "../../api";
 
@@ -13,11 +15,16 @@ type BranchFormsProps = {
   children: ReactNode;
   defaultBranch: string | null;
   disabled: boolean;
+  /** The folder of an agent, or null for the project folder. */
+  folder: string | null;
+  folders: WorkspaceWorktreesResponse | null;
   /** Called after the working tree or the branch may have changed. */
   onChanged: () => void;
   onError: (message: string | null) => void;
   /** Changes when other Git commands ran. */
   revision: number;
+  /** The session that works in the folder. Its task describes the pull request. */
+  session: AgentSessionCard | null;
   workspaceId: string;
 };
 
@@ -25,25 +32,33 @@ export function BranchForms({
   children,
   defaultBranch,
   disabled,
+  folder,
+  folders,
   onChanged,
   onError,
   revision,
+  session,
   workspaceId
 }: BranchFormsProps) {
   const [base, setBase] = useState(defaultBranch ?? "main");
-  const [body, setBody] = useState("");
+  const [ownBody, setBody] = useState<string | null>(null);
   const [draft, setDraft] = useState(false);
   const [newBranch, setNewBranch] = useState("");
   const [pending, setPending] = useState<"pull-request" | "switch" | null>(null);
   const [pullRequest, setPullRequest] = useState<WorkspacePullRequestResponse | null>(null);
   const [state, setState] = useState<WorkspaceGitBranchesResponse | null>(null);
-  const [title, setTitle] = useState("");
+  const [ownTitle, setTitle] = useState<string | null>(null);
+  const body = ownBody ?? (session?.issueNumber ? `Closes #${session.issueNumber}` : "");
+  const title = ownTitle ?? session?.title ?? "";
 
   const load = async () => {
     try {
-      const response = await fetch(`${apiUrl}/workspaces/${workspaceId}/git/branches`, {
-        credentials: "include"
-      });
+      const response = await fetch(
+        `${apiUrl}/workspaces/${workspaceId}/git/branches${folder ? `?worktree=${folder}` : ""}`,
+        {
+          credentials: "include"
+        }
+      );
 
       // A folder without a repository has no branches, and the status already says so.
       setState(response.ok ? ((await response.json()) as WorkspaceGitBranchesResponse) : null);
@@ -66,7 +81,7 @@ export function BranchForms({
 
     try {
       const response = await fetch(`${apiUrl}/workspaces/${workspaceId}/git/${action}`, {
-        body: JSON.stringify(payload),
+        body: JSON.stringify({ ...payload, worktree: folder }),
         credentials: "include",
         headers: {
           "Content-Type": "application/json"
@@ -108,6 +123,11 @@ export function BranchForms({
     return children;
   }
 
+  // Git refuses to check out a branch in two folders.
+  const branchesElsewhere = [
+    folder ? folders?.current : null,
+    ...(folders?.worktrees.flatMap(({ branch, name }) => (name === folder ? [] : branch)) ?? [])
+  ];
   const isDisabled = disabled || pending !== null;
   const { current, github } = state;
   const branches =
@@ -133,8 +153,14 @@ export function BranchForms({
           >
             {current ? null : <option value="">No branch checked out</option>}
             {branches.map((branch) => (
-              <option key={branch} value={branch}>
-                {branch}
+              <option
+                disabled={branch !== current && branchesElsewhere.includes(branch)}
+                key={branch}
+                value={branch}
+              >
+                {branch !== current && branchesElsewhere.includes(branch)
+                  ? `${branch} (open in another folder)`
+                  : branch}
               </option>
             ))}
           </select>

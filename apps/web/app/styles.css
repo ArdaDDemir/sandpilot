@@ -268,6 +268,18 @@ label {
   font-weight: 700;
 }
 
+.choice label:has(:disabled) {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+.choice small {
+  display: block;
+  color: var(--muted);
+  font-size: 0.87rem;
+  font-weight: 400;
+}
+
 .choice label:focus-within {
   outline: 2px solid var(--magenta);
   outline-offset: 2px;
@@ -351,6 +363,10 @@ textarea {
 
 .status-error {
   color: var(--red);
+}
+
+.status-ready {
+  color: var(--blue);
 }
 
 /* Identifiers in a box, like the ones of radio beacons on a chart. */
@@ -809,6 +825,17 @@ textarea {
   outline-offset: -3px;
 }
 
+.tab-count {
+  min-width: 1.3rem;
+  padding: 0 0.35rem;
+  border-radius: 3px;
+  background: var(--amber);
+  color: var(--panel);
+  font-size: 0.87rem;
+  font-weight: 700;
+  line-height: 1.3rem;
+}
+
 .terminal-panel,
 .activity-panel,
 .agent-session-main {
@@ -899,8 +926,24 @@ textarea {
   grid-template-columns: 15rem minmax(0, 1fr);
 }
 
-.agent-session-main .terminal-surface {
-  height: max(20rem, calc(100dvh - 30.5rem));
+/* The conversation shrinks for a question below it, and both stay on the screen. */
+.session-view {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  height: max(34rem, calc(100dvh - 16.6rem));
+  min-width: 0;
+}
+
+.session-view > * {
+  flex: none;
+}
+
+.session-view > .chat-frame,
+.session-view > .terminal-surface {
+  flex: 1 1 0;
+  height: auto;
+  min-height: 10rem;
 }
 
 .agent-session-sidebar,
@@ -917,11 +960,28 @@ textarea {
   min-width: 0;
 }
 
+.agent-session-sidebar section {
+  display: grid;
+  gap: 0.4rem;
+  justify-items: start;
+}
+
+.agent-session-sidebar h3 {
+  color: var(--muted);
+  font-size: 0.93rem;
+}
+
+.agent-session-list {
+  width: 100%;
+}
+
+/* Rows keep their height, and a long list scrolls. */
 .agent-session-list,
 .file-list,
 .git-file-list,
 .preview-list {
   display: grid;
+  grid-auto-rows: max-content;
   max-height: 32rem;
   overflow: auto;
 }
@@ -948,7 +1008,9 @@ textarea {
 }
 
 .agent-session-row {
+  align-items: flex-start;
   justify-content: flex-start;
+  padding-block: 0.5rem;
 }
 
 .agent-session-row > :last-child {
@@ -957,13 +1019,28 @@ textarea {
 }
 
 .agent-session-row strong {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
   font-weight: 400;
+  overflow-wrap: anywhere;
+}
+
+.agent-session-row.active strong {
+  font-weight: 700;
+}
+
+.agent-session-row small,
+.agent-session-row .status {
+  font-size: 0.87rem;
 }
 
 .agent-session-row small {
+  overflow: hidden;
   color: var(--muted);
-  font-size: 0.87rem;
-  overflow-wrap: anywhere;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .agent-bar {
@@ -980,12 +1057,67 @@ textarea {
 
 .agent-bar-title {
   display: flex;
-  align-items: center;
+  flex: 1 1 18rem;
+  align-items: flex-start;
   gap: 0.75rem;
+  min-width: 0;
+}
+
+.agent-bar-title > div {
+  min-width: 0;
+}
+
+.agent-bar-title h2 {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .agent-bar-title p {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 0.5rem;
+  align-items: center;
   font-size: 0.93rem;
+  overflow-wrap: anywhere;
+}
+
+.view-switch {
+  display: inline-flex;
+}
+
+.view-switch button {
+  border-color: var(--line);
+  background: transparent;
+  color: var(--muted);
+  font-weight: 400;
+}
+
+.view-switch button:first-child {
+  border-radius: 5px 0 0 5px;
+}
+
+.view-switch button:last-child {
+  border-radius: 0 5px 5px 0;
+}
+
+.view-switch button + button {
+  margin-left: -1px;
+}
+
+.view-switch button:hover:not(:disabled) {
+  border-color: var(--line);
+  background: var(--well);
+  color: var(--ink);
+}
+
+.view-switch button[aria-pressed="true"] {
+  position: relative;
+  border-color: var(--blue);
+  background: var(--well);
+  box-shadow: inset 0 0 0 1px var(--blue);
+  color: var(--ink);
+  font-weight: 700;
 }
 
 .agent-bar-controls {
@@ -993,11 +1125,6 @@ textarea {
   flex-wrap: wrap;
   align-items: center;
   gap: 0.5rem;
-}
-
-.agent-bar-controls select {
-  width: auto;
-  max-width: 15rem;
 }
 
 .agent-session-row:hover:not(:disabled),
@@ -1291,6 +1418,469 @@ button.diff-line-number[aria-expanded="true"] {
   .terminal-keys button {
     min-height: 2.6rem;
   }
+
+  .key-hint {
+    display: none;
+  }
+}
+
+/* The conversation with an agent */
+
+.chat-frame {
+  position: relative;
+  display: grid;
+  grid-template-rows: minmax(0, 1fr);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel);
+}
+
+.chat-log {
+  display: grid;
+  align-content: start;
+  gap: 1rem;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 1.1rem 1.25rem;
+  border-radius: inherit;
+  overflow-wrap: anywhere;
+}
+
+.chat-log > * {
+  min-width: 0;
+}
+
+.chat-prompt {
+  justify-self: end;
+  max-width: min(88%, 44rem);
+  padding: 0.6rem 0.9rem;
+  border-radius: 8px 8px 2px 8px;
+  background: color-mix(in srgb, var(--blue) 12%, var(--panel));
+}
+
+.chat-prompt p {
+  max-height: 16rem;
+  overflow: auto;
+  color: var(--ink);
+  white-space: pre-wrap;
+}
+
+.chat-prompt-sending {
+  opacity: 0.65;
+}
+
+.chat-notice {
+  padding-left: 0.75rem;
+  border-left: 4px solid var(--line);
+  font-size: 0.93rem;
+  white-space: pre-wrap;
+}
+
+/* What the agent did is a course again, and magenta marks where it is now. */
+.chat-steps {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.chat-step {
+  position: relative;
+  padding: 0.2rem 0 0.2rem 1.7rem;
+}
+
+.chat-step::before {
+  position: absolute;
+  top: 0.55rem;
+  left: 0.1rem;
+  width: 0.8rem;
+  height: 0.7rem;
+  background: var(--muted);
+  clip-path: polygon(50% 0, 100% 100%, 0 100%);
+  content: "";
+}
+
+.chat-step:not(:last-child)::after {
+  position: absolute;
+  top: 1.45rem;
+  bottom: -0.35rem;
+  left: calc(0.5rem - 1px);
+  border-left: 2px solid var(--line);
+  content: "";
+}
+
+.chat-step-more::before {
+  display: none;
+}
+
+.chat-step-running::before {
+  background: var(--magenta);
+}
+
+.chat-step-failed::before {
+  background: var(--red);
+}
+
+.chat-step p,
+.chat-step summary {
+  max-width: none;
+  color: var(--muted);
+}
+
+.chat-step p > code,
+.chat-step summary > code {
+  color: var(--ink);
+}
+
+/* The fix in front is the mark of the row, so the arrow goes to its end. */
+.chat-step summary {
+  list-style: none;
+}
+
+.chat-step summary::-webkit-details-marker {
+  display: none;
+}
+
+.chat-step summary::after {
+  display: inline-block;
+  width: 0.4rem;
+  height: 0.4rem;
+  margin-left: 0.6rem;
+  border: solid currentColor;
+  border-width: 0 1.5px 1.5px 0;
+  content: "";
+  rotate: -45deg;
+  translate: 0 -0.1rem;
+}
+
+.chat-step [open] > summary::after {
+  rotate: 45deg;
+  translate: 0 -0.2rem;
+}
+
+.chat-step summary:hover::after {
+  color: var(--ink);
+}
+
+.chat-step-verb {
+  color: var(--ink);
+}
+
+.chat-step-added {
+  color: var(--green);
+}
+
+.chat-step-removed,
+.chat-step-failed .chat-step-state {
+  color: var(--red);
+}
+
+.chat-step-state {
+  margin-left: 0.5rem;
+}
+
+.chat-step pre,
+.chat-step-diff {
+  max-height: 20rem;
+  margin: 0 0 0.4rem;
+  overflow: auto;
+  padding: 0.6rem 0.8rem;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--well);
+  font-size: 0.87rem;
+  white-space: pre-wrap;
+}
+
+.chat-step-diff {
+  display: grid;
+  padding-inline: 0;
+  white-space: pre;
+}
+
+.chat-step-diff code {
+  min-width: max-content;
+  padding-inline: 0.8rem;
+  font-size: inherit;
+}
+
+.chat-hint {
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 0.4rem;
+  min-height: 9rem;
+  text-align: center;
+}
+
+.chat-working {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+}
+
+.chat-working-mark {
+  width: 0.8rem;
+  height: 0.7rem;
+  margin-left: 0.1rem;
+  background: var(--magenta);
+  clip-path: polygon(50% 0, 100% 100%, 0 100%);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .chat-working-mark {
+    animation: chat-working 1.4s ease-in-out infinite alternate;
+  }
+}
+
+@keyframes chat-working {
+  to {
+    opacity: 0.25;
+  }
+}
+
+.chat-to-end {
+  position: absolute;
+  bottom: 0.75rem;
+  left: 50%;
+  background: var(--panel);
+  box-shadow: var(--lift);
+  translate: -50%;
+}
+
+.chat-to-end:active:not(:disabled) {
+  translate: -50% 1px;
+}
+
+.markdown {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.7rem;
+  max-width: 72ch;
+}
+
+.markdown p {
+  color: inherit;
+}
+
+.markdown :is(h1, h2, h3, h4) {
+  margin-top: 0.3rem;
+  font-size: 1.07rem;
+  line-height: 1.35;
+}
+
+.markdown :is(ul, ol) {
+  display: grid;
+  gap: 0.25rem;
+  padding-left: 1.5rem;
+  list-style: disc;
+}
+
+.markdown ol {
+  list-style: decimal;
+}
+
+.markdown li > :is(ul, ol) {
+  margin-top: 0.25rem;
+}
+
+.markdown .contains-task-list {
+  padding-left: 0;
+  list-style: none;
+}
+
+.markdown input[type="checkbox"] {
+  width: 1rem;
+  min-height: 0;
+  margin: 0 0.4rem 0 0;
+  vertical-align: -0.1rem;
+}
+
+.markdown :not(pre) > code {
+  padding: 0.05rem 0.3rem;
+  border-radius: 3px;
+  background: var(--well);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+
+.markdown pre {
+  margin: 0;
+  overflow: auto;
+  padding: 0.7rem 0.9rem;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--well);
+  overflow-wrap: normal;
+}
+
+.markdown blockquote {
+  margin: 0;
+  padding-left: 0.75rem;
+  border-left: 4px solid var(--line);
+  color: var(--muted);
+}
+
+.markdown hr {
+  width: 100%;
+  margin: 0;
+  border: 0;
+  border-top: 1px solid var(--line);
+}
+
+.markdown-table {
+  overflow: auto;
+}
+
+.markdown table {
+  border-collapse: collapse;
+  font-size: 0.93rem;
+}
+
+.markdown :is(th, td) {
+  padding: 0.3rem 0.7rem;
+  border: 1px solid var(--line);
+  text-align: left;
+}
+
+.agent-question {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.75rem;
+  max-height: 60%;
+  overflow: auto;
+  padding: 0.9rem 1rem;
+  border: 1px solid var(--line);
+  border-left: 4px solid var(--amber);
+  border-radius: 8px;
+  background: var(--panel);
+}
+
+.agent-question-text {
+  max-width: none;
+  color: var(--ink);
+  font-family: var(--mono);
+  font-size: 0.87rem;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.agent-answers {
+  display: grid;
+  gap: 0.5rem;
+}
+
+.agent-answers button {
+  min-height: 2.6rem;
+}
+
+.agent-answers li > button {
+  font-weight: 400;
+}
+
+.agent-answers li > button {
+  display: grid;
+  gap: 0;
+  justify-content: start;
+  justify-items: start;
+  width: 100%;
+  padding-block: 0.4rem;
+  text-align: left;
+  white-space: normal;
+}
+
+.agent-answers li > button[aria-pressed="true"] {
+  border-color: var(--blue);
+  background: var(--well);
+  box-shadow: inset 0 0 0 1px var(--blue);
+}
+
+.agent-answers small {
+  color: var(--muted);
+  font-size: 0.87rem;
+  font-weight: 400;
+}
+
+.agent-answers form {
+  display: flex;
+  gap: 0.5rem;
+}
+
+/* A new session */
+
+.new-session {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 1.25rem;
+  max-width: 52rem;
+  padding: 1.25rem;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel);
+  box-shadow: var(--lift);
+}
+
+.new-session-field {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.5rem;
+  justify-items: start;
+}
+
+.new-session-field > label {
+  width: 100%;
+}
+
+.new-session-field > strong {
+  margin-bottom: -0.15rem;
+}
+
+.issue-warning {
+  padding: 0.6rem 0.9rem;
+  border-left: 4px solid var(--amber);
+  background: var(--well);
+  color: var(--ink);
+}
+
+.issue-search {
+  display: flex;
+  gap: 0.5rem;
+}
+
+.issue-list {
+  max-height: 24rem;
+  overflow: auto;
+  border-block: 1px solid var(--line);
+}
+
+.issue-list li + li {
+  border-top: 1px solid var(--line);
+}
+
+.issue-row {
+  display: grid;
+  gap: 0.1rem;
+  justify-content: start;
+  justify-items: start;
+  width: 100%;
+  padding: 0.6rem 0.5rem;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  color: var(--ink);
+  font-weight: 400;
+  text-align: left;
+  white-space: normal;
+}
+
+.issue-row:hover:not(:disabled) {
+  background: var(--well);
+}
+
+.issue-row:focus-visible {
+  outline-offset: -2px;
+}
+
+.issue-row small {
+  color: var(--muted);
+  font-size: 0.87rem;
 }
 
 .terminal-frame {
@@ -1345,6 +1935,16 @@ button.diff-line-number[aria-expanded="true"] {
 
 .composer p {
   font-size: 0.87rem;
+}
+
+.composer button {
+  margin-left: auto;
+}
+
+.composer select {
+  width: auto;
+  max-width: 20rem;
+  min-width: 0;
 }
 
 .activity-list {
@@ -1827,11 +2427,6 @@ details[open] summary {
     padding-left: 1rem;
   }
 
-  .agent-bar-controls select {
-    flex: 1 1 9rem;
-    max-width: none;
-  }
-
   .checks li {
     grid-template-columns: 6rem minmax(0, 1fr);
   }
@@ -1858,8 +2453,50 @@ details[open] summary {
   }
 
   .git-command-form,
-  .notification-control {
+  .earlier-sessions {
     order: 2;
+  }
+
+  .notification-control {
+    order: 3;
+  }
+
+  /* One line for each agent, so that the conversation starts on the first screen. */
+  .agent-session-row {
+    align-items: center;
+    min-height: 2.75rem;
+  }
+
+  .agent-session-row > :last-child {
+    flex: 1;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 0.75rem;
+  }
+
+  .agent-session-row strong {
+    -webkit-line-clamp: 1;
+  }
+
+  .agent-session-row .agent-session-place {
+    display: none;
+  }
+
+  .agent-session-main {
+    scroll-margin-top: 0.75rem;
+  }
+
+  .session-view {
+    height: max(28rem, calc(100svh - 1.5rem));
+  }
+
+  .agent-bar {
+    padding-inline: 0.75rem;
+  }
+
+  .agent-bar-controls button {
+    padding-inline: 0.6rem;
+    font-size: 0.87rem;
   }
 
   .terminal-toolbar {

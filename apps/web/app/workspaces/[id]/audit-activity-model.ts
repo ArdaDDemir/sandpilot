@@ -51,6 +51,7 @@ const actionTitles: Record<string, string> = {
   "workspace.git_pushed": "Git branch pushed",
   "workspace.git_staged": "Git paths staged",
   "workspace.git_unstaged": "Git paths unstaged",
+  "workspace.git_worktree_removed": "Agent folder removed",
   "workspace.preview_exposed": "Preview port exposed",
   "workspace.preview_removed": "Preview port removed",
   "workspace.started": "Workspace started",
@@ -60,6 +61,7 @@ const actionTitles: Record<string, string> = {
 const metadataLabels: Record<string, string> = {
   authMode: "Auth mode",
   branch: "Branch",
+  folder: "Folder",
   internalPort: "Internal port",
   messageLength: "Message length",
   path: "Path",

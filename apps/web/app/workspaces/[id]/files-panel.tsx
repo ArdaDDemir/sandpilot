@@ -3,13 +3,16 @@
 import dynamic from "next/dynamic";
 import { useEffect, useMemo, useState, useRef } from "react";
 import { javascript } from "@codemirror/lang-javascript";
-import type {
-  WorkspaceFileEntry,
-  WorkspaceFileReadResponse,
-  WorkspaceFilesListResponse,
-  WorkspaceFileWriteResponse
+import {
+  worktreeRoot,
+  type WorkspaceFileEntry,
+  type WorkspaceFileReadResponse,
+  type WorkspaceFilesListResponse,
+  type WorkspaceFileWriteResponse,
+  type WorkspaceWorktreesResponse
 } from "@sandpilot/shared";
 import { apiUrl } from "../../api";
+import { FolderSelect } from "./folder-select";
 
 const CodeMirror = dynamic(() => import("@uiw/react-codemirror"), {
   ssr: false
@@ -17,8 +20,15 @@ const CodeMirror = dynamic(() => import("@uiw/react-codemirror"), {
 
 type FilesPanelProps = {
   active: boolean;
+  /** The folder of an agent, or null for the project folder. */
+  folder: string | null;
+  folders: WorkspaceWorktreesResponse | null;
+  onFolder: (folder: string | null) => void;
   workspaceId: string;
 };
+
+const rootOf = (folder: string | null) =>
+  folder ? `${worktreeRoot.replace("/workspace/", "")}/${folder}` : "";
 
 const parentPathOf = (path: string) => {
   const parts = path.split("/").filter(Boolean);
@@ -45,9 +55,16 @@ const fileLanguageExtensions = (path: string) => {
   return [];
 };
 
-export function FilesPanel({ active, workspaceId }: FilesPanelProps) {
+export function FilesPanel({
+  active,
+  folder,
+  folders,
+  onFolder,
+  workspaceId
+}: FilesPanelProps) {
+  const root = rootOf(folder);
   const [content, setContent] = useState("");
-  const [currentPath, setCurrentPath] = useState("");
+  const [currentPath, setCurrentPath] = useState(root);
   const [dirty, setDirty] = useState(false);
   const [entries, setEntries] = useState<WorkspaceFileEntry[]>([]);
   const [error, setError] = useState<string | null>(null);
@@ -58,6 +75,8 @@ export function FilesPanel({ active, workspaceId }: FilesPanelProps) {
 
   // Always current, unlike the value captured by a running save.
   const contentRef = useRef("");
+  const directoryRequest = useRef(0);
+  const shownRoot = useRef(root);
   const [prefersDark, setPrefersDark] = useState(false);
 
   const extensions = useMemo(
@@ -68,6 +87,8 @@ export function FilesPanel({ active, workspaceId }: FilesPanelProps) {
   const discardMessage = `Discard unsaved changes to ${openFile ?? "this file"}?`;
 
   const loadDirectory = async (path: string) => {
+    const request = ++directoryRequest.current;
+    const isLatest = () => request === directoryRequest.current;
     setError(null);
     setLoading(true);
 
@@ -81,6 +102,10 @@ export function FilesPanel({ active, workspaceId }: FilesPanelProps) {
       const body = (await response.json()) as
         | WorkspaceFilesListResponse
         | { error?: string | { message?: string } };
+
+      if (!isLatest()) {
+        return;
+      }
 
       if (!response.ok) {
         const errorBody = body as { error?: string | { message?: string } };
@@ -96,9 +121,13 @@ export function FilesPanel({ active, workspaceId }: FilesPanelProps) {
       setCurrentPath(next.path);
       setEntries(next.entries);
     } catch {
-      setError("Failed to load files");
+      if (isLatest()) {
+        setError("Failed to load files");
+      }
     } finally {
-      setLoading(false);
+      if (isLatest()) {
+        setLoading(false);
+      }
     }
   };
 
@@ -209,12 +238,13 @@ export function FilesPanel({ active, workspaceId }: FilesPanelProps) {
       return;
     }
 
-    void loadDirectory(currentPath);
+    void loadDirectory(shownRoot.current === root ? currentPath : root);
+    shownRoot.current = root;
 
     if (openFile && !dirty) {
       void openTextFile(openFile);
     }
-  }, [active, workspaceId]);
+  }, [active, root, workspaceId]);
 
   useEffect(() => {
     if (!dirty) {
@@ -259,7 +289,9 @@ export function FilesPanel({ active, workspaceId }: FilesPanelProps) {
           </button>
         </div>
 
-        {currentPath ? (
+        <FolderSelect folder={folder} folders={folders} onChange={onFolder} />
+
+        {currentPath && currentPath !== root ? (
           <button
             className="file-row file-directory"
             onClick={() => loadDirectory(parentPathOf(currentPath))}
