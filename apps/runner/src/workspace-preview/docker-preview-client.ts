@@ -11,6 +11,9 @@ type CommandResult = {
   stderr: string;
 };
 
+// Responses are held in memory twice on the way to the browser.
+const maxPreviewBytes = 32 * 1024 * 1024;
+
 const portCheckScript = String.raw`
 const net = require("node:net");
 const port = Number(process.argv[1]);
@@ -52,7 +55,19 @@ export const createDockerWorkspacePreviewClient = (
     const stdoutChunks: Buffer[] = [];
     const stderrChunks: Buffer[] = [];
 
-    stdout.on("data", (chunk: Buffer) => stdoutChunks.push(chunk));
+    let receivedBytes = 0;
+
+    stdout.on("data", (chunk: Buffer) => {
+      receivedBytes += chunk.length;
+
+      if (receivedBytes > maxPreviewBytes) {
+        stdoutChunks.length = 0;
+        stream.destroy();
+        return;
+      }
+
+      stdoutChunks.push(chunk);
+    });
     stderr.on("data", (chunk: Buffer) => stderrChunks.push(chunk));
     docker.modem.demuxStream(stream, stdout, stderr);
 
@@ -61,6 +76,10 @@ export const createDockerWorkspacePreviewClient = (
       stream.on("close", resolve);
       stream.on("error", reject);
     });
+
+    if (receivedBytes > maxPreviewBytes) {
+      throw new Error("The response is larger than the 32 MB preview limit");
+    }
 
     const inspect = await exec.inspect();
 
@@ -89,7 +108,8 @@ export const createDockerWorkspacePreviewClient = (
     const body = buffer.slice(separatorIndex + separator.length);
     const headerLines = rawHeaders.split(/\r?\n/u);
     const statusMatch = headerLines[0]?.match(/^HTTP\/\d(?:\.\d)?\s+(\d+)/u);
-    const headers: Record<string, string> = {};
+    const headers: Record<string, string | string[]> = {};
+    const cookies: string[] = [];
 
     for (const line of headerLines.slice(1)) {
       const index = line.indexOf(":");
@@ -98,10 +118,16 @@ export const createDockerWorkspacePreviewClient = (
         const name = line.slice(0, index).trim().toLowerCase();
         const value = line.slice(index + 1).trim();
 
-        if (!["connection", "content-length", "transfer-encoding"].includes(name)) {
+        if (name === "set-cookie") {
+          cookies.push(value);
+        } else if (!["connection", "content-length", "transfer-encoding"].includes(name)) {
           headers[name] = value;
         }
       }
+    }
+
+    if (cookies.length > 0) {
+      headers["set-cookie"] = cookies;
     }
 
     return {
@@ -116,6 +142,8 @@ export const createDockerWorkspacePreviewClient = (
       const url = `http://127.0.0.1:${internalPort}${path}`;
       const result = await runContainerCommand(containerId, [
         "curl",
+        "--globoff",
+        "--path-as-is",
         "--include",
         "--silent",
         "--show-error",

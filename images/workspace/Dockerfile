@@ -1,9 +1,10 @@
-FROM node:22-bookworm-slim
+FROM node:24-bookworm-slim
 
-ENV DEBIAN_FRONTEND=noninteractive
-ARG CODEX_CLI_PACKAGE="@openai/codex@0.128.0"
+ENV LANG=C.UTF-8
+ARG CODEX_CLI_PACKAGE="@openai/codex@0.180.0"
 
-RUN apt-get update \
+RUN export DEBIAN_FRONTEND=noninteractive \
+  && apt-get update \
   && apt-get install -y --no-install-recommends \
     bash \
     build-essential \
@@ -12,7 +13,9 @@ RUN apt-get update \
     git \
     iproute2 \
     jq \
+    less \
     lsof \
+    nano \
     net-tools \
     openssh-client \
     procps \
@@ -20,9 +23,8 @@ RUN apt-get update \
     python3-pip \
     ripgrep \
     unzip \
-  && corepack enable \
-  && corepack prepare pnpm@9.15.0 --activate \
-  && npm install -g "${CODEX_CLI_PACKAGE}" \
+  && npm install -g pnpm@9.15.0 "${CODEX_CLI_PACKAGE}" \
+  && npm cache clean --force \
   && groupadd --gid 10001 agent \
   && useradd --uid 10001 --gid 10001 --create-home --shell /bin/bash agent \
   && mkdir -p /workspace \

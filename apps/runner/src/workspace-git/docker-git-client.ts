@@ -1,5 +1,6 @@
 import Docker from "dockerode";
 import { PassThrough } from "node:stream";
+import { githubAuthEnv } from "./github-auth-env.js";
 import type { DockerWorkspaceGitClient } from "./git-service.js";
 
 type CommandResult = {
@@ -48,14 +49,16 @@ export const createDockerWorkspaceGitClient = (
 
   const runGit = async (
     containerId: string,
-    args: string[]
+    args: string[],
+    env: string[] = []
   ): Promise<CommandResult> => {
     const container = docker.getContainer(containerId);
     const exec = await container.exec({
       AttachStderr: true,
       AttachStdin: false,
       AttachStdout: true,
-      Cmd: ["git", ...args],
+      Cmd: ["git", "-c", "core.quotepath=false", ...args],
+      Env: ["GIT_TERMINAL_PROMPT=0", ...env],
       Tty: false,
       User: "agent",
       WorkingDir: "/workspace"
@@ -142,9 +145,13 @@ export const createDockerWorkspaceGitClient = (
 
       return [unstaged, staged].filter(Boolean).join("\n");
     },
-    async push({ branch, containerId, remote }) {
+    async push({ branch, containerId, gitAuthHeader, remote }) {
       return requireSuccessResult(
-        await runGit(containerId, buildGitPushArgs(remote, branch)),
+        await runGit(
+          containerId,
+          buildGitPushArgs(remote, branch),
+          githubAuthEnv(gitAuthHeader)
+        ),
         "Git push failed"
       );
     },
@@ -159,6 +166,7 @@ export const createDockerWorkspaceGitClient = (
         await runGit(containerId, [
           "status",
           "--porcelain=v1",
+          "-z",
           "--untracked-files=all"
         ]),
         "Git status failed"

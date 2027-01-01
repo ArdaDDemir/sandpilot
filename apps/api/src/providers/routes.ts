@@ -1,3 +1,4 @@
+import type { SessionCookieOptions } from "../auth/session.js";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import {
   providerCatalog,
@@ -21,7 +22,7 @@ import type { RunnerClient } from "../runner/client.js";
 type ProviderRouteOptions = {
   auditEventStore?: AuditEventStore;
   authSecret: string;
-  isProduction: boolean;
+  sessionCookie: SessionCookieOptions;
   providerStore: ProviderAccountStore;
   runnerClient: RunnerClient;
   userStore: AuthUserStore;
@@ -393,7 +394,11 @@ export const registerProviderRoutes = async (
         return;
       }
 
+      // Writing to the raw response skips headers set by plugins. Without the CORS
+      // ones, browsers refuse the stream because the dashboard is another origin.
+      reply.hijack();
       reply.raw.writeHead(200, {
+        ...(reply.getHeaders() as Record<string, string | string[]>),
         "Cache-Control": "no-cache, no-transform",
         Connection: "keep-alive",
         "Content-Type": "text/event-stream"
@@ -402,13 +407,21 @@ export const registerProviderRoutes = async (
       const abortController = new AbortController();
       request.raw.on("close", () => abortController.abort());
 
-      const pendingStatusUpdates: Array<Promise<ProviderAccountRecord>> = [];
+      const pendingStatusUpdates: Array<Promise<unknown>> = [];
+      const updateStatus = (status: "CONNECTED" | "ERROR") => {
+        // Handled here: nothing awaits these promises until the stream ends.
+        pendingStatusUpdates.push(
+          options.providerStore
+            .updateStatus(userId, "CODEX", status)
+            .catch((error: unknown) => {
+              request.log.error({ error }, "failed to store Codex auth status");
+            })
+        );
+      };
       const writeEvent = (event: CodexAuthEvent) => {
         if (event.type === "status") {
           if (event.status === "CONNECTED") {
-            pendingStatusUpdates.push(
-              options.providerStore.updateStatus(userId, "CODEX", "CONNECTED")
-            );
+            updateStatus("CONNECTED");
           }
 
           if (
@@ -416,9 +429,7 @@ export const registerProviderRoutes = async (
             event.status === "TIMEOUT" ||
             event.status === "CANCELLED"
           ) {
-            pendingStatusUpdates.push(
-              options.providerStore.updateStatus(userId, "CODEX", "ERROR")
-            );
+            updateStatus("ERROR");
           }
         }
 

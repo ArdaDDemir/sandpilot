@@ -1,4 +1,6 @@
 import Docker from "dockerode";
+import { randomUUID } from "node:crypto";
+import { StringDecoder } from "node:string_decoder";
 import { access } from "node:fs/promises";
 import path from "node:path";
 import type {
@@ -10,6 +12,7 @@ import type {
   RunnerCodexSessionStartResponse
 } from "@sandpilot/shared";
 import { createSecretPathResolver } from "../secrets/secret-paths.js";
+import { createExecResizer } from "../terminal/exec-resizer.js";
 
 const legacyCredentialMountTarget = "/home/agent/.codex";
 const credentialMountTarget = "/home/agent/.sandpilot/provider-auth/codex";
@@ -20,15 +23,12 @@ const dockerDesktopWindowsMountPattern =
 const maxBufferedSessionMessages = 200;
 const escapeCharacter = String.fromCharCode(27);
 const bellCharacter = String.fromCharCode(7);
-const sensitiveSessionPatterns = [
-  /auth\.json/i,
-  /access[_-]?token/i,
-  /refresh[_-]?token/i,
-  /id[_-]?token/i,
-  /api[_-]?key/i,
-  /bearer\s+[a-z0-9._-]+/i,
-  /"token"\s*:/i,
-  /secret/i
+// Matches credential values, not words such as "secret" that appear in ordinary code.
+const credentialPatterns = [
+  /("(?:access_token|refresh_token|id_token|token|OPENAI_API_KEY)"\s*:\s*")[^"]+/gi,
+  /(\bbearer\s+)[A-Za-z0-9._~+/-]{16,}=*/gi,
+  /(\b)eyJ[\w-]{8,}\.[\w-]{8,}\.[\w-]+/g,
+  /(\b)(?:sk-[\w-]{20,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_\w{20,})/g
 ];
 
 export const normalizeMountPathForComparison = (value: string) => {
@@ -79,39 +79,11 @@ const stripOscCodes = (value: string) => {
   return output;
 };
 
-const stripCsiCodes = (value: string) => {
-  let output = "";
-
-  for (let index = 0; index < value.length; index += 1) {
-    if (value[index] === escapeCharacter && value[index + 1] === "[") {
-      index += 2;
-
-      while (index < value.length && !/[A-Za-z]/.test(value[index] ?? "")) {
-        index += 1;
-      }
-
-      continue;
-    }
-
-    output += value[index];
-  }
-
-  return output;
-};
-
-export const sanitizeCodexSessionOutput = (data: string) => {
-  const withoutOsc = stripOscCodes(data);
-  const normalized = stripCsiCodes(withoutOsc).trim();
-
-  if (
-    normalized &&
-    sensitiveSessionPatterns.some((pattern) => pattern.test(normalized))
-  ) {
-    return "[redacted sensitive auth output]";
-  }
-
-  return withoutOsc;
-};
+export const sanitizeCodexSessionOutput = (data: string) =>
+  credentialPatterns.reduce(
+    (output, pattern) => output.replace(pattern, "$1[redacted]"),
+    stripOscCodes(data)
+  );
 
 export type CodexSessionProcess = {
   close(): void;
@@ -139,6 +111,7 @@ export type DockerCodexSessionClient = {
   }): Promise<CodexSessionProcess>;
   prepareCodexHome?(input: {
     containerId: string;
+    resume: boolean;
     sourceCodexHome: string;
     user: string;
     writableCodexHome: string;
@@ -168,6 +141,8 @@ type ActiveSession = {
 export class CodexSessionManager {
   private readonly dockerClient: DockerCodexSessionClient;
   private readonly secretPaths: ReturnType<typeof createSecretPathResolver>;
+  // Starts at the current time so that it keeps increasing after a restart.
+  private lastSeq = Date.now() * 1000;
   private readonly sessions = new Map<string, ActiveSession>();
   private readonly sessionByWorkspace = new Map<string, string>();
 
@@ -230,8 +205,11 @@ export class CodexSessionManager {
     const subscribers = new Set<(message: AgentSessionServerMessage) => void>();
     const outputBuffer: AgentSessionServerMessage[] = [];
     const writableCodexHome = `${writableCodexHomeRoot}/${agentSessionId}`;
-    const publish = (message: AgentSessionServerMessage) => {
+    const publish = (original: AgentSessionServerMessage) => {
+      let message = original;
+
       if (message.type === "output") {
+        message = { ...message, seq: ++this.lastSeq };
         outputBuffer.push(message);
 
         if (outputBuffer.length > maxBufferedSessionMessages) {
@@ -248,6 +226,7 @@ export class CodexSessionManager {
     try {
       await this.dockerClient.prepareCodexHome?.({
         containerId,
+        resume: Boolean(resumeProviderSessionId),
         sourceCodexHome: readiness.ok.credentialMountTarget,
         user: "agent",
         writableCodexHome
@@ -265,8 +244,12 @@ export class CodexSessionManager {
             type: "disconnected",
             message: "Codex session closed"
           });
-          this.sessions.delete(agentSessionId);
-          this.sessionByWorkspace.delete(workspaceId);
+
+          // A stopped process can close after the same session was resumed.
+          if (this.sessions.get(agentSessionId)?.subscribers === subscribers) {
+            this.sessions.delete(agentSessionId);
+            this.sessionByWorkspace.delete(workspaceId);
+          }
         },
         onData: (data) => {
           const sanitizedData = sanitizeCodexSessionOutput(data);
@@ -439,7 +422,7 @@ export class CodexSessionManager {
             "codex-credentials",
             "Codex credentials",
             "Codex auth files were not found for this user.",
-            "Open Settings > Providers and complete Codex device auth."
+            "Open Providers and connect Codex."
           )
     );
 
@@ -564,9 +547,11 @@ const error = (
 export const createCodexHomePreparationScript = () =>
   [
     "set -eu",
-    'rm -rf "$SANDPILOT_CODEX_HOME"',
+    // Resuming needs the conversation that Codex stored here. Its own auth file may
+    // also be newer than the mounted one, because Codex refreshes tokens.
+    'if [ "${SANDPILOT_CODEX_RESUME:-0}" = 1 ]; then copy=-au; else copy=-a; rm -rf "$SANDPILOT_CODEX_HOME"; fi',
     'mkdir -p "$SANDPILOT_CODEX_HOME"',
-    'cp -a "$SANDPILOT_CODEX_SOURCE"/. "$SANDPILOT_CODEX_HOME"/',
+    'cp "$copy" "$SANDPILOT_CODEX_SOURCE"/. "$SANDPILOT_CODEX_HOME"/',
     'config_file="$SANDPILOT_CODEX_HOME/config.toml"',
     'touch "$config_file"',
     'if ! grep -Eq \'^\\[projects\\."/workspace"\\]\' "$config_file"; then',
@@ -612,8 +597,8 @@ export const createDockerCodexSessionClient = (
     return inspect.ExitCode === 0;
   };
 
-  const killCodexProcess = async (containerId: string, codexHome: string) => {
-    if (!isSafeWritableCodexHome(codexHome)) {
+  const killCodexProcess = async (containerId: string, pidFile: string) => {
+    if (!isSafeWritableCodexHome(pidFile)) {
       return;
     }
 
@@ -633,7 +618,7 @@ export const createDockerCodexSessionClient = (
           'rm -f "$SANDPILOT_CODEX_PID_FILE"'
         ].join("\n")
       ],
-      Env: [`SANDPILOT_CODEX_PID_FILE=${codexHome}/sandpilot-codex.pid`],
+      Env: [`SANDPILOT_CODEX_PID_FILE=${pidFile}`],
       Tty: false,
       User: "root",
       WorkingDir: "/workspace"
@@ -665,6 +650,7 @@ export const createDockerCodexSessionClient = (
     },
     async prepareCodexHome({
       containerId,
+      resume,
       sourceCodexHome,
       user,
       writableCodexHome
@@ -689,6 +675,7 @@ export const createDockerCodexSessionClient = (
         ],
         Env: [
           `SANDPILOT_CODEX_HOME=${writableCodexHome}`,
+          `SANDPILOT_CODEX_RESUME=${resume ? 1 : 0}`,
           `SANDPILOT_CODEX_SOURCE=${sourceCodexHome}`,
           `SANDPILOT_CODEX_USER=${user}`
         ],
@@ -718,6 +705,8 @@ export const createDockerCodexSessionClient = (
       user,
       workingDir
     }) {
+      // Unique, so that stopping an old process never targets a resumed one.
+      const pidFile = `${codexHome}/sandpilot-${randomUUID()}.pid`;
       const container = docker.getContainer(containerId);
       const exec = await container.exec({
         AttachStderr: true,
@@ -734,7 +723,7 @@ export const createDockerCodexSessionClient = (
           `CODEX_HOME=${codexHome}`,
           "HOME=/home/agent",
           "SHELL=/bin/bash",
-          `SANDPILOT_CODEX_PID_FILE=${codexHome}/sandpilot-codex.pid`,
+          `SANDPILOT_CODEX_PID_FILE=${pidFile}`,
           "TERM=xterm-256color"
         ],
         Tty: true,
@@ -747,11 +736,21 @@ export const createDockerCodexSessionClient = (
         stdin: true,
         Tty: true
       });
+      const resize = createExecResizer(exec);
       let closed = false;
 
+      // Multi-byte characters can be split across chunks.
+      const decoder = new StringDecoder("utf8");
+
       stream.on("data", (chunk: Buffer) => {
-        onData(chunk.toString("utf8"));
+        const data = decoder.write(chunk);
+
+        if (data) {
+          onData(data);
+        }
       });
+      // Without a listener, a dropped Docker connection would end the process.
+      stream.on("error", () => stream.destroy());
       stream.on("end", () => {
         closed = true;
         onClose();
@@ -765,16 +764,16 @@ export const createDockerCodexSessionClient = (
 
       return {
         close() {
-          void killCodexProcess(containerId, codexHome).finally(() => {
-            stream.end();
-            (stream as { destroy?: () => void }).destroy?.();
-          });
+          // The container may already be gone, in which case there is nothing to kill.
+          void killCodexProcess(containerId, pidFile)
+            .catch(() => undefined)
+            .then(() => {
+              stream.end();
+              stream.destroy();
+            });
         },
         resize(cols, rows) {
-          void exec.resize({
-            h: rows,
-            w: cols
-          });
+          void resize(cols, rows);
         },
         write(data) {
           stream.write(data);

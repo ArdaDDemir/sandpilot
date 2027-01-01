@@ -1,8 +1,29 @@
 import Docker from "dockerode";
+import { randomUUID } from "node:crypto";
+import { StringDecoder } from "node:string_decoder";
 import type {
   DockerTerminalClient,
   DockerTerminalSession
 } from "./terminal-service.js";
+import { createExecResizer } from "./exec-resizer.js";
+import { createShellCleanupCommand, createShellCommand } from "./shell-commands.js";
+
+const endIdleShells = async (
+  container: Docker.Container,
+  terminalIdEnv: string,
+  user: string
+) => {
+  try {
+    const exec = await container.exec({
+      Cmd: createShellCleanupCommand(),
+      Env: [terminalIdEnv],
+      User: user
+    });
+    await exec.start({ Detach: true });
+  } catch {
+    // The container has stopped or is gone, and its shells with it.
+  }
+};
 
 export const createDockerTerminalClient = (
   docker = new Docker()
@@ -17,11 +38,13 @@ export const createDockerTerminalClient = (
       workingDir
     }): Promise<DockerTerminalSession> {
       const container = docker.getContainer(containerId);
+      const terminalIdEnv = `SANDPILOT_TERMINAL_ID=${randomUUID()}`;
       const exec = await container.exec({
         AttachStderr: true,
         AttachStdin: true,
         AttachStdout: true,
-        Cmd: command,
+        Cmd: createShellCommand(command),
+        Env: ["TERM=xterm-256color", terminalIdEnv],
         Tty: true,
         User: user,
         WorkingDir: workingDir
@@ -32,11 +55,21 @@ export const createDockerTerminalClient = (
         stdin: true,
         Tty: true
       });
+      const resize = createExecResizer(exec);
       let closed = false;
 
+      // Multi-byte characters can be split across chunks.
+      const decoder = new StringDecoder("utf8");
+
       stream.on("data", (chunk: Buffer) => {
-        onData(chunk.toString("utf8"));
+        const data = decoder.write(chunk);
+
+        if (data) {
+          onData(data);
+        }
       });
+      // Without a listener, a dropped Docker connection would end the process.
+      stream.on("error", () => stream.destroy());
       stream.on("end", () => {
         closed = true;
         onClose();
@@ -51,12 +84,10 @@ export const createDockerTerminalClient = (
       return {
         close() {
           stream.end();
+          void endIdleShells(container, terminalIdEnv, user);
         },
         resize(cols, rows) {
-          void exec.resize({
-            h: rows,
-            w: cols
-          });
+          void resize(cols, rows);
         },
         write(data) {
           stream.write(data);

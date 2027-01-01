@@ -1,51 +1,24 @@
-import { cookies } from "next/headers";
-import { redirect } from "next/navigation";
+import type { Metadata } from "next";
 import type { WorkspacesResponse } from "@sandpilot/shared";
-import { AppNav } from "../app-nav";
-import { LogoutButton } from "../logout-button";
+import { AppShell } from "../app-shell";
+import { PageHeader } from "../page-header";
+import { apiGet } from "../server-api";
 import { WorkspaceList } from "./workspace-list";
 
 export const dynamic = "force-dynamic";
+export const metadata: Metadata = { title: "Workspaces" };
 
-const apiUrl = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:4000";
+export default async function WorkspacesPage() {
+  const response = await apiGet<WorkspacesResponse>("/workspaces");
 
-const getWorkspaces = async () => {
-  const cookieHeader = (await cookies()).toString();
-  const response = await fetch(`${apiUrl}/workspaces`, {
-    cache: "no-store",
-    headers: {
-      cookie: cookieHeader
-    }
-  });
-
-  if (response.status === 401) {
-    redirect("/login");
-  }
-
-  if (!response.ok) {
+  if (!response) {
     throw new Error("Failed to load workspaces");
   }
 
-  return (await response.json()) as WorkspacesResponse;
-};
-
-export default async function WorkspacesPage() {
-  const { workspaces } = await getWorkspaces();
-
   return (
-    <main className="shell">
-      <section className="header dashboard-header">
-        <p className="eyebrow">Workspaces</p>
-        <div>
-          <h1>Workspaces</h1>
-          <p>Create and control Docker-backed coding workspaces.</p>
-        </div>
-        <AppNav active="workspaces">
-          <LogoutButton />
-        </AppNav>
-      </section>
-
-      <WorkspaceList initialWorkspaces={workspaces} />
-    </main>
+    <AppShell active="workspaces">
+      <PageHeader title="Workspaces" />
+      <WorkspaceList initialWorkspaces={response.workspaces} showCreateForm />
+    </AppShell>
   );
 }

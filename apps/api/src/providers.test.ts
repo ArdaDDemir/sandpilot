@@ -8,6 +8,8 @@ import type {
 } from "./audit-events/types.js";
 import { createSessionToken, sessionCookieName } from "./auth/session.js";
 import type { AuthUserRecord } from "./auth/types.js";
+import { encryptProviderCredential } from "./providers/credentials.js";
+import { githubAuthHeaderFor } from "./providers/github-auth-header.js";
 import type { ProviderAccountRecord, ProviderAccountStore } from "./providers/types.js";
 import type { RunnerClient } from "./runner/client.js";
 
@@ -17,7 +19,6 @@ const config = {
   corsOrigin: "http://localhost:3000",
   databaseUrl: "postgresql://example",
   publicApiUrl: "http://localhost:4000",
-  redisUrl: "redis://localhost:6379",
   runnerPort: 4001,
   runnerUrl: "http://localhost:4001",
   sandpilotSecretsDir: ".sandpilot/test-secrets",
@@ -789,4 +790,74 @@ test("provider actions reject unsupported providers", async () => {
   assert.equal(response.json().error, "Unsupported provider");
 
   await server.close();
+});
+
+test("codex auth events can be read by the dashboard origin", async () => {
+  // No provider account exists, so storing the status fails. The stream must still end.
+  const stores = createMemoryStores();
+  const server = await createApiServer({
+    config,
+    providerStore: stores.providerStore,
+    runnerClient: {
+      async getHealth() {
+        throw new Error("not used");
+      },
+      async streamCodexAuthEvents(_userId, onEvent, signal) {
+        // Long enough to notice a stream that is aborted while the browser listens.
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        assert.equal(signal?.aborted, false);
+        onEvent({
+          createdAt: new Date().toISOString(),
+          message: "connected",
+          status: "CONNECTED",
+          type: "status"
+        });
+        return { ok: true };
+      }
+    } as RunnerClient,
+    userStore: stores.userStore
+  });
+  await server.listen({ port: 0 });
+  const address = server.server.address();
+
+  if (!address || typeof address === "string") {
+    throw new Error("Expected API server address");
+  }
+
+  const response = await fetch(
+    `http://127.0.0.1:${address.port}/providers/codex/connect/events`,
+    {
+      headers: {
+        cookie: `${sessionCookieName}=${await createSessionToken("user_1", config.authSecret)}`,
+        origin: config.corsOrigin
+      },
+      signal: AbortSignal.timeout(3000)
+    }
+  );
+
+  assert.equal(response.headers.get("content-type"), "text/event-stream");
+  assert.equal(response.headers.get("access-control-allow-origin"), config.corsOrigin);
+  assert.equal(response.headers.get("access-control-allow-credentials"), "true");
+  assert.match(await response.text(), /"status":"CONNECTED"/);
+
+  await server.close();
+});
+
+test("a stored GitHub token from another AUTH_SECRET counts as not connected", async () => {
+  const encryptedBlob = encryptProviderCredential("token", "first-secret");
+  const headerWith = (authSecret: string) =>
+    githubAuthHeaderFor(
+      {
+        authSecret,
+        providerStore: {
+          async getCredential() {
+            return { encryptedBlob, storageMode: "DB_ENCRYPTED" };
+          }
+        } as unknown as ProviderAccountStore
+      },
+      "user_1"
+    );
+
+  assert.match((await headerWith("first-secret")) ?? "", /^Authorization: Basic /);
+  assert.equal(await headerWith("second-secret"), null);
 });

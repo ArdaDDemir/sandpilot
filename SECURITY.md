@@ -1,19 +1,26 @@
-# Security Policy
+# Security policy
 
-Sandpilot is early alpha software for running coding agents that can execute code inside Docker workspaces. Do not expose Sandpilot publicly without hardening the deployment, placing it behind TLS and trusted network controls, and using strong authentication/session secrets.
+## Reporting a vulnerability
 
-## Reporting Security Issues
+Report vulnerabilities privately:
+[open a private report](https://github.com/ArdaDDemir/sandpilot/security/advisories/new).
 
-Before broad public release, this repository should publish a private security contact or enable GitHub Security Advisories.
+Include the affected version or commit, the steps to reproduce, and what an
+attacker gains. Do not open a public issue, and never include real tokens,
+`auth.json` contents, cookies or private keys.
 
-If no private contact is listed, open a minimal public issue asking for a private reporting path. Do not include exploit details, provider tokens, `auth.json` contents, private keys, cookies, or database credentials in a public issue.
+## Supported versions
 
-## Sensitive Provider Credentials
+Sandpilot is alpha software. Only the latest release and `main` receive fixes.
 
-Provider credentials are sensitive. Codex auth files and other provider secrets must be treated like tokens or private keys. Sandpilot should never print raw token contents, return them to the frontend, or store them in terminal events.
+## Scope
 
-## Alpha Warning
+Workspace users can run any code inside their own container. That is the purpose
+of the product and not a vulnerability. Reports of interest include:
 
-Workspace containers are not a complete security boundary. The runner uses Docker on the host, and workspace users/agents can execute code inside their containers. Use Sandpilot alpha only on infrastructure you control.
+- reaching the host, the runner or another user's workspace from a workspace;
+- using the API or runner without valid credentials;
+- a website or a preview acting as the logged-in user;
+- provider credentials leaking to the browser, logs or stored events.
 
-For more detail, see [docs/security.md](docs/security.md) and [docs/known-limitations.md](docs/known-limitations.md).
+[docs/security.md](docs/security.md) describes the boundaries and known gaps.

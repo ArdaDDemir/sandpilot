@@ -11,23 +11,19 @@ import type {
   CodexWorkspaceDiagnosticsResponse,
   DiagnosticCheck
 } from "@sandpilot/shared";
+import { apiSocketUrl, apiUrl } from "../../api";
+import { terminalOptions } from "../../terminal-theme";
 
 type AgentPanelProps = {
   workspaceId: string;
 };
 
-const apiUrl = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:4000";
-
-const agentStreamUrlFor = (workspaceId: string, sessionId: string) => {
-  const baseUrl = apiUrl
-    .replace(/^http:/, "ws:")
-    .replace(/^https:/, "wss:")
-    .replace(/\/+$/, "");
-
-  return `${baseUrl}/workspaces/${encodeURIComponent(
-    workspaceId
-  )}/agent-sessions/${encodeURIComponent(sessionId)}/stream`;
-};
+const agentStreamUrlFor = (workspaceId: string, sessionId: string) =>
+  apiSocketUrl(
+    `/workspaces/${encodeURIComponent(workspaceId)}/agent-sessions/${encodeURIComponent(
+      sessionId
+    )}/stream`
+  );
 
 const formatSessionTime = (session: AgentSessionCard) => {
   const value = session.startedAt ?? session.createdAt;
@@ -59,7 +55,7 @@ export function AgentPanel({ workspaceId }: AgentPanelProps) {
   const [sessions, setSessions] = useState<AgentSessionCard[]>([]);
   const [session, setSession] = useState<AgentSessionCard | null>(null);
   const [socketReady, setSocketReady] = useState(false);
-  const [status, setStatus] = useState("Idle");
+  const [status, setStatus] = useState("No session selected");
 
   const loadSessionEvents = async (nextSession: AgentSessionCard) => {
     terminalRef.current?.clear();
@@ -111,6 +107,8 @@ export function AgentPanel({ workspaceId }: AgentPanelProps) {
 
       if (parsed.type === "connected") {
         setStatus("Codex ready");
+        // Sizes sent before the runner connection opens are dropped.
+        fitTerminalRef.current();
         return;
       }
 
@@ -231,17 +229,7 @@ export function AgentPanel({ workspaceId }: AgentPanelProps) {
         return undefined;
       }
 
-      const terminal = new Terminal({
-        cols: 100,
-        cursorBlink: true,
-        fontFamily: "SFMono-Regular, Consolas, Liberation Mono, monospace",
-        fontSize: 13,
-        rows: 24,
-        theme: {
-          background: "#17201b",
-          foreground: "#f7f4ee"
-        }
-      });
+      const terminal = new Terminal({ ...terminalOptions, cols: 100 });
       const fitAddon = new FitAddon();
 
       terminal.loadAddon(fitAddon);
@@ -492,18 +480,16 @@ export function AgentPanel({ workspaceId }: AgentPanelProps) {
   const canResume =
     session?.status === "STOPPED" && Boolean(session.providerSessionId);
 
+  const problems = diagnostics.filter((check) => check.status !== "OK");
+
   return (
     <section className="terminal-panel" aria-label="Codex agent session">
       <div className="agent-session-layout">
         <aside className="agent-session-sidebar" aria-label="Codex session history">
           <div className="agent-sidebar-header">
             <div>
-              <h2>Codex</h2>
-              <p>{sessions.length} sessions</p>
+              <h2>Sessions</h2>
             </div>
-            <button disabled={pending || session?.status === "RUNNING"} onClick={startCodex} type="button">
-              New
-            </button>
           </div>
 
           <div className="agent-session-list">
@@ -517,13 +503,12 @@ export function AgentPanel({ workspaceId }: AgentPanelProps) {
                   onClick={() => void selectSession(item)}
                   type="button"
                 >
-                  <strong>{item.provider} session</strong>
+                  <strong>{formatSessionTime(item)}</strong>
                   <span>{statusLabelFor(item)}</span>
-                  <small>{formatSessionTime(item)}</small>
                 </button>
               ))
             ) : (
-              <p className="agent-session-empty">No Codex sessions yet.</p>
+              <p className="agent-session-empty">Sessions you start appear here.</p>
             )}
           </div>
         </aside>
@@ -531,12 +516,12 @@ export function AgentPanel({ workspaceId }: AgentPanelProps) {
         <div className="agent-session-main">
           <div className="terminal-toolbar">
             <div>
-              <h2>Agent</h2>
-              <p>{session ? `${status} - ${session.id}` : status}</p>
+              <h2>Codex</h2>
+              <p role="status">{status}</p>
             </div>
             <div className="provider-actions">
               <button disabled={pending || session?.status === "RUNNING"} onClick={startCodex} type="button">
-                Start Codex Session
+                Start session
               </button>
               <button
                 className="secondary-button"
@@ -557,14 +542,13 @@ export function AgentPanel({ workspaceId }: AgentPanelProps) {
             </div>
           </div>
 
-          {error ? <p className="form-error">{error}</p> : null}
+          {error ? <p className="form-error" role="alert">{error}</p> : null}
 
-          {diagnostics.length > 0 ? (
+          {problems.length > 0 ? (
             <div className="agent-diagnostics" aria-label="Codex setup diagnostics">
-              {diagnostics.map((check) => (
+              {problems.map((check) => (
                 <div className={`agent-check agent-check-${check.status.toLowerCase()}`} key={check.id}>
                   <strong>{check.label}</strong>
-                  <span>{check.status.toLowerCase()}</span>
                   <p>{check.message}</p>
                   {check.fix ? <small>{check.fix}</small> : null}
                 </div>
@@ -578,8 +562,8 @@ export function AgentPanel({ workspaceId }: AgentPanelProps) {
             <textarea
               aria-label="Codex prompt"
               onChange={(event) => setInput(event.target.value)}
-              placeholder="Send a prompt to Codex"
-              rows={3}
+              placeholder="Describe a task for Codex"
+              rows={2}
               value={input}
             />
             <button

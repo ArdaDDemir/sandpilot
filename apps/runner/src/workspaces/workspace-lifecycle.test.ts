@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createWorkspaceLifecycleService } from "./workspace-lifecycle.js";
-import type { DockerWorkspaceClient } from "./docker-client.js";
+import { createWorkspaceHostLimits, type DockerWorkspaceClient } from "./docker-client.js";
 
 const createClient = () => {
   const calls: unknown[] = [];
@@ -121,4 +121,24 @@ test("workspace lifecycle stop treats Docker already-stopped responses as stoppe
   assert.deepEqual(await service.stopWorkspaceContainer("container_1"), {
     status: "STOPPED"
   });
+});
+
+test("workspace containers are hardened and accept optional resource limits", () => {
+  const defaults = createWorkspaceHostLimits({});
+
+  assert.deepEqual(defaults.SecurityOpt, ["no-new-privileges"]);
+  assert.equal(defaults.Init, true);
+  assert.equal(defaults.Memory, undefined);
+
+  const limited = createWorkspaceHostLimits({
+    SANDPILOT_WORKSPACE_CPUS: "1.5",
+    SANDPILOT_WORKSPACE_MEMORY_MB: "2048"
+  });
+
+  assert.equal(limited.Memory, 2_147_483_648);
+  assert.equal(limited.NanoCpus, 1_500_000_000);
+  assert.equal(
+    createWorkspaceHostLimits({ SANDPILOT_WORKSPACE_MEMORY_MB: "lots" }).Memory,
+    undefined
+  );
 });

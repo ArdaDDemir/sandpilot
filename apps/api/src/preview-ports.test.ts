@@ -1,3 +1,4 @@
+import { sendsFetchMetadata } from "./preview-ports/routes.js";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createApiServer } from "./server.js";
@@ -19,7 +20,6 @@ const config = {
   databaseUrl: "postgresql://example",
   previewBaseDomain: null,
   publicApiUrl: "http://localhost:4000",
-  redisUrl: "redis://localhost:6379",
   runnerPort: 4001,
   runnerUrl: "http://localhost:4001",
   sandpilotSecretsDir: ".sandpilot/test-secrets",
@@ -333,6 +333,71 @@ test("authenticated users can create, list, and remove preview ports", async () 
   ]);
 
   await server.close();
+});
+
+test("previews cannot set headers that affect the whole API origin", async () => {
+  const memory = createMemory();
+  let requestedPath = "";
+  let responseHeaders: Record<string, string | string[]> = {};
+  const server = await createApiServer({
+    auditEventStore: memory.auditEventStore,
+    config,
+    previewPortStore: memory.previewPortStore,
+    runnerClient: {
+      ...runnerClient,
+      async proxyWorkspacePreview(input) {
+        requestedPath = input.path;
+        return {
+          bodyBase64: Buffer.from("ok").toString("base64"),
+          headers: responseHeaders,
+          statusCode: 200
+        };
+      }
+    },
+    userStore: memory.userStore,
+    workspaceStore: memory.workspaceStore
+  });
+  const headers = { cookie: await authCookieFor("user_1") };
+  await server.inject({
+    headers,
+    method: "POST",
+    payload: { internalPort: 3000 },
+    url: "/workspaces/workspace_1/preview-ports"
+  });
+  const fetchPreview = async (next: Record<string, string | string[]>) => {
+    responseHeaders = next;
+    return (await server.inject({ headers, url: "/previews/preview_1/" })).headers;
+  };
+
+  const hostile = await fetchPreview({
+    "clear-site-data": "*",
+    "content-type": "text/html",
+    "service-worker-allowed": "/",
+    "set-cookie": `${sessionCookieName}=attacker; Path=/`
+  });
+  assert.equal(hostile["content-type"], "text/html");
+  assert.equal(hostile["set-cookie"], undefined);
+  assert.equal(hostile["clear-site-data"], undefined);
+  assert.equal(hostile["service-worker-allowed"], undefined);
+
+  const ordinary = await fetchPreview({
+    "set-cookie": ["theme=dark", "csrf=1", `${sessionCookieName}=attacker`]
+  });
+  assert.deepEqual(ordinary["set-cookie"], ["theme=dark", "csrf=1"]);
+  assert.equal(ordinary["content-security-policy"], undefined);
+
+  await server.inject({ headers, url: "/previews/preview_1/a%2Fb%20c?next=/x?y" });
+  assert.equal(requestedPath, "/a%2Fb%20c?next=/x?y");
+
+  await server.close();
+});
+
+test("previews are sandboxed where browsers send no fetch metadata", () => {
+  assert.equal(sendsFetchMetadata("http://localhost:4000"), true);
+  assert.equal(sendsFetchMetadata("http://127.0.0.1:4000"), true);
+  assert.equal(sendsFetchMetadata("https://api.example.com"), true);
+  assert.equal(sendsFetchMetadata("http://192.168.1.20:4000"), false);
+  assert.equal(sendsFetchMetadata("http://127.0.0.1.example.com"), false);
 });
 
 test("preview port creation rejects invalid ports before calling runner", async () => {

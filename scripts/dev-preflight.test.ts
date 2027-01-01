@@ -50,6 +50,19 @@ test("dev preflight validates URL and port env consistency", () => {
   );
 });
 
+test("dev preflight accepts a public API URL behind a reverse proxy", () => {
+  const results = validateDevConfig({
+    API_PORT: "4000",
+    AUTH_SECRET: "test-secret",
+    DATABASE_URL: "postgresql://sandpilot:sandpilot@127.0.0.1:15432/sandpilot",
+    NEXT_PUBLIC_API_URL: "https://api.example.com",
+    RUNNER_PORT: "4001",
+    RUNNER_URL: "http://localhost:4001"
+  });
+
+  assert.deepEqual(results, []);
+});
+
 test("dev preflight warns when the runner binds publicly", () => {
   const results = validateDevConfig({
     API_PORT: "4000",
@@ -81,7 +94,7 @@ test("dev preflight creates a blocking check for occupied ports", () => {
   assert.equal(result.level, "error");
   assert.equal(result.name, "Runner port");
   assert.match(result.details, /Port 4001 is occupied by PID 1234/);
-  assert.match(result.fix ?? "", /Stop-Process -Id 1234 -Force/);
+  assert.equal(result.fix, formatPortRemediation(4001, process.platform, 1234));
 });
 
 test("dev preflight creates a blocking database check when Postgres is unreachable", () => {
@@ -99,4 +112,16 @@ test("dev preflight creates a blocking database check when Postgres is unreachab
   assert.equal(result.name, "Database");
   assert.match(result.details, /not reachable/);
   assert.match(result.fix ?? "", /docker compose/);
+});
+
+test("dev preflight blocks the example AUTH_SECRET", () => {
+  const results = validateDevConfig({
+    AUTH_SECRET: "change-this-to-a-long-random-secret",
+    DATABASE_URL: "postgresql://sandpilot:sandpilot@127.0.0.1:15432/sandpilot"
+  });
+
+  assert.deepEqual(
+    results.map((result) => [result.name, result.level]),
+    [["AUTH_SECRET", "error"]]
+  );
 });

@@ -1,3 +1,4 @@
+import type { SessionCookieOptions } from "../auth/session.js";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import WebSocket from "ws";
 import type {
@@ -13,15 +14,16 @@ import { createAuthMiddleware } from "../auth/routes.js";
 import { getSessionCookie, verifySessionToken } from "../auth/session.js";
 import type { AuthUserStore } from "../auth/types.js";
 import type { ProviderAccountStore } from "../providers/types.js";
-import type { RunnerClient } from "../runner/client.js";
+import { runnerAuthHeaders, type RunnerClient } from "../runner/client.js";
 import type { WorkspaceRecord, WorkspaceStore } from "../workspaces/types.js";
 import type { AgentSessionRecord, AgentSessionStore } from "./types.js";
 
 type AgentSessionRouteOptions = {
   authSecret: string;
-  isProduction: boolean;
+  sessionCookie: SessionCookieOptions;
   providerStore: ProviderAccountStore;
   runnerClient: RunnerClient;
+  runnerToken?: string;
   runnerUrl: string;
   userStore: AuthUserStore;
   workspaceStore: WorkspaceStore;
@@ -165,6 +167,8 @@ export const registerAgentSessionRoutes = async (
   server: FastifyInstance,
   options: AgentSessionRouteOptions
 ) => {
+  // Shared by every browser that watches a session, so output is stored once, in order.
+  const transcripts = new Map<string, { seq: number; writes: Promise<void> }>();
   const authenticate = createAuthMiddleware(options);
 
   server.get<{ Params: { id: string } }>(
@@ -685,7 +689,8 @@ export const registerAgentSessionRoutes = async (
       const runnerSocket = new WebSocket(
         `${runnerBaseUrl}/rpc/agent-sessions/stream?agentSessionId=${encodeURIComponent(
           session.id
-        )}`
+        )}`,
+        { headers: runnerAuthHeaders(options.runnerToken) }
       );
       let sessionStopped = false;
 
@@ -695,9 +700,15 @@ export const registerAgentSessionRoutes = async (
         }
 
         sessionStopped = true;
-        void options.agentSessionStore.updateStatus(session.id, "STOPPED", {
-          endedAt: new Date()
-        });
+        // The workspace, and its sessions, may be deleted while the stream is open.
+        options.agentSessionStore
+          .updateStatus(session.id, "STOPPED", { endedAt: new Date() })
+          .catch((error: unknown) => {
+            request.log.warn(
+              { error, sessionId: session.id },
+              "failed to record session end"
+            );
+          });
       };
 
       const sendToClient = (message: AgentSessionServerMessage) => {
@@ -706,53 +717,79 @@ export const registerAgentSessionRoutes = async (
         }
       };
 
-      runnerSocket.on("message", (message) => {
-        void handleRunnerMessage(message);
-      });
+      const transcript = transcripts.get(session.id) ?? {
+        seq: 0,
+        writes: Promise.resolve()
+      };
+      transcripts.set(session.id, transcript);
 
-      const handleRunnerMessage = async (message: WebSocket.RawData) => {
-        let parsed: AgentSessionServerMessage | null = null;
+      const storeOutput = async (data: string) => {
+        await options.agentSessionStore.recordEventForSession?.({
+          agentSessionId: session.id,
+          data,
+          stream: "STDOUT",
+          workspaceId: workspace.id
+        });
 
-        try {
-          parsed = JSON.parse(message.toString()) as AgentSessionServerMessage;
+        const providerSessionId = extractCodexProviderSessionId(data);
 
-          if (
-            parsed.type === "disconnected" ||
-            (parsed.type === "error" &&
-              parsed.message === "Codex session is not running")
-          ) {
-            markSessionStopped();
-          }
-
-          if (parsed.type === "output") {
-            await options.agentSessionStore.recordEventForSession?.({
-              agentSessionId: session.id,
-              data: parsed.data,
-              stream: "STDOUT",
-              workspaceId: workspace.id
-            });
-
-            const providerSessionId = extractCodexProviderSessionId(parsed.data);
-
-            if (
-              providerSessionId &&
-              providerSessionId !== (session.providerSessionId ?? null)
-            ) {
-              await options.agentSessionStore.updateProviderSessionId?.(
-                session.id,
-                providerSessionId
-              );
-              session.providerSessionId = providerSessionId;
-            }
-          }
-        } catch {
-          // The frontend will still receive the original payload below.
-        }
-
-        if (socket.readyState === WebSocket.OPEN) {
-          socket.send(message.toString());
+        if (
+          providerSessionId &&
+          providerSessionId !== (session.providerSessionId ?? null)
+        ) {
+          await options.agentSessionStore.updateProviderSessionId?.(
+            session.id,
+            providerSessionId
+          );
+          session.providerSessionId = providerSessionId;
         }
       };
+
+      const handleRunnerMessage = (message: AgentSessionServerMessage) => {
+        if (
+          message.type === "disconnected" ||
+          (message.type === "error" &&
+            message.message === "Codex session is not running")
+        ) {
+          markSessionStopped();
+          return;
+        }
+
+        if (message.type !== "output") {
+          return;
+        }
+
+        if (message.seq !== undefined) {
+          if (message.seq <= transcript.seq) {
+            return;
+          }
+
+          transcript.seq = message.seq;
+        }
+
+        transcript.writes = transcript.writes
+          .then(() => storeOutput(message.data))
+          .catch((error: unknown) => {
+            request.log.warn(
+              { error, sessionId: session.id },
+              "failed to store agent output"
+            );
+          });
+      };
+
+      runnerSocket.on("message", (rawMessage) => {
+        const payload = rawMessage.toString();
+
+        if (socket.readyState === WebSocket.OPEN) {
+          socket.send(payload);
+        }
+
+        try {
+          handleRunnerMessage(JSON.parse(payload) as AgentSessionServerMessage);
+        } catch {
+          // The dashboard already received the original payload.
+        }
+      });
 
       runnerSocket.on("close", () => {
         if (socket.readyState === WebSocket.OPEN) {

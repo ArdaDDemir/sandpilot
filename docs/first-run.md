@@ -1,7 +1,7 @@
 # First Run
 
 Use this after the Ubuntu installer or the manual local quickstart. The goal is
-to prove the core Sandpilot loop before connecting real provider accounts or
+to check a full run, edit, review and preview cycle before connecting real provider accounts or
 putting the server behind a domain.
 
 ## 1. Start Sandpilot
@@ -9,12 +9,12 @@ putting the server behind a domain.
 From the repository directory:
 
 ```bash
-pnpm dev:safe
+pnpm start
 ```
 
-`pnpm dev:safe` runs the preflight first. If it stops, fix the reported item
+`pnpm start` runs the preflight first. If it stops, fix the reported item
 before continuing. Common causes are occupied ports, a stopped Docker daemon, or
-Postgres/Redis not running.
+Postgres not running.
 
 Open:
 
@@ -56,7 +56,6 @@ The important alpha checks are:
 - API service: OK
 - Runner service: OK
 - Database: OK
-- Redis: OK
 - Docker daemon: OK
 - Workspace image: OK
 - Secrets directory: OK
@@ -68,7 +67,7 @@ Codex CLI can be a warning until you are ready to connect a real Codex account.
 Open `Workspaces`, create a workspace, and leave the repository URL empty for
 the first run.
 
-The workspace should move to `RUNNING`. Open its detail page and use the
+The workspace should show `Running`. Open its detail page and use the
 Terminal tab.
 
 Run:
@@ -97,7 +96,8 @@ pnpm smoke:workspace
 ```
 
 This logs in through the API, creates a Docker workspace, runs tool checks,
-writes a README, verifies Git status, and stops the smoke workspace.
+writes a README, verifies Git status, opens a preview, and stops the smoke
+workspace.
 
 ## 6. Try Files, Git, And Preview
 
@@ -123,7 +123,7 @@ python3 -m http.server 8000 --bind 0.0.0.0
 
 Open the Preview tab and expose port `8000`.
 
-## 7. Before Real Dogfooding
+## 7. Before Real Use
 
 Read these before putting meaningful work or provider auth into Sandpilot:
 

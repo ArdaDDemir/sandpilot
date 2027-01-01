@@ -1,3 +1,4 @@
+import type { SessionCookieOptions } from "./session.js";
 import bcrypt from "bcrypt";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { AuthResponse, AuthUser } from "@sandpilot/shared";
@@ -13,7 +14,7 @@ import type { AuthUserRecord, AuthUserStore } from "./types.js";
 
 type AuthRouteOptions = {
   authSecret: string;
-  isProduction: boolean;
+  sessionCookie: SessionCookieOptions;
   userStore: AuthUserStore;
 };
 
@@ -45,7 +46,7 @@ const sendAuthCookie = async (
   options: AuthRouteOptions
 ) => {
   const token = await createSessionToken(userId, options.authSecret);
-  setSessionCookie(reply, token, options.isProduction);
+  setSessionCookie(reply, token, options.sessionCookie);
 };
 
 export const createAuthMiddleware = (options: AuthRouteOptions) => {
@@ -64,7 +65,7 @@ export const createAuthMiddleware = (options: AuthRouteOptions) => {
     const user = await options.userStore.findUserById(userId);
 
     if (!user) {
-      clearSessionCookie(reply, options.isProduction);
+      clearSessionCookie(reply, options.sessionCookie);
       return reply.code(401).send({
         error: "Authentication required"
       });
@@ -201,7 +202,7 @@ export const registerAuthRoutes = async (
   });
 
   server.post("/auth/logout", async (_request, reply) => {
-    clearSessionCookie(reply, options.isProduction);
+    clearSessionCookie(reply, options.sessionCookie);
 
     return {
       ok: true

@@ -1,5 +1,77 @@
 # Changelog
 
+## 0.1.0-alpha.5 - Unreleased
+
+### Upgrading
+
+- Run `pnpm install`, `docker compose -f infra/docker-compose.yml up -d --wait
+  --remove-orphans`, `pnpm db:migrate:deploy`, `pnpm workspace:image:build`, and
+  `pnpm build`.
+- Node.js 22 or newer is required. Corepack is no longer used.
+- Redis was only health-checked and is gone. Remove `REDIS_URL` from `.env`. The old
+  Redis volume stays on disk until you delete it.
+- `API_HOST` now defaults to `127.0.0.1`. Set it explicitly if clients connect to the
+  API from other machines without a reverse proxy.
+- Sandpilot no longer starts with the example `AUTH_SECRET`, including in development.
+  A new value logs everyone out, and GitHub has to be connected again.
+- Set `COOKIE_DOMAIN` if the dashboard and the API use different hostnames.
+- Existing workspaces keep their old image and limits. Create new ones to get the
+  new image.
+
+### Security
+
+- The runner requires a bearer token. Before, any process that could reach its port,
+  including code in a workspace, could control Docker through it.
+- The API rejects WebSocket connections and state-changing requests from other
+  origins. Before, a website could open a workspace terminal through a logged-in
+  browser.
+- Preview pages can no longer call the API or replace the session cookie.
+- Postgres is published on `127.0.0.1` only. It was reachable on all interfaces with a
+  known password.
+- The file browser no longer follows links that lead outside `/workspace`.
+- Workspace containers run with `no-new-privileges`, a process limit, and optional
+  memory and CPU limits.
+- Updated all dependencies with known vulnerabilities, including Next.js.
+
+### Added
+
+- Production mode: `pnpm build` and `pnpm start`.
+- `pnpm test` runs every test suite. CI also runs the workspace smoke test against
+  real containers.
+- Pushing to GitHub over HTTPS uses the connected token.
+- The dashboard shows measured service health and the remaining setup steps.
+- Dark mode, error and not-found pages, and links to individual workspace tabs.
+- `less`, `nano`, and UTF-8 locale in the workspace image.
+
+### Changed
+
+- New dashboard design.
+- Updated the bundled Codex CLI to 0.180.0 and the workspace image to Node.js 24.
+- `WEB_HOST` and `WEB_PORT` configure the dashboard address.
+
+### Fixed
+
+- Logging in did not work when the dashboard and the API had different hostnames.
+- The Codex device code never reached the browser.
+- Resuming a Codex session deleted its conversation first.
+- Reconnecting to an agent session stored its output again, sometimes out of order.
+- Agent output that only mentioned words such as "secret" was hidden.
+- Edits typed while a file was saving were marked as saved, and switching tabs
+  discarded unsaved edits without a warning.
+- Closed terminals left their shell running in the workspace.
+- Unstaging a renamed file left half of the rename staged.
+- Previews lost all but one cookie and decoded escaped characters in paths.
+- Creating a workspace got stuck when the stored GitHub token was unreadable.
+- A malformed terminal message, or a resize at the wrong moment, stopped the runner
+  and with it all of Sandpilot.
+- Files larger than about 128 KB could not be saved.
+- A broken symbolic link made its whole directory unreadable.
+- Paths with non-ASCII characters were garbled in Git status, and some characters
+  were garbled in the terminal.
+- The initial terminal size was lost, and its last line was cut off.
+- The dashboard showed "healthy" and "connected" without checking anything.
+- Diagnostics warned about the default setup.
+
 ## 0.1.0-alpha.4 - 2026-05-03
 
 Sandpilot `0.1.0-alpha.4` adds the stable dogfood loop, safer alpha operation

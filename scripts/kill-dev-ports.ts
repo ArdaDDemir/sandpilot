@@ -42,7 +42,7 @@ const findWindowsPids = (port: number) => {
     new Set(
       output
         .split(/\r?\n/)
-        .filter((line) => line.includes(`:${port}`) && line.includes("LISTENING"))
+        .filter((line) => new RegExp(`^\\s*TCP\\s+\\S+:${port}\\s.*LISTENING`).test(line))
         .map((line) => Number.parseInt(line.trim().split(/\s+/).at(-1) ?? "", 10))
         .filter(Number.isInteger)
     )
@@ -50,7 +50,7 @@ const findWindowsPids = (port: number) => {
 };
 
 const findUnixPids = (port: number) => {
-  const result = spawnSync("lsof", ["-ti", `:${port}`], {
+  const result = spawnSync("lsof", ["-t", `-iTCP:${port}`, "-sTCP:LISTEN"], {
     encoding: "utf8"
   });
 
@@ -75,7 +75,11 @@ const main = () => {
     ...parseEnvFile(),
     ...process.env
   };
-  const ports = [3000, parsePort(env.API_PORT, 4000), parsePort(env.RUNNER_PORT, 4001)];
+  const ports = [
+    parsePort(env.WEB_PORT, 3000),
+    parsePort(env.API_PORT, 4000),
+    parsePort(env.RUNNER_PORT, 4001)
+  ];
   const isWindows = process.platform === "win32";
   const targets = ports.flatMap((port) =>
     (isWindows ? findWindowsPids(port) : findUnixPids(port)).map((pid) => ({

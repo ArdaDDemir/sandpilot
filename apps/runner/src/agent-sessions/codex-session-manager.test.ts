@@ -1,5 +1,6 @@
+import { execFileSync } from "node:child_process";
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -92,6 +93,7 @@ test("codex session manager copies mounted credentials to a writable CODEX_HOME"
     prepareCalls[0],
     {
       containerId: "container_1",
+      resume: false,
       sourceCodexHome: "/home/agent/.sandpilot/provider-auth/codex",
       user: "agent",
       writableCodexHome: "/home/agent/.sandpilot/codex-home/session_1"
@@ -189,7 +191,8 @@ test("codex session manager replays startup output to late stream subscribers", 
   });
 
   const messages: unknown[] = [];
-  const unsubscribe = manager.subscribe("session_1", (message) => {
+  const unsubscribe = manager.subscribe("session_1", ({ seq, ...message }) => {
+    assert.equal(typeof seq, message.type === "output" ? "number" : "undefined");
     messages.push(message);
   });
 
@@ -684,12 +687,103 @@ test("codex session manager returns workspace Codex diagnostics", async () => {
 
 const createTempSecretsRoot = () => mkdtemp(path.join(os.tmpdir(), "sandpilot-codex-"));
 
-test("codex session manager sanitizes token-shaped output", () => {
+test("codex session manager redacts credentials and keeps ordinary code", () => {
   assert.equal(
-    sanitizeCodexSessionOutput('{"access_token":"secret","refresh_token":"secret"}'),
-    "[redacted sensitive auth output]"
+    sanitizeCodexSessionOutput('{"access_token":"abc","refresh_token":"def"}'),
+    '{"access_token":"[redacted]","refresh_token":"[redacted]"}'
   );
-  assert.equal(sanitizeCodexSessionOutput("\u001b[2JCodex ready"), "\u001b[2JCodex ready");
+  assert.equal(
+    sanitizeCodexSessionOutput(`Authorization: Bearer ${"a".repeat(24)}`),
+    "Authorization: Bearer [redacted]"
+  );
+  assert.equal(sanitizeCodexSessionOutput(`key ghp_${"a".repeat(36)}`), "key [redacted]");
+
+  for (const output of [
+    "\u001b[2JCodex ready",
+    'AUTH_SECRET="$auth_secret"',
+    "const api_key = process.env.API_KEY;",
+    "read auth.json and refresh_token"
+  ]) {
+    assert.equal(sanitizeCodexSessionOutput(output), output);
+  }
+
   assert.equal(sanitizeCodexSessionOutput("\u001b]10;?\u001b\\"), "");
-  assert.equal(sanitizeCodexSessionOutput("Codex ready"), "Codex ready");
 });
+
+test("a stopped process that closes late does not end the resumed session", async () => {
+  const secretsRoot = await createTempSecretsRoot();
+  const resolver = createSecretPathResolver({ secretsRoot });
+  await mkdir(resolver.providerDir("user_1", "codex"), { recursive: true });
+  await writeFile(path.join(resolver.providerDir("user_1", "codex"), "auth.json"), "{}");
+  const closeCallbacks: Array<() => void> = [];
+  const resumed: boolean[] = [];
+  const manager = new CodexSessionManager({
+    dockerClient: {
+      async commandExists() {
+        return true;
+      },
+      async getCodexCredentialMount() {
+        return { readOnly: true, source: resolver.providerDir("user_1", "codex") };
+      },
+      async isContainerRunning() {
+        return true;
+      },
+      async openCodex(input) {
+        closeCallbacks.push(input.onClose);
+        return new FakeCodexProcess();
+      },
+      async prepareCodexHome(input) {
+        resumed.push(input.resume);
+      }
+    },
+    secretsRoot
+  });
+  const session = {
+    agentSessionId: "session_1",
+    containerId: "container_1",
+    userId: "user_1",
+    workspaceId: "workspace_1"
+  };
+
+  await manager.start(session);
+  manager.stop("session_1");
+  await manager.start({ ...session, resumeProviderSessionId: "provider_session" });
+  closeCallbacks[0]?.();
+  assert.equal(manager.has("session_1"), true);
+  closeCallbacks[1]?.();
+  assert.equal(manager.has("session_1"), false);
+  assert.deepEqual(resumed, [false, true]);
+
+  await rm(secretsRoot, { force: true, recursive: true });
+});
+
+test(
+  "resuming keeps the Codex conversation and a new session starts clean",
+  { skip: process.platform !== "linux" },
+  async () => {
+    const root = await createTempSecretsRoot();
+    const home = path.join(root, "home");
+    const source = path.join(root, "source");
+    await mkdir(source);
+    await mkdir(home);
+    await writeFile(path.join(source, "auth.json"), "{}");
+    await writeFile(path.join(home, "conversation"), "history");
+    const prepare = (resume: string) =>
+      execFileSync("sh", ["-c", createCodexHomePreparationScript()], {
+        env: {
+          ...process.env,
+          SANDPILOT_CODEX_HOME: home,
+          SANDPILOT_CODEX_RESUME: resume,
+          SANDPILOT_CODEX_SOURCE: source,
+          SANDPILOT_CODEX_USER: String(process.getuid?.())
+        }
+      });
+
+    prepare("1");
+    assert.deepEqual((await readdir(home)).sort(), ["auth.json", "config.toml", "conversation"]);
+    prepare("0");
+    assert.deepEqual((await readdir(home)).sort(), ["auth.json", "config.toml"]);
+
+    await rm(root, { force: true, recursive: true });
+  }
+);

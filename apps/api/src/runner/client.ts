@@ -132,8 +132,17 @@ export type RunnerClient = {
   ): Promise<RpcResult<WorkspacePreviewProxyResponse>>;
 };
 
-export const createRunnerClient = (runnerUrl: string): RunnerClient => {
+export const runnerAuthHeaders = (
+  runnerToken: string | undefined
+): Record<string, string> =>
+  runnerToken ? { Authorization: `Bearer ${runnerToken}` } : {};
+
+export const createRunnerClient = (
+  runnerUrl: string,
+  runnerToken?: string
+): RunnerClient => {
   const baseUrl = runnerUrl.replace(/\/+$/, "");
+  const authHeaders = runnerAuthHeaders(runnerToken);
 
   const postJson = async <TResponse>(
     path: string,
@@ -143,6 +152,7 @@ export const createRunnerClient = (runnerUrl: string): RunnerClient => {
       const response = await fetch(`${baseUrl}${path}`, {
         body: JSON.stringify(payload),
         headers: {
+          ...authHeaders,
           Accept: "application/json",
           "Content-Type": "application/json"
         },
@@ -153,7 +163,10 @@ export const createRunnerClient = (runnerUrl: string): RunnerClient => {
         return {
           error: {
             code: "RUNNER_UNAVAILABLE",
-            message: `Runner RPC ${path} returned HTTP ${response.status}`
+            message:
+              response.status === 401
+                ? "Runner rejected the API token. AUTH_SECRET (or RUNNER_TOKEN) must match on the API and the runner."
+                : `Runner RPC ${path} returned HTTP ${response.status}`
           }
         };
       }
@@ -173,6 +186,7 @@ export const createRunnerClient = (runnerUrl: string): RunnerClient => {
     try {
       const response = await fetch(`${baseUrl}/health`, {
         headers: {
+          ...authHeaders,
           Accept: "application/json"
         }
       });
@@ -226,6 +240,7 @@ export const createRunnerClient = (runnerUrl: string): RunnerClient => {
     try {
       const response = await fetch(`${baseUrl}/rpc/diagnostics`, {
         headers: {
+          ...authHeaders,
           Accept: "application/json"
         }
       });
@@ -394,6 +409,7 @@ export const createRunnerClient = (runnerUrl: string): RunnerClient => {
           `${baseUrl}/rpc/codex/auth/events?userId=${encodeURIComponent(userId)}`,
           {
             headers: {
+              ...authHeaders,
               Accept: "text/event-stream"
             },
             signal

@@ -36,10 +36,9 @@ Workspace Git status, selected diffs, stage, unstage, commit, and push flows.
 Manual internal port exposure, authenticated local preview proxying, and
 production-domain URL generation hooks.
 
-### Phase 7: Core Dogfood And Audit Trail
+### Phase 7: Audit Trail
 
-Workspace detail guidance for the run, edit, review, preview, and cleanup loop,
-plus backend audit events and a workspace Activity tab for provider, workspace,
+Backend audit events and a workspace Activity tab for provider, workspace,
 file, Git, and preview actions.
 
 ## Current Phase: Alpha Hardening
@@ -49,12 +48,17 @@ Make the local/self-hosted alpha easier to trust and operate:
 - Keep CI aligned with the release checklist.
 - Keep architecture, security, installation, preview, and limitation docs in
   sync with the implemented system.
-- Strengthen smoke-test coverage for the full dogfood loop: provider auth,
+- Strengthen smoke-test coverage for the full workflow: provider auth,
   workspace creation, terminal, files, Git, preview, activity review, and
   cleanup.
 - Document backup, restore, cleanup, and disk-usage expectations.
 - Clarify deployment guidance for TLS, private runner access, firewalling, and
   preview domains.
+
+## Next
+
+- Claude Code sessions, using the same session model as Codex.
+- Preview domains served by the API, with WebSocket support.
 
 ## Later Phases
 

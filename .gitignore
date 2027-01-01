@@ -10,3 +10,5 @@ dist
 coverage
 .sandpilot
 **/.sandpilot
+backups
+next-env.d.ts

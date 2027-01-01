@@ -1,133 +1,77 @@
-# Sandpilot
+<h1 align="center">Sandpilot</h1>
 
-Sandpilot is a self-hosted agent cloud for coding agents such as Codex, Claude Code, and OpenCode.
+<p align="center">Self-hosted Docker workspaces for coding agents, managed from your browser.</p>
 
-It is designed for people who want to run coding agents on infrastructure they control: install Sandpilot on an Ubuntu server, log in through a web dashboard, connect provider auth, create Docker-backed workspaces, inspect files and diffs, expose preview ports, and push code through Git workflows.
-
-## Third-Party Trademarks
-
-Sandpilot is not affiliated with, endorsed by, or sponsored by OpenAI, Anthropic, GitHub, or any other provider. Codex, Claude, Claude Code, GitHub, and other names are trademarks of their respective owners. Sandpilot integrates with provider CLIs/accounts only when configured by the user.
-
-## Current Status: Early Alpha
-
-Sandpilot is usable for local development and dogfooding, but it is not production-ready. Expect sharp edges, missing controls, and breaking changes.
-
-Current alpha capabilities include:
-
-- Local email/password auth with HTTP-only cookie sessions.
-- First-user setup only; public account creation closes after the initial user exists.
-- Provider settings for Codex, Claude Code, OpenCode, and GitHub.
-- Codex device-auth flow through the runner.
-- Docker workspace image and workspace lifecycle management.
-- Optional public Git repository clone on workspace creation.
-- Browser terminal into workspace containers.
-- Codex session infrastructure inside workspaces.
-- File browser and basic text editor.
-- Git status, diff, stage, unstage, commit, and push.
-- Manual preview port exposure.
-- Workspace Activity tab backed by audit events for workspace, file, Git,
-  preview, and provider actions.
-- Local diagnostics and smoke-test scripts.
-
-## Features
-
-- **Self-hosted control plane:** Next.js dashboard, Fastify API, and runner service.
-- **Docker workspaces:** each workspace uses a Sandpilot Docker image, a Docker volume, and a non-root `agent` user.
-- **Provider auth boundary:** provider auth is user-scoped and handled by the runner; token contents are not sent to the browser.
-- **Developer workflow tools:** terminal, file explorer, diff viewer, Git actions, and previews.
-- **Local-first setup:** Docker Compose for Postgres and Redis, pnpm workspaces, Prisma migrations, and typed packages.
-
-## Screenshots
-
-### Dashboard
-
-![Sandpilot dashboard](docs/assets/screenshots/dashboard-desktop.png)
-
-### Mobile Navigation
-
-<p>
-  <img src="docs/assets/screenshots/dashboard-mobile.png" alt="Sandpilot mobile dashboard" width="280">
-  <img src="docs/assets/screenshots/mobile-menu.png" alt="Sandpilot mobile menu" width="280">
+<p align="center">
+  <a href="https://github.com/ArdaDDemir/sandpilot/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/ArdaDDemir/sandpilot/actions/workflows/ci.yml/badge.svg"></a>
+  <a href="LICENSE"><img alt="License: AGPL-3.0-only" src="https://img.shields.io/badge/license-AGPL--3.0--only-1b4f91"></a>
 </p>
 
-### Workspaces
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/screenshots/git-dark.png">
+  <img alt="Reviewing a change in a Sandpilot workspace" src="docs/assets/screenshots/git-light.png">
+</picture>
 
-![Sandpilot workspaces](docs/assets/screenshots/workspaces-desktop.png)
+Each Sandpilot workspace is a container with its own files, terminal and Git
+checkout. Start a Codex session in it, watch it work, edit files, review the
+diff, preview the running app, then commit and push. Everything runs on a
+machine you control.
 
-## Alpha Release Notes
+> [!WARNING]
+> Sandpilot is alpha software for a single trusted operator. Workspaces run
+> arbitrary code, and containers are not a complete security boundary. Keep it on
+> localhost, a VPN or another private network. Read [Security](docs/security.md)
+> first.
 
-The current package version is `0.1.0-alpha.4`. This release is intended for local development, self-hosted trials, and dogfooding on infrastructure you control.
+## What works today
 
-Before publishing a GitHub release, review:
+| Area | Status |
+| --- | --- |
+| Workspaces | Create, clone, start, stop and delete Docker-backed workspaces |
+| Terminal | Full shell in the browser, as a non-root user |
+| Files | Browse and edit text files up to 1 MB |
+| Git | Status, diff, stage, commit and push |
+| Previews | View a dev server running in a workspace through the authenticated API |
+| Activity | Audit events for workspace, file, Git, preview and provider actions |
+| Codex | Sign in, then start, resume and stop sessions |
+| GitHub | Personal access token for private clones and HTTPS push |
+| Claude Code, OpenCode | Not integrated yet. You can install and run them yourself in a terminal |
 
-- [Alpha release checklist](docs/alpha-release.md)
-- [Security notes](docs/security.md)
-- [Alpha operations](docs/operations.md)
-- [Known limitations](docs/known-limitations.md)
-- [Changelog](CHANGELOG.md)
+<p>
+  <img alt="Dashboard with service health and setup steps" src="docs/assets/screenshots/dashboard.png" width="68%">
+  <img alt="Workspaces on a phone" src="docs/assets/screenshots/workspaces-mobile.png" width="22%">
+</p>
 
-## Architecture Overview
+## Quick start
 
-Sandpilot is a pnpm TypeScript monorepo:
-
-```text
-apps/
-  web/      Next.js dashboard
-  api/      Fastify API and auth/session boundary
-  runner/   Host operations service for Docker, provider auth, and exec streams
-
-packages/
-  shared/   Shared TypeScript API/RPC types
-  db/       Prisma schema and database client
-  config/   Shared config helpers
-
-images/
-  workspace/  Base developer workspace image
-
-infra/
-  docker-compose.yml for local Postgres and Redis
-```
-
-The browser talks to `apps/api`. The API verifies authentication and ownership, then calls `apps/runner` over HTTP/WebSocket RPC for host operations. Workspace containers never receive the host Docker socket.
-
-More detail:
-
-- [Architecture](docs/architecture.md)
-- [Workspace containers](docs/workspaces.md)
-- [Provider auth](docs/provider-auth.md)
-- [Preview ports](docs/preview.md)
-- [Security](docs/security.md)
-- [Alpha operations](docs/operations.md)
-- [Known limitations](docs/known-limitations.md)
-
-## Requirements
-
-For local development:
-
-- Node.js LTS
-- pnpm 9.x
-- Docker Engine or Docker Desktop with Docker Compose v2
-- Git
-- A shell that can run `pnpm`, `docker`, and `git`
-
-For the target alpha server:
-
-- Ubuntu 22.04 or 24.04
-- Docker Engine
-- Node.js LTS
-- pnpm
-- Git
-
-Check your local machine:
+You need [Node.js](https://nodejs.org) 22 or newer, pnpm 9
+(`npm install -g pnpm@9.15.0`), Git, and Docker with Compose v2.
 
 ```bash
-pnpm check:requirements
+git clone https://github.com/ArdaDDemir/sandpilot.git
+cd sandpilot
+pnpm install
+cp .env.example .env
 ```
 
-## Ubuntu Bootstrap
+Open `.env` and set `AUTH_SECRET` to a long random value, for example the output
+of `openssl rand -base64 48`. Change `SANDPILOT_SEED_PASSWORD` too if anyone else
+can reach the machine. Then:
 
-For a fresh Ubuntu 22.04 or 24.04 server, the fastest alpha path is the
-installer script:
+```bash
+docker compose -f infra/docker-compose.yml up -d --wait
+pnpm db:migrate:deploy
+pnpm db:seed
+pnpm workspace:image:build
+pnpm build
+pnpm start
+```
+
+Open <http://localhost:3000> and log in with the seed account from `.env`. The
+defaults are `admin@sandpilot.local` and `sandpilot`. The dashboard shows which
+services are working and what is left to set up.
+
+On Ubuntu 22.04 or 24.04, an installer does all of this and generates the secrets:
 
 ```bash
 curl -fsSLO https://raw.githubusercontent.com/ArdaDDemir/sandpilot/main/scripts/install-ubuntu.sh
@@ -135,265 +79,56 @@ less install-ubuntu.sh
 bash install-ubuntu.sh --install-dir "$HOME/sandpilot"
 ```
 
-The script installs system dependencies, clones Sandpilot, creates a local-safe
-`.env` with generated secrets, starts Postgres and Redis, runs migrations and
-seed, builds the workspace image, and runs local verification.
+See [Install on Ubuntu](docs/install-ubuntu.md) for the manual steps and for
+running behind a domain.
 
-It does not install or authenticate provider CLIs such as Codex; connect those
-after the base install is healthy.
+### Connect Codex
 
-If Docker was just installed and your shell cannot access it yet, log out and
-back in, then rerun the same command. The script leaves an existing `.env`
-unchanged.
+Install the [Codex CLI](https://github.com/openai/codex) for the user that runs
+Sandpilot, open **Providers**, and select **Connect**. An existing login on the
+host is imported; otherwise Sandpilot starts a device login. Workspaces created
+after that can run Codex. Details: [Provider auth](docs/provider-auth.md).
 
-Detailed path: [Install on Ubuntu](docs/install-ubuntu.md).
-
-## Local Quickstart
-
-Install dependencies:
-
-```bash
-pnpm install
-```
-
-Create your local environment file:
-
-```bash
-cp .env.example .env
-```
-
-Start Postgres and Redis:
-
-```bash
-docker compose -f infra/docker-compose.yml up -d
-```
-
-The default local Postgres URL uses host port `15432` to avoid colliding with a local Postgres on `5432`.
-
-Run migrations and seed the admin user:
-
-```bash
-pnpm db:migrate
-pnpm db:seed
-```
-
-Build the workspace image:
-
-```bash
-pnpm workspace:image:build
-```
-
-Start the web app, API, and runner:
-
-```bash
-pnpm dev:safe
-```
-
-`pnpm dev:safe` runs a local preflight first. It checks `.env`, required
-environment variables, port availability for `3000`, `API_PORT`, and
-`RUNNER_PORT`, and warns about optional Docker/Codex CLI readiness.
-
-Run only the preflight:
-
-```bash
-pnpm dev:preflight
-```
-
-If a stale local process is holding the runner port on Windows:
-
-```powershell
-Get-NetTCPConnection -LocalPort 4001 | Select-Object LocalAddress,LocalPort,State,OwningProcess
-Get-Process -Id <PID>
-Stop-Process -Id <PID> -Force
-```
-
-Or use the explicit cleanup helper:
-
-```bash
-pnpm dev:kill-ports -- --yes
-```
-
-Open:
-
-- Web dashboard: `http://localhost:3000`
-- API health: `http://localhost:4000/health`
-- Runner health: `http://localhost:4001/health`
-- Diagnostics: `http://localhost:3000/system/diagnostics`
-
-## Account Setup And Seed Login
-
-The public `/auth/register` endpoint is only for first-user setup. Once any user
-exists in the database, registration returns `403` and new accounts must be
-created through an operator-controlled database/seed workflow.
-
-The seed script creates:
-
-- Email: `admin@sandpilot.local`
-- Password: `sandpilot`
-
-The password is stored as a bcrypt hash, not plaintext. For shared or hosted
-instances, set `SANDPILOT_SEED_EMAIL`, `SANDPILOT_SEED_NAME`, and
-`SANDPILOT_SEED_PASSWORD` before running `pnpm db:seed`, or change the seeded
-password immediately after setup.
-
-## Workspace Smoke Test
-
-After `pnpm dev:safe` is running, you can run a browser-free smoke test:
-
-```bash
-pnpm smoke:workspace
-```
-
-It logs in through the API, creates a Docker workspace, runs tool checks inside the container, creates a small Git repo, verifies Git status, and stops the workspace.
-
-Manual workspace smoke test:
-
-1. Log in at `http://localhost:3000/login`.
-2. Open `Workspaces`.
-3. Create a workspace with an empty repo URL.
-4. Open the workspace detail page.
-5. In the Terminal tab, run:
-
-```bash
-whoami
-pwd
-node --version
-python3 --version
-git --version
-```
-
-Expected:
+## How it fits together
 
 ```text
-agent
-/workspace
+Browser
+  └─ apps/web      Next.js dashboard                 127.0.0.1:3000
+  └─ apps/api      Auth, ownership checks, previews  127.0.0.1:4000
+       ├─ PostgreSQL                                 127.0.0.1:15432
+       └─ apps/runner   Docker, files, Git, agents   127.0.0.1:4001
+            └─ workspace containers
 ```
 
-Full checklist: [Local smoke test](docs/local-smoke-test.md).
+Only the runner talks to Docker. It accepts requests that carry a token shared
+with the API, and the Docker socket is never mounted into a workspace. More in
+[Architecture](docs/architecture.md).
 
-New user walkthrough: [First run](docs/first-run.md).
-
-## Codex Auth Smoke Test
-
-Codex auth requires the real Codex CLI and an external login flow.
-
-1. Install the Codex CLI for the same host/user that runs the Sandpilot runner.
-2. Confirm:
+## Development
 
 ```bash
-codex --version
-```
-
-On Windows, also verify the npm shim explicitly:
-
-```powershell
-where.exe codex
-where.exe codex.cmd
-codex.cmd --version
-codex.cmd login status
-```
-
-If `codex.cmd login status` says you are already logged in, Sandpilot can import
-that existing local login into its user-scoped secret directory when you click
-`Connect`. If you are not logged in, run `codex.cmd login` first. Some Codex
-CLI/account combinations may reject `codex.cmd login --device-auth` with
-`403 Forbidden`; in that case, use the normal Codex CLI login flow and retry
-Sandpilot Connect.
-
-Test the runner directly:
-
-```powershell
-Invoke-RestMethod http://127.0.0.1:4001/health
-```
-
-3. Start Sandpilot with `pnpm dev:safe`.
-4. Log in.
-5. Open `Settings -> Providers`.
-6. Click `Connect` on Codex.
-7. If the host Codex CLI is already logged in, the provider should become
-   `CONNECTED` immediately.
-8. Otherwise, complete the external login flow.
-9. Verify the Codex provider status becomes `CONNECTED`.
-
-Tokens are never returned to the frontend. See [Provider auth](docs/provider-auth.md).
-
-## GitHub Auth Smoke Test
-
-GitHub uses a v0 personal access token flow.
-
-1. Create a GitHub personal access token.
-2. Open `Settings -> Providers`.
-3. Click `Connect` on GitHub.
-4. Paste the token and submit.
-5. Verify the GitHub provider status becomes `CONNECTED`.
-
-The token is verified with GitHub, stored encrypted, and never returned to the
-frontend. OAuth and SSH key management are future work.
-
-## Preview Smoke Test
-
-1. Open a workspace terminal.
-2. Start a server that listens on all interfaces:
-
-```bash
-python3 -m http.server 8000 --bind 0.0.0.0
-```
-
-3. Open the Preview tab.
-4. Expose port `8000`.
-5. Open the preview URL or iframe.
-
-Local previews use authenticated API proxy URLs. Production-style preview domains are controlled by `PREVIEW_BASE_DOMAIN`. See [Preview ports](docs/preview.md).
-
-## Security Notes
-
-Sandpilot runs coding agents that can execute code. Treat it as sensitive infrastructure.
-
-- Do not expose an alpha Sandpilot instance directly to the public internet without strong auth, TLS, firewalling, and network controls.
-- Change `AUTH_SECRET` and any seeded admin password before giving others access.
-- The runner talks to Docker on the host. The Docker socket is not mounted into workspace containers.
-- Workspace containers are useful isolation, but they are not a complete security boundary.
-- Provider auth files are sensitive secrets. Protect `SANDPILOT_SECRETS_DIR`.
-- Preview URLs can expose dev servers and app data.
-- Use Sandpilot alpha only on infrastructure you control.
-
-Read [Security](docs/security.md) and [Known limitations](docs/known-limitations.md) before running Sandpilot beyond local development.
-
-## Roadmap
-
-The v0 roadmap is intentionally incremental:
-
-1. Platform auth
-2. Provider auth
-3. Workspace runner
-4. Codex session
-5. Git diff and commit review
-6. Preview ports
-7. Hardening, packaging, and deployment docs
-
-See [Roadmap](docs/roadmap.md).
-
-## Contributing
-
-Sandpilot is early, so small, focused changes are easiest to review.
-
-Start with:
-
-```bash
-pnpm install
-pnpm check:requirements
+pnpm dev:safe         # preflight checks, then all services with reload
 pnpm typecheck
 pnpm lint
-pnpm --filter @sandpilot/api test
-pnpm --filter @sandpilot/runner test
+pnpm test
+pnpm smoke:workspace  # creates a real workspace; needs a running stack
 ```
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) for development workflow, testing expectations, and issue guidance.
+See [CONTRIBUTING.md](CONTRIBUTING.md).
+
+## Documentation
+
+- [First run](docs/first-run.md)
+- [Install on Ubuntu](docs/install-ubuntu.md)
+- [Workspaces](docs/workspaces.md), [provider auth](docs/provider-auth.md) and [previews](docs/preview.md)
+- [Security](docs/security.md) and [known limitations](docs/known-limitations.md)
+- [Operations: backup, restore and cleanup](docs/operations.md)
+- [Roadmap](docs/roadmap.md) and [changelog](CHANGELOG.md)
 
 ## License
 
-Sandpilot is licensed under the GNU Affero General Public License v3.0 only (`AGPL-3.0-only`).
+[AGPL-3.0-only](LICENSE). If you run a modified version as a network service, you
+must offer its source to the users of that service.
 
-Copyright (c) 2026 Sandpilot contributors.
-
-Sandpilot is intended for self-hosting. Contributions are accepted under the same `AGPL-3.0-only` license.
+Sandpilot is not affiliated with, endorsed by, or sponsored by OpenAI, Anthropic,
+GitHub or any other provider. Product names are trademarks of their owners.

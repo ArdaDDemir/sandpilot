@@ -6,6 +6,8 @@ import type {
   ProviderActionResponse,
   ProviderSummary
 } from "@sandpilot/shared";
+import { apiUrl } from "../../api";
+import { Modal } from "../../modal";
 
 type ProviderCardsProps = {
   initialProviders: ProviderSummary[];
@@ -17,10 +19,11 @@ type AuthOutputLine = {
   stream: "stdout" | "stderr";
 };
 
-const apiUrl = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:4000";
-
-const statusLabel = (status: ProviderSummary["status"]) => {
-  return status.toLowerCase();
+const statusLabels: Record<ProviderSummary["status"], string> = {
+  CONNECTED: "Connected",
+  CONNECTING: "Connecting",
+  DISCONNECTED: "Not connected",
+  ERROR: "Error"
 };
 
 const actionErrorMessage = async (response: Response) => {
@@ -212,6 +215,13 @@ export function ProviderCards({ initialProviders }: ProviderCardsProps) {
         setGithubModalOpen(false);
         setGithubToken("");
       }
+    } catch {
+      const message = "The API did not respond. Check that it is running.";
+      setError(message);
+
+      if (provider.provider === "CODEX") {
+        setCodexStatus(message);
+      }
     } finally {
       setPendingProvider(null);
     }
@@ -220,7 +230,11 @@ export function ProviderCards({ initialProviders }: ProviderCardsProps) {
   return (
     <>
       <section className="provider-grid" aria-label="AI providers">
-        {error ? <p className="form-error provider-error">{error}</p> : null}
+        {error && !githubModalOpen ? (
+          <p className="form-error provider-error" role="alert">
+            {error}
+          </p>
+        ) : null}
 
         {providers.map((provider) => {
           const isPending = pendingProvider === provider.provider;
@@ -238,17 +252,19 @@ export function ProviderCards({ initialProviders }: ProviderCardsProps) {
                   <h2>{provider.name}</h2>
                   <p>{provider.description}</p>
                 </div>
-                <span className={`status-pill status-${provider.status.toLowerCase()}`}>
-                  {statusLabel(provider.status)}
+                <span className={`status status-${provider.status.toLowerCase()}`}>
+                  {isImplementedProvider
+                    ? statusLabels[provider.status]
+                    : "Not supported yet"}
                 </span>
               </div>
 
               <p className="provider-helper">{provider.helperText}</p>
 
               <div className="provider-actions">
-                {canConnect ? (
+                {canConnect && isImplementedProvider ? (
                   <button
-                    disabled={isPending || !isImplementedProvider}
+                    disabled={isPending}
                     onClick={() => {
                       if (provider.provider === "GITHUB") {
                         setError(null);
@@ -260,7 +276,7 @@ export function ProviderCards({ initialProviders }: ProviderCardsProps) {
                     }}
                     type="button"
                   >
-                    {isImplementedProvider ? "Connect" : "Coming soon"}
+                    Connect
                   </button>
                 ) : null}
 
@@ -281,26 +297,7 @@ export function ProviderCards({ initialProviders }: ProviderCardsProps) {
       </section>
 
       {codexModalOpen ? (
-        <div className="modal-backdrop" role="presentation">
-          <section
-            aria-labelledby="codex-auth-title"
-            aria-modal="true"
-            className="auth-modal"
-            role="dialog"
-          >
-            <div className="modal-header">
-              <div>
-                <p className="eyebrow">Codex</p>
-                <h2 id="codex-auth-title">Device Auth</h2>
-              </div>
-              <button
-                className="secondary-button"
-                onClick={() => setCodexModalOpen(false)}
-                type="button"
-              >
-                Close
-              </button>
-            </div>
+        <Modal onClose={() => setCodexModalOpen(false)} title="Connect Codex">
             <p className="modal-status">{codexStatus}</p>
             <div className="terminal-output" aria-live="polite">
               {codexLines.length > 0 ? (
@@ -310,34 +307,14 @@ export function ProviderCards({ initialProviders }: ProviderCardsProps) {
                   </p>
                 ))
               ) : (
-                <p>Waiting for safe Codex CLI output...</p>
+                <p>Waiting for output from the Codex CLI...</p>
               )}
             </div>
-          </section>
-        </div>
+        </Modal>
       ) : null}
 
       {githubModalOpen ? (
-        <div className="modal-backdrop" role="presentation">
-          <section
-            aria-labelledby="github-auth-title"
-            aria-modal="true"
-            className="auth-modal"
-            role="dialog"
-          >
-            <div className="modal-header">
-              <div>
-                <p className="eyebrow">GitHub</p>
-                <h2 id="github-auth-title">Personal Access Token</h2>
-              </div>
-              <button
-                className="secondary-button"
-                onClick={() => setGithubModalOpen(false)}
-                type="button"
-              >
-                Close
-              </button>
-            </div>
+        <Modal onClose={() => setGithubModalOpen(false)} title="Connect GitHub">
             <form
               className="auth-form"
               onSubmit={(event) => {
@@ -356,7 +333,7 @@ export function ProviderCards({ initialProviders }: ProviderCardsProps) {
               }}
             >
               <label>
-                GitHub token
+                Personal access token
                 <input
                   autoComplete="off"
                   name="github-token"
@@ -368,9 +345,15 @@ export function ProviderCards({ initialProviders }: ProviderCardsProps) {
                 />
               </label>
               <p className="modal-status">
-                Sandpilot verifies the token with GitHub, stores it encrypted, and
-                never sends it back to the browser.
+                Used to clone and push over HTTPS. Create a fine-grained token limited
+                to the repositories you need, with Contents set to read and write.
+                Code in a workspace can observe the token while Git runs.
               </p>
+              {error ? (
+                <p className="form-error" role="alert">
+                  {error}
+                </p>
+              ) : null}
               <button
                 disabled={pendingProvider === "GITHUB" || githubToken.trim().length < 20}
                 type="submit"
@@ -378,8 +361,7 @@ export function ProviderCards({ initialProviders }: ProviderCardsProps) {
                 Connect GitHub
               </button>
             </form>
-          </section>
-        </div>
+        </Modal>
       ) : null}
     </>
   );

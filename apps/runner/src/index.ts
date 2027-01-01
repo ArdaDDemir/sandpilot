@@ -4,6 +4,7 @@ import { formatPortInUseMessage, isPortInUseError } from "./startup/port-errors.
 
 const config = getRuntimeConfig();
 const server = await createRunnerServer({
+  authToken: config.runnerToken,
   secretsRoot: config.sandpilotSecretsDir,
   workspaceImage: config.workspaceImage
 });

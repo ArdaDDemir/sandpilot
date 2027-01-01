@@ -25,7 +25,7 @@ Options:
   --admin-email <email>     Seed admin email. Default: admin@sandpilot.local
   --admin-name <name>       Seed admin display name. Default: Admin
   --admin-password <value>  Seed admin password. Default: generated random password
-  --start                   Start pnpm dev:safe after setup
+  --start                   Start Sandpilot after setup
   --workspace-smoke         Run pnpm smoke:workspace after starting Sandpilot
   --skip-system-deps        Skip apt, Docker, Node.js, and pnpm installation
   -h, --help                Show this help
@@ -188,7 +188,8 @@ install_docker() {
 }
 
 install_node_and_pnpm() {
-  if command -v node >/dev/null 2>&1; then
+  if command -v node >/dev/null 2>&1 &&
+    [ "$(node -p 'process.versions.node.split(".")[0]')" -ge 22 ]; then
     log "Node.js is already installed: $(node --version)"
   else
     log "Installing Node.js LTS with NodeSource"
@@ -196,9 +197,11 @@ install_node_and_pnpm() {
     run sudo apt-get install -y nodejs
   fi
 
-  log "Enabling pnpm 9.15.0 with Corepack"
-  run sudo corepack enable
-  run corepack prepare pnpm@9.15.0 --activate
+  # Node.js 25 and newer no longer ship Corepack.
+  if [ "$(pnpm --version 2>/dev/null || true)" != "9.15.0" ]; then
+    log "Installing pnpm 9.15.0"
+    run sudo npm install -g pnpm@9.15.0
+  fi
 }
 
 install_project() {
@@ -231,9 +234,9 @@ write_env_file() {
     local existing_password
     existing_email="$(env_value SANDPILOT_SEED_EMAIL || true)"
     existing_password="$(env_value SANDPILOT_SEED_PASSWORD || true)"
-    [ -n "$existing_email" ] && ADMIN_EMAIL="$existing_email"
-    [ -n "$existing_password" ] && ADMIN_PASSWORD="$existing_password"
-    return
+    if [ -n "$existing_email" ]; then ADMIN_EMAIL="$existing_email"; fi
+    if [ -n "$existing_password" ]; then ADMIN_PASSWORD="$existing_password"; fi
+    return 0
   fi
 
   log "Creating .env with local-safe defaults"
@@ -247,10 +250,11 @@ write_env_file() {
   umask 077
   cat > .env <<EOF
 DATABASE_URL="postgresql://sandpilot:sandpilot@127.0.0.1:15432/sandpilot?schema=public"
-REDIS_URL="redis://localhost:6379"
 SANDPILOT_SECRETS_DIR=".sandpilot/secrets"
 SANDPILOT_WORKSPACE_IMAGE="sandpilot-workspace:local"
-API_HOST="0.0.0.0"
+WEB_HOST="127.0.0.1"
+WEB_PORT="3000"
+API_HOST="127.0.0.1"
 API_PORT="4000"
 RUNNER_HOST="127.0.0.1"
 RUNNER_PORT="4001"
@@ -270,15 +274,18 @@ bootstrap_sandpilot() {
   log "Installing JavaScript dependencies"
   run pnpm install --frozen-lockfile
 
-  log "Starting Postgres and Redis"
-  run docker compose -f infra/docker-compose.yml up -d
+  log "Starting Postgres"
+  run docker compose -f infra/docker-compose.yml up -d --wait
 
   log "Running database migrations and seed"
-  run pnpm db:migrate
+  run pnpm db:migrate:deploy
   run pnpm db:seed
 
   log "Building workspace image"
   run pnpm workspace:image:build
+
+  log "Building Sandpilot"
+  run pnpm build
 
   log "Running local requirement and smoke checks"
   run pnpm check:requirements
@@ -288,7 +295,7 @@ bootstrap_sandpilot() {
 start_sandpilot() {
   log "Starting Sandpilot"
   if [ "$RUN_WORKSPACE_SMOKE" = "true" ]; then
-    pnpm dev:safe &
+    pnpm start &
     local dev_pid="$!"
     local ready="false"
 
@@ -317,7 +324,7 @@ start_sandpilot() {
     trap - EXIT
     cleanup_workspace_smoke_dev
   else
-    run pnpm dev:safe
+    run pnpm start
   fi
 }
 
@@ -341,7 +348,7 @@ Login:
 
 Start:
   cd "$INSTALL_DIR"
-  pnpm dev:safe
+  pnpm start
 
 Open:
   Web dashboard: http://localhost:3000

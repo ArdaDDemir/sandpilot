@@ -9,61 +9,60 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  DATABASE_URL: "postgresql://sandpilot:sandpilot@127.0.0.1:15432/sandpilot?schema=public"
+  NEXT_PUBLIC_API_URL: "http://localhost:4000"
+
 jobs:
   checks:
-    name: Static and unit checks
+    name: Checks (Node ${{ matrix.node }})
     runs-on: ubuntu-latest
-
-    env:
-      API_PORT: "4000"
-      AUTH_SECRET: "ci-only-auth-secret"
-      CORS_ORIGIN: "http://localhost:3000"
-      DATABASE_URL: "postgresql://sandpilot:sandpilot@127.0.0.1:15432/sandpilot?schema=public"
-      NEXT_PUBLIC_API_URL: "http://localhost:4000"
-      PREVIEW_BASE_DOMAIN: ""
-      REDIS_URL: "redis://localhost:6379"
-      RUNNER_PORT: "4001"
-      RUNNER_URL: "http://localhost:4001"
-      SANDPILOT_SECRETS_DIR: ".sandpilot/secrets"
-      SANDPILOT_WORKSPACE_IMAGE: "sandpilot-workspace:local"
-
+    strategy:
+      fail-fast: false
+      matrix:
+        node: [22, 24, 26]
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Setup Node.js LTS
-        uses: actions/setup-node@v4
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
         with:
-          node-version: lts/*
-
-      - name: Enable pnpm with Corepack
-        run: |
-          corepack enable
-          corepack prepare pnpm@9.15.0 --activate
-
-      - name: Setup pnpm cache
-        uses: actions/setup-node@v4
-        with:
-          node-version: lts/*
+          node-version: ${{ matrix.node }}
           cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm typecheck
+      - run: pnpm lint
+      - run: pnpm test
+      - run: pnpm build
+      - run: pnpm --filter @sandpilot/db db:validate
 
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
-
-      - name: Typecheck
-        run: pnpm typecheck
-
-      - name: Lint
-        run: pnpm lint
-
-      - name: API tests
-        run: pnpm --filter @sandpilot/api test
-
-      - name: Runner tests
-        run: pnpm --filter @sandpilot/runner test
-
-      - name: Web production build
-        run: pnpm --filter @sandpilot/web build
-
-      - name: Prisma validate
-        run: pnpm --filter @sandpilot/db exec prisma validate --schema=./prisma/schema.prisma
+  workspace:
+    name: Workspace end to end
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: cp .env.example .env
+      - name: Generate a session secret
+        run: sed -i "s|^AUTH_SECRET=.*|AUTH_SECRET=\"$(openssl rand -hex 32)\"|" .env
+      - run: docker compose -f infra/docker-compose.yml up -d --wait
+      - run: pnpm workspace:image:build
+      - run: pnpm build
+      - run: pnpm db:migrate:deploy
+      - run: pnpm db:seed
+      - name: Run the workspace smoke test
+        run: |
+          pnpm start > sandpilot.out 2>&1 &
+          timeout 60 sh -c 'until curl -fs localhost:4000/health && curl -fs localhost:4001/health && curl -fs localhost:3000/login -o /dev/null; do sleep 1; done'
+          pnpm smoke:workspace
+      - name: Show service logs
+        if: failure()
+        run: cat sandpilot.out

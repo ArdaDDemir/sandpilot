@@ -8,6 +8,7 @@ import { registerAuditEventRoutes } from "./audit-events/routes.js";
 import type { AuditEventStore } from "./audit-events/types.js";
 import { registerAgentSessionRoutes } from "./agent-sessions/routes.js";
 import type { AgentSessionStore } from "./agent-sessions/types.js";
+import { registerOriginGuard } from "./auth/origin-guard.js";
 import { registerAuthRoutes } from "./auth/routes.js";
 import type { AuthUserStore } from "./auth/types.js";
 import { registerPreviewPortRoutes } from "./preview-ports/routes.js";
@@ -151,7 +152,8 @@ export const createApiServer = async ({
   previewPortStore = createDefaultPreviewPortStore(),
   providerStore = createDefaultProviderStore(),
   runnerClient = createRunnerClient(
-    config.runnerUrl ?? `http://localhost:${config.runnerPort}`
+    config.runnerUrl ?? `http://localhost:${config.runnerPort}`,
+    config.runnerToken
   ),
   userStore,
   workspaceStore = createDefaultWorkspaceStore()
@@ -168,6 +170,7 @@ export const createApiServer = async ({
 
   await server.register(cookie);
   await server.register(websocket);
+  registerOriginGuard(server, config);
 
   server.get("/health", async (): Promise<HealthResponse> => {
     return {
@@ -176,16 +179,22 @@ export const createApiServer = async ({
     };
   });
 
+  // Browsers drop Secure cookies on plain HTTP, so follow the public URL.
+  const sessionCookie = {
+    ...(config.cookieDomain ? { domain: config.cookieDomain } : {}),
+    secure: config.publicApiUrl.startsWith("https://")
+  };
+
   await registerAuthRoutes(server, {
     authSecret: config.authSecret,
-    isProduction: process.env.NODE_ENV === "production",
+    sessionCookie,
     userStore
   });
 
   await registerProviderRoutes(server, {
     auditEventStore,
     authSecret: config.authSecret,
-    isProduction: process.env.NODE_ENV === "production",
+    sessionCookie,
     providerStore,
     runnerClient,
     userStore
@@ -195,7 +204,7 @@ export const createApiServer = async ({
     authSecret: config.authSecret,
     config,
     diagnosticChecks,
-    isProduction: process.env.NODE_ENV === "production",
+    sessionCookie,
     runnerClient,
     userStore
   });
@@ -203,9 +212,10 @@ export const createApiServer = async ({
   await registerWorkspaceRoutes(server, {
     auditEventStore,
     authSecret: config.authSecret,
-    isProduction: process.env.NODE_ENV === "production",
+    sessionCookie,
     providerStore,
     runnerClient,
+    runnerToken: config.runnerToken,
     runnerUrl: config.runnerUrl,
     userStore,
     workspaceStore
@@ -214,7 +224,7 @@ export const createApiServer = async ({
   await registerAuditEventRoutes(server, {
     auditEventStore,
     authSecret: config.authSecret,
-    isProduction: process.env.NODE_ENV === "production",
+    sessionCookie,
     userStore,
     workspaceStore
   });
@@ -222,9 +232,10 @@ export const createApiServer = async ({
   await registerAgentSessionRoutes(server, {
     agentSessionStore,
     authSecret: config.authSecret,
-    isProduction: process.env.NODE_ENV === "production",
+    sessionCookie,
     providerStore,
     runnerClient,
+    runnerToken: config.runnerToken,
     runnerUrl: config.runnerUrl,
     userStore,
     workspaceStore
@@ -233,7 +244,7 @@ export const createApiServer = async ({
   await registerWorkspaceFileRoutes(server, {
     auditEventStore,
     authSecret: config.authSecret,
-    isProduction: process.env.NODE_ENV === "production",
+    sessionCookie,
     runnerClient,
     userStore,
     workspaceStore
@@ -242,7 +253,8 @@ export const createApiServer = async ({
   await registerWorkspaceGitRoutes(server, {
     auditEventStore,
     authSecret: config.authSecret,
-    isProduction: process.env.NODE_ENV === "production",
+    sessionCookie,
+    providerStore,
     runnerClient,
     userStore,
     workspaceStore
@@ -252,7 +264,7 @@ export const createApiServer = async ({
     auditEventStore,
     authSecret: config.authSecret,
     config,
-    isProduction: process.env.NODE_ENV === "production",
+    sessionCookie,
     previewPortStore,
     runnerClient,
     userStore,

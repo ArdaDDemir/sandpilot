@@ -26,12 +26,9 @@ configuration, and database access.
 
 ## Infrastructure
 
-Local development uses Docker Compose for PostgreSQL and Redis:
-
-- PostgreSQL stores users, provider accounts, credentials metadata, workspaces,
-  agent sessions, terminal events, and preview ports.
-- Redis is reserved for future coordination, queues, and short-lived runner
-  state.
+Docker Compose runs PostgreSQL, which stores users, provider accounts, encrypted
+GitHub credentials, workspaces, agent sessions, terminal events, audit events, and
+preview ports. It is published on `127.0.0.1` only.
 
 Workspace execution uses the `sandpilot-workspace:local` Docker image. Each
 workspace receives a Docker volume mounted at `/workspace` and runs commands as
@@ -55,8 +52,9 @@ Browser dashboard
           -> provider auth secret directories
 ```
 
-The runner is trusted infrastructure. It should only be reachable by the API or
-trusted operators, not exposed directly to the public internet.
+The runner is trusted infrastructure. Every request except `GET /health` needs a
+bearer token that only the API holds. The token is derived from `AUTH_SECRET`, or
+set explicitly with `RUNNER_TOKEN`. Keep the runner on a private interface anyway.
 
 ## Current Alpha Surface
 

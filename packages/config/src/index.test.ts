@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { getRuntimeConfig, validateAuthSecret } from "./index.js";
+import { deriveRunnerToken, getRuntimeConfig, validateAuthSecret } from "./index.js";
 
 const withEnv = (env: Record<string, string | undefined>, fn: () => void) => {
   const previous: Record<string, string | undefined> = {};
@@ -39,6 +39,28 @@ test("production auth secret rejects the public default value", () => {
   );
 });
 
+test("production auth secret rejects the value shipped in .env.example", () => {
+  assert.throws(
+    () => validateAuthSecret("change-this-to-a-long-random-secret", "production"),
+    /AUTH_SECRET must be changed/
+  );
+});
+
+test("runner token is derived from AUTH_SECRET unless RUNNER_TOKEN is set", () => {
+  withEnv(
+    { AUTH_SECRET: "a-secret", NODE_ENV: "development", RUNNER_TOKEN: undefined },
+    () => {
+      const token = getRuntimeConfig().runnerToken;
+      assert.equal(token, deriveRunnerToken("a-secret"));
+      assert.notEqual(token, deriveRunnerToken("another-secret"));
+      assert.equal(token?.includes("a-secret"), false);
+    }
+  );
+  withEnv({ AUTH_SECRET: "a-secret", NODE_ENV: "development", RUNNER_TOKEN: "explicit" }, () => {
+    assert.equal(getRuntimeConfig().runnerToken, "explicit");
+  });
+});
+
 test("production auth secret requires a long random value", () => {
   assert.throws(
     () => validateAuthSecret("short-secret", "production"),
@@ -46,21 +68,26 @@ test("production auth secret requires a long random value", () => {
   );
 });
 
-test("development auth secret keeps local setup permissive", () => {
+test("development accepts short secrets but never published ones", () => {
   assert.doesNotThrow(() => validateAuthSecret("short-secret", "development"));
+  assert.throws(
+    () => validateAuthSecret("change-this-to-a-long-random-secret", "development"),
+    /AUTH_SECRET must be changed/
+  );
 });
 
-test("runtime config keeps the runner private by default", () => {
+test("runtime config binds the API and runner to loopback by default", () => {
   withEnv(
     {
       API_HOST: undefined,
+      AUTH_SECRET: "a-secret",
       NODE_ENV: "development",
       RUNNER_HOST: undefined
     },
     () => {
       const config = getRuntimeConfig();
 
-      assert.equal(config.apiHost, "0.0.0.0");
+      assert.equal(config.apiHost, "127.0.0.1");
       assert.equal(config.runnerHost, "127.0.0.1");
     }
   );
@@ -69,14 +96,15 @@ test("runtime config keeps the runner private by default", () => {
 test("runtime config allows explicit API and runner bind hosts", () => {
   withEnv(
     {
-      API_HOST: "127.0.0.1",
+      API_HOST: "0.0.0.0",
+      AUTH_SECRET: "a-secret",
       NODE_ENV: "development",
       RUNNER_HOST: "10.0.0.5"
     },
     () => {
       const config = getRuntimeConfig();
 
-      assert.equal(config.apiHost, "127.0.0.1");
+      assert.equal(config.apiHost, "0.0.0.0");
       assert.equal(config.runnerHost, "10.0.0.5");
     }
   );

@@ -1,3 +1,4 @@
+import type { SessionCookieOptions } from "../auth/session.js";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type {
   WorkspaceGitCommandResult,
@@ -14,13 +15,16 @@ import { recordAuditEvent } from "../audit-events/record.js";
 import type { AuditEventStore } from "../audit-events/types.js";
 import { createAuthMiddleware } from "../auth/routes.js";
 import type { AuthUserStore } from "../auth/types.js";
+import { githubAuthHeaderFor } from "../providers/github-auth-header.js";
+import type { ProviderAccountStore } from "../providers/types.js";
 import type { RunnerClient } from "../runner/client.js";
 import type { WorkspaceStore } from "../workspaces/types.js";
 
 type WorkspaceGitRouteOptions = {
   auditEventStore?: AuditEventStore;
   authSecret: string;
-  isProduction: boolean;
+  sessionCookie: SessionCookieOptions;
+  providerStore?: ProviderAccountStore;
   runnerClient: RunnerClient;
   userStore: AuthUserStore;
   workspaceStore: WorkspaceStore;
@@ -394,6 +398,7 @@ export const registerWorkspaceGitRoutes = async (
       const result = await options.runnerClient.pushWorkspaceGit({
         branch: branch.value,
         containerId: workspace.containerId,
+        gitAuthHeader: await githubAuthHeaderFor(options, workspace.userId),
         remote: remote.value
       });
 

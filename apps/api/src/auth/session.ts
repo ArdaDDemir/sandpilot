@@ -4,6 +4,12 @@ import { SignJWT, jwtVerify } from "jose";
 export const sessionCookieName = "sandpilot_session";
 const sessionTtlSeconds = 60 * 60 * 24 * 7;
 
+export type SessionCookieOptions = {
+  /** Needed when the dashboard and the API use different hostnames. */
+  domain?: string;
+  secure: boolean;
+};
+
 const secretKey = (secret: string) => new TextEncoder().encode(secret);
 
 export const createSessionToken = async (userId: string, secret: string) => {
@@ -34,23 +40,26 @@ export const verifySessionToken = async (
 export const setSessionCookie = (
   reply: FastifyReply,
   token: string,
-  isProduction: boolean
+  sessionCookie: SessionCookieOptions
 ) => {
   reply.setCookie(sessionCookieName, token, {
+    ...sessionCookie,
     httpOnly: true,
     maxAge: sessionTtlSeconds,
     path: "/",
-    sameSite: "lax",
-    secure: isProduction
+    sameSite: "lax"
   });
 };
 
-export const clearSessionCookie = (reply: FastifyReply, isProduction: boolean) => {
+export const clearSessionCookie = (
+  reply: FastifyReply,
+  sessionCookie: SessionCookieOptions
+) => {
   reply.clearCookie(sessionCookieName, {
+    ...sessionCookie,
     httpOnly: true,
     path: "/",
-    sameSite: "lax",
-    secure: isProduction
+    sameSite: "lax"
   });
 };
 

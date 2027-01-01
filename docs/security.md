@@ -12,7 +12,9 @@ Sandpilot has three main runtime layers:
 - **Runner:** performs host operations such as Docker lifecycle, provider auth, terminal exec, file access, Git commands, and preview proxying.
 - **Workspace containers:** run user and agent commands as the non-root `agent` user inside `/workspace`.
 
-The runner is trusted infrastructure. It has access to Docker on the host and must only be reachable by the Sandpilot API or trusted operators.
+The runner is trusted infrastructure. It has access to Docker on the host, which is equivalent to root. Every request except `GET /health` needs a bearer token derived from `AUTH_SECRET`, or the value of `RUNNER_TOKEN`. Workspace containers may be able to reach the runner port over the Docker network, so this token is what keeps workspace code out.
+
+The API rejects state-changing requests and WebSocket connections from other origins, and rejects calls that preview pages make to other API routes.
 
 ## Public Exposure
 
@@ -33,7 +35,7 @@ For alpha deployments:
 
 The Docker socket is used by the runner on the host. It is not mounted into workspace containers.
 
-Workspace containers are created from `sandpilot-workspace:local`, run as the non-root `agent` user, and mount a Docker volume at `/workspace`. This reduces accidental host access, but Docker containers are not a complete security boundary against malicious code or kernel/container escapes.
+Workspace containers are created from `sandpilot-workspace:local`, run as the non-root `agent` user, and mount a Docker volume at `/workspace`. They run with `no-new-privileges` and a process limit, and optional memory and CPU limits. This reduces accidental host access, but Docker containers are not a complete security boundary against malicious code or kernel/container escapes.
 
 Use Sandpilot only on infrastructure you control. Do not run untrusted workloads for untrusted users in the alpha.
 
@@ -57,6 +59,8 @@ When a workspace is created, the user's Codex secret directory may be mounted re
 
 When a Codex session starts, the runner copies those mounted auth files into a writable per-session `CODEX_HOME` under `/home/agent/.sandpilot/codex-home/<agentSessionId>` so the CLI can maintain its runtime state. Token contents are not logged or returned by the API.
 
+Any code in a workspace can read the Codex login mounted there, and can read a GitHub token while Git uses it. Use a fine-grained GitHub token, and do not run untrusted code next to your credentials.
+
 Protect `SANDPILOT_SECRETS_DIR` with restrictive host permissions and regular backups appropriate for secrets.
 See [Alpha operations](operations.md) for backup and restore commands.
 
@@ -64,7 +68,7 @@ See [Alpha operations](operations.md) for backup and restore commands.
 
 Preview URLs may expose dev servers running inside workspaces. Those servers may include debug routes, environment-derived data, local cookies, or application state.
 
-Local preview URLs are proxied through the authenticated API. Production-style preview domains require careful deployment design. If previews are exposed outside a trusted network, put an auth-aware proxy in front of them.
+Local preview URLs are proxied through the authenticated API. See [Preview ports](preview.md) for the limits of preview domains.
 
 ## File, Terminal, And Git Access
 
@@ -96,4 +100,4 @@ See [Known limitations](known-limitations.md).
 
 ## Reporting Security Issues
 
-If this repository is published publicly, add a private security contact before accepting broad usage. Until then, avoid posting secrets, tokens, or exploit details in public issues.
+Report them privately, as described in [SECURITY.md](../SECURITY.md).

@@ -1,6 +1,6 @@
 # Local Smoke Test
 
-Use this checklist after a fresh clone or before adding new product features.
+Use this checklist after a fresh clone or before a release.
 
 ## 1. Install Dependencies
 
@@ -14,16 +14,19 @@ pnpm install
 cp .env.example .env
 ```
 
+Set `AUTH_SECRET` in `.env` to the output of `openssl rand -base64 48`. Sandpilot does not
+start with the example value.
+
 The default local Postgres URL uses host port `15432`:
 
 ```text
 postgresql://sandpilot:sandpilot@127.0.0.1:15432/sandpilot?schema=public
 ```
 
-## 3. Start Postgres And Redis
+## 3. Start Postgres
 
 ```bash
-docker compose -f infra/docker-compose.yml up -d
+docker compose -f infra/docker-compose.yml up -d --wait
 ```
 
 ## 4. Run Migrations And Seed
@@ -53,7 +56,7 @@ pnpm dev:safe
 `pnpm dev:safe` runs `pnpm dev:preflight` first. The preflight blocks startup
 when any of these ports are already occupied:
 
-- Web: `3000`
+- Web: `WEB_PORT`
 - API: `API_PORT`
 - Runner: `RUNNER_PORT`
 
@@ -82,7 +85,6 @@ The page should report:
 - API service: OK
 - Runner service: OK
 - Database: OK
-- Redis: OK
 - Docker daemon: OK
 - Workspace image: OK
 - Secrets directory: OK
@@ -114,7 +116,7 @@ Sandpilot Connect.
 
 Open `Workspaces`, create a workspace, and leave the repo URL empty for the first smoke test.
 
-The workspace should appear with status `RUNNING`.
+The workspace should appear with status `Running`.
 
 ## 9. Open Terminal
 
@@ -164,19 +166,11 @@ Open the Git tab. `smoke.txt` should appear as changed, and the diff viewer shou
 
 ## GitHub Actions CI
 
-The default GitHub Actions workflow runs static and unit checks only:
-
-```bash
-pnpm install --frozen-lockfile
-pnpm typecheck
-pnpm lint
-pnpm --filter @sandpilot/api test
-pnpm --filter @sandpilot/runner test
-pnpm --filter @sandpilot/web build
-pnpm --filter @sandpilot/db exec prisma validate --schema=./prisma/schema.prisma
-```
-
-CI does not require Docker, Postgres, Redis, Codex auth, or provider credentials. Docker workspace integration checks are still manual/local for the alpha because they create real containers and volumes.
+CI runs typecheck, lint, all unit tests, the build, and Prisma validation on
+Node.js 22, 24, and 26. A second job builds the workspace image, starts Sandpilot
+with `pnpm start`, and runs `pnpm smoke:workspace` against real containers. CI does
+not test Codex login or authenticated GitHub access, because both need real
+accounts.
 
 ## Automated Local Check
 
@@ -186,7 +180,7 @@ Run:
 pnpm smoke:local
 ```
 
-This runs typecheck, lint, API tests, runner tests, script tests, Prisma validation, and a Docker image existence check when Docker is available. If Docker is not available, the script prints a warning instead of failing the whole smoke check.
+This runs typecheck, lint, all unit tests, Prisma validation, and a Docker image existence check when Docker is available. If Docker is not available, the script prints a warning instead of failing the whole smoke check.
 
 To run the core workspace flow without a browser:
 
@@ -194,8 +188,7 @@ To run the core workspace flow without a browser:
 pnpm smoke:workspace
 ```
 
-This logs in as the seeded user, creates a Docker workspace, runs `whoami`,
-`pwd`, `python3 --version`, `node --version`, and `git --version` inside the
-container, creates a small Git repo, verifies `README.md` appears modified in
-the Git status API, and stops the workspace. It skips starting the long-running
-preview server; use step 10 above for the manual preview check.
+This logs in as the seeded user, creates a Docker workspace, checks the tools inside
+it, creates a small Git repository, verifies Git status, starts a small web server,
+fetches it through an authenticated preview, and stops the workspace. The stopped
+workspace stays until you delete it in the dashboard.

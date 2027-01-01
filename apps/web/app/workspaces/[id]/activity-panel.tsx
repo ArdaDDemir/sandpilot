@@ -3,25 +3,10 @@
 import { useEffect, useState } from "react";
 import type { AuditEventCard, AuditEventsResponse } from "@sandpilot/shared";
 import { buildAuditEventView } from "./audit-activity-model";
+import { apiUrl, errorMessageFrom } from "../../api";
 
 type ActivityPanelProps = {
   workspaceId: string;
-};
-
-const apiUrl = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:4000";
-
-const errorMessageFrom = (body: unknown, fallback: string) => {
-  if (!body || typeof body !== "object") {
-    return fallback;
-  }
-
-  const error = (body as { error?: string | { message?: string } }).error;
-
-  if (typeof error === "string") {
-    return error;
-  }
-
-  return error?.message ?? fallback;
 };
 
 const formatEventTime = (createdAt: string) =>

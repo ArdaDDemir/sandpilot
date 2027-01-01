@@ -1,3 +1,4 @@
+import type { SessionCookieOptions } from "../auth/session.js";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { RuntimeConfig } from "@sandpilot/config";
 import type {
@@ -9,7 +10,7 @@ import { validatePreviewInternalPort } from "@sandpilot/shared";
 import { recordAuditEvent } from "../audit-events/record.js";
 import type { AuditEventStore } from "../audit-events/types.js";
 import { createAuthMiddleware } from "../auth/routes.js";
-import { getSessionCookie, verifySessionToken } from "../auth/session.js";
+import { getSessionCookie, sessionCookieName, verifySessionToken } from "../auth/session.js";
 import type { AuthUserStore } from "../auth/types.js";
 import type { RunnerClient } from "../runner/client.js";
 import type { WorkspaceStore } from "../workspaces/types.js";
@@ -19,7 +20,7 @@ type PreviewPortRouteOptions = {
   auditEventStore?: AuditEventStore;
   authSecret: string;
   config: RuntimeConfig;
-  isProduction: boolean;
+  sessionCookie: SessionCookieOptions;
   previewPortStore: PreviewPortStore;
   runnerClient: RunnerClient;
   userStore: AuthUserStore;
@@ -158,6 +159,64 @@ const sendRunnerError = (
   });
 };
 
+// Previews share the API origin, so workspace code must not control headers that
+// act on the whole origin.
+const blockedPreviewHeaders = new Set([
+  "clear-site-data",
+  "service-worker-allowed",
+  "strict-transport-security"
+]);
+
+const isSessionCookie = (cookie: string) =>
+  cookie.split("=")[0]?.trim() === sessionCookieName;
+
+/**
+ * Browsers only send Sec-Fetch-Site, which the origin guard relies on, to HTTPS and
+ * loopback addresses.
+ */
+export const sendsFetchMetadata = (publicApiUrl: string) => {
+  const { hostname, protocol } = new URL(publicApiUrl);
+
+  return (
+    protocol === "https:" ||
+    hostname === "localhost" ||
+    hostname.endsWith(".localhost") ||
+    hostname === "[::1]" ||
+    /^127\.\d+\.\d+\.\d+$/.test(hostname)
+  );
+};
+
+const previewHeaders = (
+  headers: Record<string, string | string[]>,
+  publicApiUrl: string
+) => {
+  const output: Record<string, string | string[]> = {};
+
+  for (const [name, value] of Object.entries(headers)) {
+    const normalizedName = name.toLowerCase();
+
+    if (normalizedName === "set-cookie") {
+      const cookies = [value].flat().filter((item) => !isSessionCookie(item));
+
+      if (cookies.length > 0) {
+        output[normalizedName] = cookies;
+      }
+    } else if (!blockedPreviewHeaders.has(normalizedName)) {
+      output[normalizedName] = value;
+    }
+  }
+
+  if (!sendsFetchMetadata(publicApiUrl)) {
+    // Gives the page an opaque origin, so it cannot read the API with the session.
+    output["content-security-policy"] = [
+      output["content-security-policy"] ?? [],
+      "sandbox allow-downloads allow-forms allow-modals allow-popups allow-scripts"
+    ].flat();
+  }
+
+  return output;
+};
+
 const proxyPreview = async (
   request: FastifyRequest<{ Params: { previewPortId: string; "*": string } }>,
   reply: FastifyReply,
@@ -197,10 +256,8 @@ const proxyPreview = async (
     return;
   }
 
-  const rawPath = request.params["*"] ? `/${request.params["*"]}` : "/";
-  const path = request.url.includes("?")
-    ? `${rawPath}?${request.url.split("?").slice(1).join("?")}`
-    : rawPath;
+  // The raw URL keeps percent-encoding that the router has already decoded.
+  const path = request.url.replace(/^\/previews\/[^/?]+/, "");
   const result = await options.runnerClient.proxyWorkspacePreview({
     containerId: previewPort.containerId,
     internalPort: previewPort.internalPort,
@@ -212,10 +269,7 @@ const proxyPreview = async (
     return;
   }
 
-  for (const [name, value] of Object.entries(result.headers)) {
-    reply.header(name, value);
-  }
-
+  reply.headers(previewHeaders(result.headers, options.config.publicApiUrl));
   reply.code(result.statusCode).send(Buffer.from(result.bodyBase64, "base64"));
 };
 

@@ -8,6 +8,9 @@ const workspaceRoot = path.resolve(
 
 /** @type {import('next').NextConfig} */
 const nextConfig = {
+  // next dev would otherwise write an AGENTS.md into the repository.
+  agentRules: false,
+  experimental: { agentUpgrade: false },
   transpilePackages: ["@sandpilot/shared"],
   turbopack: {
     root: workspaceRoot

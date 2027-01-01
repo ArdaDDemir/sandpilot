@@ -14,9 +14,7 @@ const run = (command, args, options = {}) => {
 const requiredChecks = [
   ["pnpm", ["typecheck"]],
   ["pnpm", ["lint"]],
-  ["pnpm", ["--filter", "@sandpilot/api", "test"]],
-  ["pnpm", ["--filter", "@sandpilot/runner", "test"]],
-  ["pnpm", ["scripts:test"]],
+  ["pnpm", ["test"]],
   ["pnpm", ["--filter", "@sandpilot/db", "db:validate"]]
 ];
 

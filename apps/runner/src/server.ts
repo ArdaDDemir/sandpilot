@@ -1,3 +1,4 @@
+import { createHash, timingSafeEqual } from "node:crypto";
 import Fastify from "fastify";
 import websocket from "@fastify/websocket";
 import type {
@@ -18,7 +19,6 @@ import type {
   RunnerCodexWorkspaceDiagnosticsResponse,
   StartTerminalRequest,
   StartTerminalResponse,
-  TerminalClientMessage,
   TerminalServerMessage,
   WorkspaceCreateRequest,
   WorkspaceFileReadRequest,
@@ -54,6 +54,7 @@ import type {
   RunnerDiagnosticsResponse,
   RpcResult
 } from "@sandpilot/shared";
+import { parseTerminalClientMessage } from "./terminal/client-message.js";
 import {
   CodexSessionManager,
   createDockerCodexSessionClient
@@ -95,6 +96,7 @@ import {
 } from "./diagnostics/diagnostics-service.js";
 
 type CreateRunnerServerOptions = {
+  authToken?: string;
   codexAuthManager?: CodexAuthManager;
   codexSessionManager?: CodexSessionManager;
   codexCliAvailable?: () => Promise<boolean>;
@@ -110,6 +112,14 @@ type CreateRunnerServerOptions = {
   diagnosticsService?: RunnerDiagnosticsService;
 };
 
+// The largest request is a 1 MiB editor file after JSON escaping.
+const maxRpcBodyBytes = 8 * 1_048_576;
+
+const digest = (value: string) => createHash("sha256").update(value).digest();
+
+const isAuthorized = (header: string | undefined, token: string) =>
+  timingSafeEqual(digest(header ?? ""), digest(`Bearer ${token}`));
+
 export const createRunnerServer = async (options: CreateRunnerServerOptions = {}) => {
   const codexAuthManager =
     options.codexAuthManager ??
@@ -118,9 +128,25 @@ export const createRunnerServer = async (options: CreateRunnerServerOptions = {}
       secretsRoot: options.secretsRoot ?? ".sandpilot/secrets"
     });
   const server = Fastify({
+    bodyLimit: maxRpcBodyBytes,
     logger: true
   });
   await server.register(websocket);
+
+  // Loopback is not a boundary on its own: browsers on the host and, with Docker
+  // Desktop, workspace containers can reach it.
+  const { authToken } = options;
+
+  if (authToken) {
+    server.addHook("onRequest", async (request, reply) => {
+      if (
+        request.routeOptions.url !== "/health" &&
+        !isAuthorized(request.headers.authorization, authToken)
+      ) {
+        return reply.code(401).send({ error: "Runner token is missing or invalid" });
+      }
+    });
+  }
   const codexSessionManager =
     options.codexSessionManager ??
     new CodexSessionManager({
@@ -452,11 +478,9 @@ export const createRunnerServer = async (options: CreateRunnerServerOptions = {}
       const unsubscribe = codexSessionManager.subscribe(agentSessionId, send);
 
       socket.on("message", (rawMessage) => {
-        let message: TerminalClientMessage;
+        const message = parseTerminalClientMessage(rawMessage.toString());
 
-        try {
-          message = JSON.parse(rawMessage.toString()) as TerminalClientMessage;
-        } catch {
+        if (!message) {
           send({
             type: "error",
             message: "Invalid agent session message"
@@ -676,7 +700,8 @@ export const createRunnerServer = async (options: CreateRunnerServerOptions = {}
       return workspaceGitService.push(
         request.body.containerId,
         request.body.remote,
-        request.body.branch
+        request.body.branch,
+        request.body.gitAuthHeader
       );
     }
   );
@@ -761,6 +786,12 @@ export const createRunnerServer = async (options: CreateRunnerServerOptions = {}
           }
         })
         .then((session) => {
+          // The browser can leave while Docker is still opening the shell.
+          if (socket.readyState !== socket.OPEN) {
+            session.close();
+            return;
+          }
+
           terminalSession = session;
           send({
             type: "connected"
@@ -789,11 +820,9 @@ export const createRunnerServer = async (options: CreateRunnerServerOptions = {}
           return;
         }
 
-        let message: TerminalClientMessage;
+        const message = parseTerminalClientMessage(rawMessage.toString());
 
-        try {
-          message = JSON.parse(rawMessage.toString()) as TerminalClientMessage;
-        } catch {
+        if (!message) {
           send({
             type: "error",
             message: "Invalid terminal message"

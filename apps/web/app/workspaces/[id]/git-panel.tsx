@@ -8,25 +8,10 @@ import type {
   WorkspaceGitPushResponse,
   WorkspaceGitStatusResponse
 } from "@sandpilot/shared";
+import { apiUrl, errorMessageFrom } from "../../api";
 
 type GitPanelProps = {
   workspaceId: string;
-};
-
-const apiUrl = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:4000";
-
-const errorMessageFrom = (body: unknown, fallback: string) => {
-  if (!body || typeof body !== "object") {
-    return fallback;
-  }
-
-  const error = (body as { error?: string | { message?: string } }).error;
-
-  if (typeof error === "string") {
-    return error;
-  }
-
-  return error?.message ?? fallback;
 };
 
 const statusLabel = (file: GitChangedFile) => {
@@ -274,7 +259,7 @@ export function GitPanel({ workspaceId }: GitPanelProps) {
         <div className="git-file-list" aria-busy={loadingStatus}>
           {files.length === 0 ? (
             <p className="file-empty">
-              {loadingStatus ? "Loading changes..." : "No Git changes found."}
+              {loadingStatus ? "Loading changes..." : "No changes. The working tree is clean."}
             </p>
           ) : (
             files.map((file) => (
@@ -319,7 +304,10 @@ export function GitPanel({ workspaceId }: GitPanelProps) {
                         runGitCommand(
                           "unstage",
                           {
-                            paths: [file.path]
+                            // A rename is two staged changes: the new path and the old one.
+                            paths: file.originalPath
+                              ? [file.path, file.originalPath]
+                              : [file.path]
                           },
                           `Unstaged ${file.path}.`
                         )
@@ -361,15 +349,14 @@ export function GitPanel({ workspaceId }: GitPanelProps) {
             />
           </label>
           <button
-            className="primary-button"
             disabled={!commitMessage.trim() || operation !== null}
             type="submit"
           >
             Commit
           </button>
           <p className="helper-text">
-            Commits require Git user.name and user.email to be configured inside
-            the workspace.
+            Set Git user.name and user.email in the terminal before your first
+            commit.
           </p>
         </form>
 

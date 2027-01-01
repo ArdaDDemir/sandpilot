@@ -3,6 +3,14 @@ import Docker from "dockerode";
 import type { DiagnosticCheck, RunnerDiagnosticsResponse } from "@sandpilot/shared";
 
 export type DiagnosticsDockerClient = {
+  getSystemUsage?(): Promise<{
+    imagesBytes: number;
+    volumesBytes: number;
+  }>;
+  getWorkspaceResourceCounts?(): Promise<{
+    containers: number;
+    volumes: number;
+  }>;
   ping(): Promise<unknown>;
   imageExists(imageName: string): Promise<boolean>;
 };
@@ -51,10 +59,62 @@ const error = (
   status: "ERROR"
 });
 
+const gib = 1024 * 1024 * 1024;
+const dockerUsageWarningBytes = 50 * gib;
+const workspaceContainerWarningCount = 10;
+const workspaceVolumeWarningCount = 20;
+
+const formatBytes = (value: number) => `${(value / gib).toFixed(1)} GB`;
+
 export const createDockerDiagnosticsClient = (
   docker = new Docker()
 ): DiagnosticsDockerClient => {
   return {
+    async getSystemUsage() {
+      const usage = await docker.df();
+      const imageBytes =
+        usage.Images?.reduce(
+          (total: number, image: { Size?: number }) => total + (image.Size ?? 0),
+          0
+        ) ?? 0;
+      const volumeBytes =
+        usage.Volumes?.reduce(
+          (
+            total: number,
+            volume: {
+              UsageData?: {
+                Size?: number;
+              };
+            }
+          ) => total + (volume.UsageData?.Size ?? 0),
+          0
+        ) ?? 0;
+
+      return {
+        imagesBytes: imageBytes,
+        volumesBytes: volumeBytes
+      };
+    },
+    async getWorkspaceResourceCounts() {
+      const [containers, volumes] = await Promise.all([
+        docker.listContainers({
+          all: true,
+          filters: {
+            label: ["sandpilot.kind=workspace"]
+          }
+        }),
+        docker.listVolumes({
+          filters: {
+            label: ["sandpilot.kind=workspace-volume"]
+          }
+        })
+      ]);
+
+      return {
+        containers: containers.length,
+        volumes: volumes.Volumes?.length ?? 0
+      };
+    },
     async imageExists(imageName) {
       try {
         await docker.getImage(imageName).inspect();
@@ -91,6 +151,92 @@ export const createRunnerDiagnosticsService = ({
             "Docker daemon",
             caught instanceof Error ? caught.message : "Docker daemon is unavailable.",
             "Start Docker Desktop or the Docker daemon, then restart the runner."
+          )
+        );
+      }
+
+      if (dockerClient.getSystemUsage) {
+        try {
+          const usage = await dockerClient.getSystemUsage();
+          const totalBytes = usage.imagesBytes + usage.volumesBytes;
+
+          checks.push(
+            totalBytes >= dockerUsageWarningBytes
+              ? warning(
+                  "docker-usage",
+                  "Docker disk usage",
+                  `Docker images and volumes are using ${formatBytes(totalBytes)} (${formatBytes(usage.imagesBytes)} images, ${formatBytes(usage.volumesBytes)} volumes).`,
+                  "Review docker system df and remove unused Sandpilot workspaces or old images after confirming they are not needed."
+                )
+              : ok(
+                  "docker-usage",
+                  "Docker disk usage",
+                  `Docker images and volumes are using ${formatBytes(totalBytes)}.`
+                )
+          );
+        } catch (caught) {
+          checks.push(
+            warning(
+              "docker-usage",
+              "Docker disk usage",
+              caught instanceof Error
+                ? caught.message
+                : "Docker disk usage could not be inspected.",
+              "Run docker system df on the host to inspect Docker disk usage manually."
+            )
+          );
+        }
+      } else {
+        checks.push(
+          warning(
+            "docker-usage",
+            "Docker disk usage",
+            "Docker disk usage inspection is not configured.",
+            "Run the standard runner diagnostics service to inspect Docker disk usage."
+          )
+        );
+      }
+
+      if (dockerClient.getWorkspaceResourceCounts) {
+        try {
+          const resources = await dockerClient.getWorkspaceResourceCounts();
+          const tooManyContainers =
+            resources.containers >= workspaceContainerWarningCount;
+          const tooManyVolumes = resources.volumes >= workspaceVolumeWarningCount;
+
+          checks.push(
+            tooManyContainers || tooManyVolumes
+              ? warning(
+                  "workspace-resources",
+                  "Workspace resources",
+                  `Found ${resources.containers} workspace containers and ${resources.volumes} workspace volumes.`,
+                  "Delete stopped workspaces from the dashboard or inspect Sandpilot-owned Docker resources before manual cleanup."
+                )
+              : ok(
+                  "workspace-resources",
+                  "Workspace resources",
+                  `Found ${resources.containers} workspace containers and ${resources.volumes} workspace volumes.`
+                )
+          );
+        } catch (caught) {
+          checks.push(
+            warning(
+              "workspace-resources",
+              "Workspace resources",
+              caught instanceof Error
+                ? caught.message
+                : "Workspace resources could not be inspected.",
+              "Run docker ps -a and docker volume ls with Sandpilot labels or names to inspect resources manually."
+            )
+          );
+        }
+      } else {
+        checks.push(
+          warning(
+            "workspace-resources",
+            "Workspace resources",
+            "Workspace resource inspection is not configured.",
+            "Run the standard runner diagnostics service to inspect workspace containers and volumes."
           )
         );
       }

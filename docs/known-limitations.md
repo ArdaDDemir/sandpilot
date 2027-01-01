@@ -24,7 +24,7 @@ Workspace containers run as a non-root `agent` user and do not receive the host 
 
 ## Preview Auth Is Limited
 
-Local previews are proxied through the authenticated API. Production preview domains require extra reverse-proxy and auth design. A dev server inside a workspace may expose sensitive routes or debug data.
+Previews are proxied through the authenticated API under a path. `PREVIEW_BASE_DOMAIN` only changes the URLs that Sandpilot prints; the API does not serve those hostnames. Preview WebSockets, including hot reload, are not proxied, and apps that request assets from `/` may not load. A dev server inside a workspace may expose sensitive routes or debug data.
 
 ## Codex Auth Requires External Login
 
@@ -36,10 +36,12 @@ Linux servers are the target for alpha. Windows with Docker Desktop can work for
 
 ## Limited Operational Tooling
 
-There is no backup/restore workflow, no workspace quota enforcement, limited
-cleanup automation, and no production observability stack. Operators are
-responsible for monitoring Postgres, Docker volumes, workspace containers,
-workspace images, preview usage, and provider secret directories.
+Memory and CPU limits apply to all new workspaces and are off by default. There
+are no disk quotas, little cleanup automation, and no production observability
+stack. Alpha diagnostics report basic Docker disk usage
+and Sandpilot workspace resource counts, but operators are still responsible for
+monitoring Postgres, Docker volumes, workspace containers, workspace images,
+preview usage, backups, restores, and provider secret directories.
 
 ## Audit Log Is Workspace-Scoped
 
@@ -51,4 +53,23 @@ audit records.
 
 ## Provider Coverage Is Incomplete
 
-Codex device auth and GitHub personal access token verification are the first real provider-auth paths. Claude Code and OpenCode provider cards are placeholders until dedicated credential flows are added.
+Only Codex and GitHub personal access tokens work. Claude Code and OpenCode provider cards are placeholders until dedicated credential flows are added.
+
+## Agent Transcripts Can Have Gaps
+
+Agent output is stored while a browser shows the session. The runner keeps the last 200
+output messages and delivers them on the next connection. Anything older that nobody
+watched is not stored.
+
+## Closed Terminals Keep Running Commands
+
+Closing a terminal ends its shell if the shell is idle. If it still runs something, such
+as a dev server, it stays until that ends or the workspace stops.
+
+## GitHub Tokens Are Visible To The Workspace During Git Commands
+
+While Sandpilot clones or pushes, the token is passed to Git inside the container. Other processes of the same workspace user can read it during that time. Use a fine-grained token limited to the repositories you need.
+
+## Codex Credentials Are Readable In The Workspace
+
+Codex needs its login inside the container, so any code in that workspace can read it. Do not run untrusted code in a workspace that has your Codex login mounted.

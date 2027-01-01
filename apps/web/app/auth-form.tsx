@@ -1,14 +1,13 @@
 "use client";
 
 import { useState, type FormEvent } from "react";
+import { apiUrl, errorMessageFrom } from "./api";
 
 type AuthFormMode = "login" | "register";
 
 type AuthFormProps = {
   mode: AuthFormMode;
 };
-
-const apiUrl = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:4000";
 
 export function AuthForm({ mode }: AuthFormProps) {
   const [error, setError] = useState<string | null>(null);
@@ -43,14 +42,15 @@ export function AuthForm({ mode }: AuthFormProps) {
       });
 
       if (!response.ok) {
-        const body = (await response.json().catch(() => null)) as {
-          error?: string;
-        } | null;
-        setError(body?.error ?? "Authentication failed");
+        setError(
+          errorMessageFrom(await response.json().catch(() => null), "Authentication failed")
+        );
         return;
       }
 
       window.location.assign("/dashboard");
+    } catch {
+      setError(`The API at ${apiUrl} did not respond. Check that it is running.`);
     } finally {
       setIsSubmitting(false);
     }
@@ -86,11 +86,13 @@ export function AuthForm({ mode }: AuthFormProps) {
         />
       </label>
 
-      {error ? <p className="form-error">{error}</p> : null}
+      {error ? <p className="form-error" role="alert">{error}</p> : null}
 
       <button disabled={isSubmitting} type="submit">
         {isSubmitting
-          ? "Please wait"
+          ? mode === "register"
+            ? "Creating account..."
+            : "Logging in..."
           : mode === "register"
             ? "Create account"
             : "Log in"}

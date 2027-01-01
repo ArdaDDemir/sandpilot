@@ -11,7 +11,6 @@ const config = {
   corsOrigin: "http://localhost:3000",
   databaseUrl: "postgresql://example",
   publicApiUrl: "http://localhost:4000",
-  redisUrl: "redis://localhost:6379",
   runnerPort: 4001,
   runnerUrl: "http://localhost:4001",
   sandpilotSecretsDir: ".sandpilot/test-secrets",
@@ -163,8 +162,7 @@ test("system diagnostics requires authentication", async () => {
   const server = await createApiServer({
     config,
     diagnosticChecks: {
-      async checkDatabase() {},
-      async checkRedis() {}
+      async checkDatabase() {}
     },
     runnerClient,
     userStore
@@ -208,8 +206,7 @@ test("system diagnostics combines API and runner checks", async () => {
       previewBaseDomain: null
     },
     diagnosticChecks: {
-      async checkDatabase() {},
-      async checkRedis() {}
+      async checkDatabase() {}
     },
     runnerClient,
     userStore
@@ -233,16 +230,12 @@ test("system diagnostics combines API and runner checks", async () => {
     "OK"
   );
   assert.equal(
-    body.checks.find((check: { id: string }) => check.id === "redis").status,
-    "OK"
-  );
-  assert.equal(
     body.checks.find((check: { id: string }) => check.id === "runner").status,
     "OK"
   );
   assert.equal(
     body.checks.find((check: { id: string }) => check.id === "preview").status,
-    "WARNING"
+    "OK"
   );
 
   await server.close();
@@ -268,9 +261,6 @@ test("system diagnostics reports runner and database failures", async () => {
     diagnosticChecks: {
       async checkDatabase() {
         throw new Error("database unavailable");
-      },
-      async checkRedis() {
-        throw new Error("redis unavailable");
       }
     },
     runnerClient,
@@ -293,13 +283,100 @@ test("system diagnostics reports runner and database failures", async () => {
     "ERROR"
   );
   assert.equal(
-    body.checks.find((check: { id: string }) => check.id === "redis").status,
-    "WARNING"
-  );
-  assert.equal(
     body.checks.find((check: { id: string }) => check.id === "runner").status,
     "ERROR"
   );
 
   await server.close();
+});
+
+test("system diagnostics reports API configuration risks", async () => {
+  const runnerClient: RunnerClient = {
+    async getHealth() {
+      throw new Error("Runner health should not be called");
+    },
+    async getDiagnostics() {
+      return {
+        checkedAt: "2026-05-02T00:00:00.000Z",
+        checks: [],
+        service: "runner"
+      };
+    }
+  };
+
+  const server = await createApiServer({
+    config: {
+      ...config,
+      authSecret: "short",
+      corsOrigin: "http://localhost:3001",
+      publicApiUrl: "http://localhost:4000",
+      previewBaseDomain: null,
+      runnerHost: "0.0.0.0",
+      runnerPort: 4001,
+      runnerUrl: "http://localhost:4999"
+    },
+    diagnosticChecks: {
+      async checkDatabase() {}
+    },
+    runnerClient,
+    userStore
+  });
+
+  const response = await server.inject({
+    method: "GET",
+    url: "/system/diagnostics",
+    headers: {
+      cookie: `${sessionCookieName}=${await createSessionToken(user.id, "short")}`
+    }
+  });
+
+  assert.equal(response.statusCode, 200);
+  const body = response.json();
+  const checks = body.checks as Array<{ id: string; status: string; message: string }>;
+
+  assert.equal(checks.find((check) => check.id === "auth-secret")?.status, "ERROR");
+  assert.equal(checks.find((check) => check.id === "runner-host")?.status, "WARNING");
+  assert.equal(checks.find((check) => check.id === "runner-url-port")?.status, "ERROR");
+  assert.equal(checks.find((check) => check.id === "api-cors-origin")?.status, "OK");
+  assert.equal(checks.find((check) => check.id === "preview")?.status, "OK");
+
+  await server.close();
+});
+
+test("diagnostics report dashboard and API hosts that cannot share a cookie", async () => {
+  const runnerClient: RunnerClient = {
+    async getHealth() {
+      throw new Error("The runner is not needed for this check");
+    }
+  };
+  const statusFor = async (
+    publicApiUrl: string,
+    corsOrigin: string,
+    cookieDomain: string | null = null
+  ) => {
+    const server = await createApiServer({
+      config: { ...config, cookieDomain, corsOrigin, publicApiUrl },
+      diagnosticChecks: { async checkDatabase() {} },
+      runnerClient,
+      userStore
+    });
+    const response = await server.inject({
+      headers: {
+        cookie: await authCookie()
+      },
+      url: "/system/diagnostics"
+    });
+    await server.close();
+
+    return (response.json().checks as Array<{ id: string; status: string }>).find(
+      (check) => check.id === "api-cors-origin"
+    )?.status;
+  };
+
+  assert.equal(await statusFor("http://127.0.0.1:4000", "http://localhost:3000"), "ERROR");
+  const api = "https://api.example.com";
+  assert.equal(await statusFor(api, "https://app.example.com"), "ERROR");
+  assert.equal(await statusFor(api, "https://app.example.com", "example.com"), "OK");
+  assert.equal(await statusFor(api, "https://app.example.org", "example.com"), "ERROR");
+  assert.equal(await statusFor(api, "https://badexample.com", "example.com"), "ERROR");
 });
