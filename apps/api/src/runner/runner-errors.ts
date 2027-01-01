@@ -3,7 +3,7 @@ import type { RpcErrorCode } from "@sandpilot/shared";
 
 /** Everything else is a problem behind the API. */
 const statusByCode: Partial<Record<RpcErrorCode, number>> = {
-  AGENT_ANSWER_NOT_SENT: 409,
+  AGENT_INPUT_NOT_SENT: 409,
   AGENT_QUESTION_CHANGED: 409,
   AGENT_QUESTION_OPEN: 409,
   AGENT_SESSION_ALREADY_RUNNING: 409,

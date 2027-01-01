@@ -314,6 +314,37 @@ test("runner exposes typed codex auth and workspace RPC stubs", async () => {
   await server.close();
 });
 
+test("runner closes when its agents have ended", async () => {
+  const agentSessionManager = new AgentSessionManager({
+    dockerClient: {
+      commandExists: async () => true,
+      isContainerRunning: async () => true,
+      openAgent: async () => ({
+        close: () => new Promise((resolve) => setTimeout(resolve, 50)).then(() => void (ended += 1)),
+        resize() {},
+        write() {}
+      })
+    }
+  });
+  const server = await createRunnerServer({ agentSessionManager });
+  let ended = 0;
+
+  for (const worktree of ["fix-a", "fix-b"]) {
+    await agentSessionManager.start({
+      agentSessionId: worktree,
+      containerId: "container_1",
+      credential: null,
+      provider: "CLAUDE",
+      providerSessionId: "conversation_1",
+      workspaceId: "workspace_1",
+      worktree
+    });
+  }
+
+  await server.close();
+  assert.equal(ended, 2);
+});
+
 test("runner keeps the folder of a working agent, and reaches the agent", async () => {
   const removed: unknown[] = [];
   const unused = async (): Promise<never> => {
@@ -323,7 +354,14 @@ test("runner keeps the folder of a working agent, and reaches the agent", async 
     dockerClient: {
       commandExists: async () => true,
       isContainerRunning: async () => true,
-      openAgent: async () => ({ close() {}, resize() {}, write() {} })
+      async openAgent({ onData }) {
+        // It shows what is typed until Enter.
+        const show = (text: string) =>
+          void onData(`\u001b[?2004h\u001b[2J\u001b[H${"─".repeat(20)}\r\n❯ ${text}`);
+        show("");
+
+        return { close() {}, resize() {}, write: (data) => show(data === "\r" ? "" : data) };
+      }
     },
     readChat: async ({ conversation, cursor }) => ({
       cursor: `${conversation}:1`,

@@ -7,14 +7,27 @@ import type {
   RpcErrorCode,
   RpcResult
 } from "@sandpilot/shared";
-import { findAgentMenu, isAgentWorking, type AgentMenu } from "./agent-menu.js";
+import {
+  findAgentMenu,
+  inputLineOf,
+  isAgentWorking,
+  type AgentMenu
+} from "./agent-menu.js";
 import type { AgentTerminal } from "./agent-terminal.js";
 
 const escapeCharacter = String.fromCharCode(27);
 
+// Terminals report when they get and lose the focus. Several browsers can show one agent, so
+// this says nothing about the user, and it must not count as a key.
+const focusReports = [`${escapeCharacter}[I`, `${escapeCharacter}[O`];
+
 // Agents treat an Enter that follows the text at once as a line break.
 const submitDelayMs = 150;
 const reactionTimeoutMs = 1_500;
+const startTimeoutMs = 15_000;
+// An agent that starts draws its screen in several steps.
+const settledMs = 300;
+const submitAttempts = 3;
 // Between two steps, a working agent does not always show how to interrupt it.
 const quietMs = 1_000;
 
@@ -27,30 +40,42 @@ const isPrintable = (character: string) => {
   return character === "\n" || character === "\t" || (code > 31 && (code < 127 || code > 159));
 };
 
-/**
- * Agents treat pasted text as one prompt, whatever line breaks it has. Without that
- * mode, a line feed adds a line and only a carriage return submits.
- */
-export const promptInputFor = (text: string, acceptsPaste: boolean) => {
-  const prompt = Array.from(text.replace(/\r\n?/g, "\n")).filter(isPrintable).join("");
+const printableFrom = (text: string) =>
+  Array.from(text.replace(/\r\n?/g, "\n")).filter(isPrintable).join("");
 
-  return acceptsPaste && prompt.includes("\n")
+/**
+ * Agents treat pasted text as one prompt, whatever line breaks it has. The space at the end
+ * closes a list of files or commands, which would otherwise take the Enter.
+ */
+export const promptInputFor = (text: string) => {
+  const prompt = `${printableFrom(text)} `;
+
+  return prompt.includes("\n")
     ? `${escapeCharacter}[200~${prompt}${escapeCharacter}[201~`
     : prompt;
 };
 
 const failure = (code: RpcErrorCode, message: string) => ({ error: { code, message } });
 
-const notSent = (message: string) => failure("AGENT_ANSWER_NOT_SENT", message);
+const notSent = (message: string) => failure("AGENT_INPUT_NOT_SENT", message);
+
+const noInput = notSent("The agent does not take messages now. Look at its terminal.");
+
+const questionOpen = failure(
+  "AGENT_QUESTION_OPEN",
+  "The agent is asking a question. Answer it first."
+);
 
 /** Reads the state of an agent from its screen, and uses its keyboard. */
 export const createAgentInput = ({
   redact,
+  startTimeout = startTimeoutMs,
   terminal,
   write
 }: {
   /** Removes credentials from what is shown to the user. */
   redact: (text: string) => string;
+  startTimeout?: number;
   terminal: AgentTerminal;
   write: (data: string) => void;
 }) => {
@@ -92,6 +117,7 @@ export const createAgentInput = ({
     complete: menu.complete,
     details: redact(menu.details),
     id: idOf(menu),
+    ...(menu.needsTerminal ? { needsTerminal: true } : {}),
     options: menu.options.map(({ checked, description, label, text }) => ({
       checked,
       description,
@@ -141,6 +167,34 @@ export const createAgentInput = ({
     return true;
   };
 
+  const inputLine = async () => inputLineOf(await terminal.read());
+
+  /** Returns false when the agent shows the same text in its input for a while. */
+  const inputChanges = async (from: string | null) => {
+    const end = Date.now() + reactionTimeoutMs;
+
+    while (Date.now() < end) {
+      if ((await inputLine()) !== from) {
+        return true;
+      }
+
+      await wait(40);
+    }
+
+    return false;
+  };
+
+  /** While an agent starts, text gets lost or stays in its input. */
+  const takesInput = async () => {
+    const screen = await terminal.read();
+
+    return (
+      terminal.acceptsPaste() &&
+      inputLineOf(screen) !== null &&
+      (isAgentWorking(screen) || terminal.quietForMs() >= settledMs)
+    );
+  };
+
   return {
     /** Presses an answer, and checks that the agent reacted to it. */
     answer: ({
@@ -159,7 +213,7 @@ export const createAgentInput = ({
           );
         }
 
-        const ownAnswer = promptInputFor(text ?? "", false).replace(/\s+/g, " ").trim();
+        const ownAnswer = printableFrom(text ?? "").replace(/\s+/g, " ").trim();
 
         if (chosen.text && !ownAnswer) {
           return notSent("Write an answer first.");
@@ -195,18 +249,46 @@ export const createAgentInput = ({
       }),
     prompt: (text: string): Promise<RpcResult<AgentInputResponse>> =>
       inOrder(async () => {
-        if (await readMenu()) {
-          return failure(
-            "AGENT_QUESTION_OPEN",
-            "The agent is asking a question. Answer it first."
-          );
+        const end = Date.now() + startTimeout;
+
+        while (!(await readMenu()) && !(await takesInput()) && Date.now() < end) {
+          await wait(50);
         }
 
-        press(promptInputFor(text, terminal.acceptsPaste()));
-        await wait(submitDelayMs);
-        submit("\r");
+        if (await readMenu()) {
+          return questionOpen;
+        }
 
-        return { status: "SENT" };
+        const before = await inputLine();
+
+        if (before === null) {
+          return noInput;
+        }
+
+        press(promptInputFor(text));
+
+        if (!(await inputChanges(before))) {
+          return noInput;
+        }
+
+        await wait(submitDelayMs);
+        const typed = await inputLine();
+
+        // A busy computer can make an agent take the first Enter for a line break.
+        for (let attempt = 0; attempt < submitAttempts; attempt += 1) {
+          // It would answer a question that came up in the meantime.
+          if (await readMenu()) {
+            return questionOpen;
+          }
+
+          submit("\r");
+
+          if (await inputChanges(typed)) {
+            return { status: "SENT" };
+          }
+        }
+
+        return notSent("The message is still in the input of the agent. Look at its terminal.");
       }),
     async state(): Promise<{ activity: AgentActivity; question: AgentQuestion | null }> {
       const screen = await terminal.read();
@@ -230,6 +312,10 @@ export const createAgentInput = ({
       return { activity: isBusy ? "WORKING" : "WAITING", question: null };
     },
     /** For keys that come from a terminal in a browser. */
-    write: press
+    write(data: string) {
+      if (!focusReports.includes(data)) {
+        press(data);
+      }
+    }
   };
 };

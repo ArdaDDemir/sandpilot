@@ -14,6 +14,9 @@ const maxPrintedLength = 2 * 1024 * 1024;
 const maxTextLength = 20000;
 const claudeHome = path.join(process.env.HOME, ".claude");
 
+// Reading something else, such as a pipe, could take forever.
+const isFile = (file) => Boolean(fs.statSync(file, { throwIfNoEntry: false })?.isFile());
+
 const shorten = (value) => {
   if (typeof value === "string") {
     return value.length > maxTextLength ? value.slice(0, maxTextLength) + "…" : value;
@@ -51,11 +54,18 @@ const readLines = (key, file, recordFrom) => {
   let start = isFirst ? Math.max(0, size - maxReadBytes) : Number(cursorPosition);
   const buffer = Buffer.alloc(Math.min(size - start, maxReadBytes));
   const handle = fs.openSync(file, "r");
-  const bytes = fs.readSync(handle, buffer, 0, buffer.length, start);
-  fs.closeSync(handle);
-
-  let text = buffer.subarray(0, buffer.subarray(0, bytes).lastIndexOf(10) + 1);
   const isCut = isFirst && start > 0;
+  let text;
+
+  for (;;) {
+    const bytes = fs.readSync(handle, buffer, 0, buffer.length, start);
+    text = buffer.subarray(0, buffer.subarray(0, bytes).lastIndexOf(10) + 1);
+    if (text.length > 0 || bytes < maxReadBytes) break;
+    // Nothing of a line this long is shown, and the next one must not wait for it.
+    start += bytes;
+  }
+
+  fs.closeSync(handle);
 
   if (isCut) {
     const firstLine = text.indexOf(10) + 1;
@@ -85,17 +95,17 @@ const readClaude = () => {
   let current = conversation;
 
   // After /clear, the hook of Sandpilot has written down the new conversation.
+  const next = path.join(claudeHome, "sandpilot", conversation);
+
   try {
-    const { session_id: id } = JSON.parse(
-      fs.readFileSync(path.join(claudeHome, "sandpilot", conversation), "utf8")
-    );
-    if (/^[A-Za-z0-9-]+$/.test(id)) current = id;
+    const id = isFile(next) && JSON.parse(fs.readFileSync(next, "utf8")).session_id;
+    if (typeof id === "string" && /^[A-Za-z0-9-]+$/.test(id)) current = id;
   } catch {}
 
   const projects = path.join(claudeHome, "projects");
   const file = (fs.existsSync(projects) ? fs.readdirSync(projects) : [])
     .map((project) => path.join(projects, project, current + ".jsonl"))
-    .find((candidate) => fs.existsSync(candidate));
+    .find(isFile);
 
   return (
     file &&
@@ -123,6 +133,7 @@ const readCodex = () => {
   const files = (fs.existsSync(sessions) ? fs.readdirSync(sessions, { recursive: true }) : [])
     .filter((name) => /rollout-.*\.jsonl$/.test(name))
     .map((name) => path.join(sessions, name))
+    .filter(isFile)
     .map((file) => ({ changed: fs.statSync(file).mtimeMs, file }))
     .sort((left, right) => right.changed - left.changed);
   // An agent that Codex starts for a part of the work has a file of its own.
@@ -148,7 +159,7 @@ const readCodex = () => {
 
 const readOpenCode = () => {
   const file = path.join(process.env.HOME, ".local/share/opencode/opencode.db");
-  if (!fs.existsSync(file)) return null;
+  if (!isFile(file)) return null;
 
   const { DatabaseSync } = require("node:sqlite");
   const database = new DatabaseSync(file, { readOnly: true });

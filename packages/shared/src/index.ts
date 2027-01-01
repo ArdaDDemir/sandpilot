@@ -105,9 +105,9 @@ export type RpcErrorCode =
   | "DOCKER_OPERATION_FAILED"
   | "WORKSPACE_DELETE_FAILED"
   | "GIT_CLONE_FAILED"
-  | "AGENT_ANSWER_NOT_SENT"
   | "AGENT_CHAT_UNAVAILABLE"
   | "AGENT_CLI_NOT_FOUND"
+  | "AGENT_INPUT_NOT_SENT"
   | "AGENT_QUESTION_CHANGED"
   | "AGENT_QUESTION_OPEN"
   | "AGENT_SESSION_ALREADY_RUNNING"
@@ -392,6 +392,31 @@ export const slugOf = (text: string, maxLength = 40) => {
   const lastBreak = slug.lastIndexOf("-", maxLength);
 
   return slug.slice(0, lastBreak > 0 ? lastBreak : maxLength);
+};
+
+type RepeatingTerminal = {
+  cols: number;
+  parser: {
+    registerCsiHandler(
+      sequence: { final: string },
+      callback: (parameters: (number | number[])[]) => boolean
+    ): unknown;
+  };
+  rows: number;
+};
+
+/**
+ * A program can tell a terminal to repeat a step two billion times, which would stop the
+ * runner or the page for minutes. No screen needs more steps than it has lines or columns.
+ */
+export const limitTerminalRepeats = (terminal: RepeatingTerminal) => {
+  // These repeat a character, move between tab stops, insert and delete lines, and scroll.
+  for (const final of ["b", "I", "Z", "L", "M", "S", "T"]) {
+    terminal.parser.registerCsiHandler(
+      { final },
+      ([count]) => Number(count) > Math.max(terminal.cols, terminal.rows)
+    );
+  }
 };
 
 export type WorkspaceFolder = {
@@ -757,6 +782,8 @@ export type AgentQuestion = {
   complete: boolean;
   /** What the agent wrote above the answers. */
   details: string;
+  /** True when the options do not answer it, but only close it. */
+  needsTerminal?: boolean;
   /** Another question never has the same id, so an old answer cannot reach it. */
   id: string;
   options: {

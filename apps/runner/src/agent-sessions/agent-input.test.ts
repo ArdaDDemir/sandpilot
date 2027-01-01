@@ -3,10 +3,13 @@ import { test } from "node:test";
 import { createAgentInput, promptInputFor } from "./agent-input.js";
 import { createAgentTerminal, removeTerminalQueries } from "./agent-terminal.js";
 
+const pasteMode = "\u001b[?2004h";
+
 /** An agent that draws `screen()` again after every key. */
 const createFakeAgent = (
   screen: () => string,
-  onKey: (key: string) => void = () => undefined
+  onKey: (key: string) => void = () => undefined,
+  isReady = true
 ) => {
   const keys: string[] = [];
   const replies: string[] = [];
@@ -14,17 +17,22 @@ const createFakeAgent = (
   const draw = () => terminal.write(`\u001b[2J\u001b[H${screen().replaceAll("\n", "\r\n")}`);
   const input = createAgentInput({
     redact: (text) => text.replaceAll("secret", "[redacted]"),
+    startTimeout: 1_000,
     terminal,
     write: (key) => {
       keys.push(key);
       onKey(key);
-      draw();
+      void draw();
     }
   });
-  draw();
+  void terminal.write(isReady ? pasteMode : "");
+  void draw();
 
   return { input, keys, replies, terminal };
 };
+
+/** Agents draw a rule above the line for the next prompt. */
+const inputWith = (text = "", mark = "❯") => `${"─".repeat(40)}\n${mark} ${text}`;
 
 const numbered = (question: string, options: string[]) =>
   [
@@ -51,6 +59,10 @@ test("an answer presses its number, and only once", async () => {
   );
 
   const questionId = question?.id ?? "";
+  // A terminal that gets and loses the focus does not press a key.
+  input.write("\u001b[I");
+  input.write("\u001b[O");
+  assert.deepEqual(keys, []);
   // The next question looks the same, and a second click must not answer it.
   const results = await Promise.all([
     input.answer({ option: 0, questionId }),
@@ -59,7 +71,7 @@ test("an answer presses its number, and only once", async () => {
 
   assert.deepEqual(
     results.map((result) => ("error" in result ? result.error.code : result.status)),
-    ["AGENT_ANSWER_NOT_SENT", "AGENT_QUESTION_CHANGED"]
+    ["AGENT_INPUT_NOT_SENT", "AGENT_QUESTION_CHANGED"]
   );
   assert.deepEqual(keys, ["1"]);
 
@@ -138,7 +150,7 @@ test("an answer is not confirmed when the marker does not reach it", async () =>
   const { question } = await input.state();
   const result = await input.answer({ option: 1, questionId: question?.id ?? "" });
 
-  assert.equal("error" in result && result.error.code, "AGENT_ANSWER_NOT_SENT");
+  assert.equal("error" in result && result.error.code, "AGENT_INPUT_NOT_SENT");
   assert.equal(keys.includes("\r"), false);
 });
 
@@ -171,35 +183,79 @@ test("an answer in own words is typed on one line", async () => {
 
 test("a prompt is pasted and submitted, but never into a question", async () => {
   let isAsking = false;
-  const { input, keys, terminal } = createFakeAgent(() =>
-    isAsking ? numbered("Continue?", ["Yes", "No"]) : "❯"
+  let typed = "";
+  const { input, keys } = createFakeAgent(
+    () => (isAsking ? numbered("Continue?", ["Yes", "No"]) : `✻ Done\n${inputWith(typed)}`),
+    (key) => {
+      typed = key === "\r" ? "" : key;
+      isAsking ||= key.startsWith("third");
+    }
   );
 
   await Promise.all([input.prompt("first"), input.prompt("second")]);
-  assert.deepEqual(keys, ["first", "\r", "second", "\r"]);
+  assert.deepEqual(keys, ["first ", "\r", "second ", "\r"]);
+  assert.deepEqual(await input.prompt("one\ntwo"), { status: "SENT" });
+  assert.deepEqual(keys.slice(4), ["\u001b[200~one\ntwo \u001b[201~", "\r"]);
 
-  terminal.write("\u001b[?2004h");
-  await terminal.read();
-  await input.prompt("one\ntwo");
-  assert.deepEqual(keys.slice(4), ["\u001b[200~one\ntwo\u001b[201~", "\r"]);
+  // The agent asks right after the text was typed, so Enter would answer "Yes".
+  for (const text of ["third", "fourth"]) {
+    const result = await input.prompt(text);
+    assert.equal("error" in result && result.error.code, "AGENT_QUESTION_OPEN");
+  }
 
-  isAsking = true;
-  input.write("x");
-  const result = await input.prompt("third");
-  assert.equal("error" in result && result.error.code, "AGENT_QUESTION_OPEN");
-  assert.equal(keys.length, 7);
+  assert.deepEqual(keys.slice(6), ["third "]);
+});
+
+test("a prompt waits until the agent has started, and is sent again when it stays", async () => {
+  let enters = 0;
+  let typed = "";
+  const { input, keys, terminal } = createFakeAgent(
+    () => inputWith(typed, "›"),
+    (key) => {
+      // The first Enter only adds a line.
+      typed = key !== "\r" ? key : ++enters < 2 ? `${typed}\n` : "";
+    },
+    false
+  );
+  const early = input.prompt("early");
+
+  setTimeout(() => void terminal.write(pasteMode), 120);
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  assert.deepEqual(keys, []);
+  assert.deepEqual(await early, { status: "SENT" });
+  assert.deepEqual(keys, ["early ", "\r", "\r"]);
+
+  // Two have no input, only an earlier message. The last one does not show what is typed.
+  for (const [screen, pressed] of [
+    ["Segmentation fault", 0],
+    ["❯ Fix it\n● Done", 0],
+    [inputWith("Ask anything"), 1]
+  ] as const) {
+    const agent = createFakeAgent(() => screen);
+    const result = await agent.input.prompt("lost");
+    assert.equal("error" in result && result.error.code, "AGENT_INPUT_NOT_SENT");
+    assert.equal(agent.keys.length, pressed);
+  }
 });
 
 test("pasted text cannot end the paste or press keys", () => {
-  assert.equal(promptInputFor("one", true), "one");
-  assert.equal(promptInputFor("a\r\nb\u001b[201~\u0003\r", true), "\u001b[200~a\nb[201~\n\u001b[201~");
-  assert.equal(promptInputFor("a\r\nb", false), "a\nb");
-  assert.equal(promptInputFor("ğüş 🛩\tx", true), "ğüş 🛩\tx");
+  assert.equal(promptInputFor("one"), "one ");
+  assert.equal(
+    promptInputFor("a\r\nb\u001b[201~\u0003\r"),
+    "\u001b[200~a\nb[201~\n \u001b[201~"
+  );
+  assert.equal(promptInputFor("ğüş 🛩\tx"), "ğüş 🛩\tx ");
 });
 
 test("the state follows the screen, and typing is not work", async (context) => {
   let screen = "";
-  const { input, terminal } = createFakeAgent(() => screen);
+  const { input, terminal } = createFakeAgent(
+    () => screen,
+    (key) => {
+      // What is typed stays in the input until Enter.
+      screen = key ? `● Edited app.js\n${inputWith(key.trim())}` : screen;
+    }
+  );
   const show = async (next: string) => {
     screen = next;
     input.write("");
@@ -211,16 +267,16 @@ test("the state follows the screen, and typing is not work", async (context) => 
   await show("✻ Cooking… (3s · esc to interrupt)\n❯");
   assert.equal((await input.state()).activity, "WORKING");
   // Between two steps, the hint can be missing for a moment.
-  await show("● Edited app.js\n❯");
+  await show(`● Edited app.js\n${inputWith()}`);
   assert.equal((await input.state()).activity, "WORKING");
 
   context.mock.timers.enable({ apis: ["Date"], now: Date.now() + 2_000 });
   assert.equal((await input.state()).activity, "WAITING");
-  await show("● Edited app.js\n❯ typing");
+  await show(`● Edited app.js\n${inputWith("typing")}`);
   assert.equal((await input.state()).activity, "WAITING");
   // A prompt is work, also before the agent draws anything new.
   context.mock.timers.reset();
-  await input.prompt("Go on");
+  assert.deepEqual(await input.prompt("Go on"), { status: "SENT" });
   assert.equal((await input.state()).activity, "WORKING");
 });
 
@@ -256,4 +312,26 @@ test("the screen keeps its size and its colours", async () => {
 
   // The positions are those in the text, where a wide character counts once.
   assert.deepEqual([0, 1, 2].map(colors.weakEndAt), [3, -1, 2]);
+});
+
+test("no output keeps the runner busy for long", async () => {
+  const { terminal } = createFakeAgent(() => "");
+  const start = Date.now();
+
+  // Each of these would otherwise run two billion times.
+  for (const final of ["b", "I", "Z", "L", "M", "S", "T"]) {
+    await terminal.write(`x\u001b[2147483647${final}`);
+  }
+
+  await terminal.write("\u001b[2J\u001b[Hab\u001b[3b\r\ncd\u001b[H\u001b[1L");
+  assert.deepEqual((await terminal.read()).lines.slice(0, 3), ["", "abbbb", "cd"]);
+
+  // Other work gets its turn while a long output is drawn.
+  let turns = 0;
+  const timer = setInterval(() => (turns += 1), 1);
+  await terminal.write("\u001b[40S".repeat(20_000));
+  clearInterval(timer);
+
+  assert.ok(turns > 3, String(turns));
+  assert.ok(Date.now() - start < 10_000);
 });

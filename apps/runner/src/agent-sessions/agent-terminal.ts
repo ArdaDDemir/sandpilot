@@ -1,8 +1,12 @@
+import { limitTerminalRepeats } from "@sandpilot/shared";
 import xterm, { type IBufferLine } from "@xterm/headless";
 import type { AgentScreen } from "./agent-menu.js";
 
 // Wide enough for the questions of every agent. A browser that shows the terminal resizes it.
 export const defaultTerminalSize = { cols: 120, rows: 40 };
+
+// Between two pieces, the terminal lets the runner do other work.
+const pieceLength = 4_096;
 
 const escapeCharacter = "\\u001b";
 
@@ -57,14 +61,17 @@ export const createAgentTerminal = (onReply: (data: string) => void) => {
   let lastOutputAt = Date.now();
 
   terminal.onData(onReply);
+  limitTerminalRepeats(terminal);
+
+  /** Waits until everything that was written is on the screen. */
+  const drawn = () => new Promise<void>((resolve) => terminal.write("", resolve));
 
   return {
     /** True when pasted text can have line breaks. */
     acceptsPaste: () => terminal.modes.bracketedPasteMode,
     quietForMs: () => Date.now() - lastOutputAt,
-    /** Waits until everything that was written is on the screen. */
     async read(): Promise<AgentScreen> {
-      await new Promise<void>((resolve) => terminal.write("", resolve));
+      await drawn();
 
       const { active } = terminal.buffer;
       const lineAt = (line: number) => active.getLine(active.baseY + line);
@@ -80,9 +87,15 @@ export const createAgentTerminal = (onReply: (data: string) => void) => {
       };
     },
     resize: (cols: number, rows: number) => terminal.resize(cols, rows),
+    /** More output should wait for the returned promise, because it is kept in memory. */
     write(data: string) {
       lastOutputAt = Date.now();
-      terminal.write(data);
+
+      for (let start = 0; start < data.length; start += pieceLength) {
+        terminal.write(data.slice(start, start + pieceLength));
+      }
+
+      return drawn();
     }
   };
 };

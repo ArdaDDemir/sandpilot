@@ -164,6 +164,8 @@ export const createRunnerServer = async (options: CreateRunnerServerOptions = {}
     bodyLimit: maxRpcBodyBytes,
     logger: true
   });
+  // This comes before the plugin, because closing does not wait for the hooks after its own.
+  server.addHook("preClose", () => agentSessionManager.stopAll());
   await server.register(websocket);
 
   // Loopback is not a boundary on its own: browsers on the host and, with Docker

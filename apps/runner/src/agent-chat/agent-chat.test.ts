@@ -4,7 +4,9 @@ import { appendFile, mkdir, mkdtemp, rm, utimes, writeFile } from "node:fs/promi
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test, type TestContext } from "node:test";
+import { sanitizeAgentOutput } from "../agent-sessions/agent-output.js";
 import { createAgentChatReader } from "./agent-chat-reader.js";
+import { outputFrom } from "./chat-format.js";
 import { chatScript } from "./chat-script.js";
 import { claudeEntries } from "./claude-chat.js";
 import { codexEntries } from "./codex-chat.js";
@@ -341,6 +343,22 @@ test("long output keeps its beginning and its end", () => {
   assert.match(output, /^startx+\n…\nx+end$/);
 });
 
+test("hostile output does not take long", () => {
+  const start = performance.now();
+
+  for (const text of [
+    "a".repeat(200_000),
+    `${" ".repeat(200_000)}x`,
+    `x${"\n".repeat(200_000)}x`,
+    "-eyJ".repeat(50_000)
+  ]) {
+    outputFrom(text);
+    sanitizeAgentOutput(text);
+  }
+
+  assert.ok(performance.now() - start < 2_000);
+});
+
 test("the reader runs in the container and removes credentials", async () => {
   const calls: string[][] = [];
   const reader = createAgentChatReader({
@@ -462,6 +480,31 @@ test("the script starts with the newest part of a long conversation", async (con
   }
 
   assert.deepEqual(seen, Array.from({ length: 1_000 }, (_, index) => `${index}`));
+});
+
+test("the script goes on after a line that is too long, and reads only files", async (context) => {
+  const { home, read } = await createHome(context);
+  const project = path.join(home, ".claude/projects/-workspace");
+  const line = (uuid: string, content = uuid) =>
+    `${JSON.stringify({ message: { content }, type: "user", uuid })}\n`;
+  const request = { conversation: "wide", provider: "CLAUDE" };
+  await mkdir(project, { recursive: true });
+  await writeFile(
+    path.join(project, "wide.jsonl"),
+    `${line("1")}${line("2", "x".repeat(17 * 1024 * 1024))}${line("3")}`
+  );
+
+  const first = read({ ...request, cursor: "wide:0" });
+  assert.deepEqual(first.records.map(({ id }) => id), ["1"]);
+  const next = read({ ...request, cursor: first.cursor });
+  assert.deepEqual([next.records.map(({ id }) => id), next.reset], [["3"], false]);
+  assert.deepEqual(read(request).records.map(({ id }) => id), ["3"]);
+
+  const nothing = { cursor: null, records: [], reset: true, truncated: false };
+  await mkdir(path.join(project, "folder.jsonl"));
+  assert.deepEqual(read({ conversation: "folder", provider: "CLAUDE" }), nothing);
+  await mkdir(path.join(home, "codex/sessions/rollout-1.jsonl"), { recursive: true });
+  assert.deepEqual(read({ codexHome: path.join(home, "codex"), provider: "CODEX" }), nothing);
 });
 
 test("the script reads the newest conversation of Codex, without those of its helpers", async (context) => {

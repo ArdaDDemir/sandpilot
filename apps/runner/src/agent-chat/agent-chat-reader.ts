@@ -37,6 +37,10 @@ export const createAgentChatReader =
   async ({ containerId, provider, ...request }) => {
     const { exitCode, stderr, stdout } = await dockerClient.exec({
       argv: [
+        // Every request starts this again, so one that hangs must end.
+        "timeout",
+        "--signal=KILL",
+        "30",
         "env",
         "HOME=/home/agent",
         "node",

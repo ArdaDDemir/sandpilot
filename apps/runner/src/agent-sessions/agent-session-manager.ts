@@ -43,12 +43,16 @@ import {
 import { createAttentionDetector } from "./attention-detector.js";
 
 const writableCodexHomeRoot = "/home/agent/.sandpilot/codex-home";
-const pidFilePattern =
-  /^(?:\/home\/agent\/\.sandpilot\/codex-home\/[A-Za-z0-9_-]+|\/tmp)\/sandpilot-[0-9a-f-]{36}\.pid$/;
+/** Every agent writes its process id into a file of its own. */
+const allPidFiles = `/tmp/sandpilot-*.pid ${writableCodexHomeRoot}/*/sandpilot-*.pid`;
 const safeSessionSegmentPattern = /^[A-Za-z0-9_-]+$/;
 const maxBufferedSessionMessages = 200;
+// The longest prompt has 20,000 characters.
+const maxWaitingInput = 1_000_000;
+
 export type AgentSessionProcess = {
-  close(): void;
+  /** Resolves when the agent has ended. */
+  close(): Promise<void> | void;
   resize(cols: number, rows: number): void;
   write(data: string): void;
 };
@@ -63,7 +67,8 @@ export type DockerAgentSessionClient = {
     containerId: string;
     env?: string[];
     onClose: () => void;
-    onData: (data: string) => void;
+    /** The agent cannot print more until the returned promise resolves. */
+    onData: (data: string) => Promise<void>;
     user: string;
     workingDir: string;
   }): Promise<AgentSessionProcess>;
@@ -445,19 +450,18 @@ export class AgentSessionManager {
           }
         },
         onData: (data) => {
-          terminal.write(data);
-
+          const drawn = terminal.write(data);
           const sanitizedData = removeTerminalQueries(sanitizeAgentOutput(data, apiKey));
 
-          if (!sanitizedData) {
-            return;
+          if (sanitizedData) {
+            attention.output();
+            publish({
+              type: "output",
+              data: sanitizedData
+            });
           }
 
-          attention.output();
-          publish({
-            type: "output",
-            data: sanitizedData
-          });
+          return drawn;
         },
         user: "agent",
         workingDir: folder.worktree ? `${worktreeRoot}/${folder.worktree}` : workspaceRoot
@@ -490,19 +494,31 @@ export class AgentSessionManager {
   }
 
   stop(agentSessionId: string): RunnerAgentSessionStopResponse {
-    const session = this.sessions.get(agentSessionId);
-
-    if (session) {
-      session.attention.stop();
-      // Removed first, because a session that ends by itself is reported.
-      this.sessions.delete(agentSessionId);
-      this.sessionByFolder.delete(keyOf(session.folder));
-      session.process.close();
-    }
+    void this.end(agentSessionId);
 
     return {
       status: "STOPPED"
     };
+  }
+
+  /** Agents run in containers, and would go on there when the runner ends. */
+  async stopAll() {
+    await Promise.all(Array.from(this.sessions.keys(), (id) => this.end(id)));
+  }
+
+  private end(agentSessionId: string) {
+    const session = this.sessions.get(agentSessionId);
+
+    if (!session) {
+      return;
+    }
+
+    session.attention.stop();
+    // Removed first, because a session that ends by itself is reported.
+    this.sessions.delete(agentSessionId);
+    this.sessionByFolder.delete(keyOf(session.folder));
+
+    return session.process.close();
   }
 
   status(agentSessionId: string): RunnerAgentSessionStopResponse | {
@@ -763,6 +779,27 @@ export const createCodexHomePreparationScript = () =>
     "fi"
   ].join("\n");
 
+/** Ends the agents of some files. It runs as their user, who can read what started them. */
+export const agentEndScript = [
+  'pids=""',
+  "for file in $SANDPILOT_AGENT_PID_FILES; do",
+  '  [ -f "$file" ] || continue',
+  '  pid="$(cat "$file")"',
+  // Process ids are used again, for example after the container restarts.
+  '  if tr "\\0" "\\n" < "/proc/$pid/environ" 2>/dev/null | grep -qxF "SANDPILOT_AGENT_PID_FILE=$file"; then',
+  '    kill -TERM "$pid" && pids="$pids $pid"',
+  "  fi",
+  '  rm -f "$file"',
+  "done",
+  "for attempt in $(seq 20); do",
+  '  running=""',
+  '  for pid in $pids; do kill -0 "$pid" 2>/dev/null && running=1; done',
+  '  [ -n "$running" ] || exit 0',
+  "  sleep 0.1",
+  "done",
+  "kill -KILL $pids 2>/dev/null"
+].join("\n");
+
 export const createDockerAgentSessionClient = (
   docker = new Docker()
 ): DockerAgentSessionClient => {
@@ -799,38 +836,29 @@ export const createDockerAgentSessionClient = (
     return inspect.ExitCode === 0;
   };
 
-  const killAgentProcess = async (containerId: string, pidFile: string) => {
-    if (!pidFilePattern.test(pidFile)) {
-      return;
-    }
+  // What has to end in a container before another agent starts there.
+  const endings = new Map<string, Promise<void>>();
 
-    const container = docker.getContainer(containerId);
-    const exec = await container.exec({
-      AttachStderr: true,
-      AttachStdout: true,
-      Cmd: [
-        "sh",
-        "-c",
-        [
-          'pid="$(cat "$SANDPILOT_AGENT_PID_FILE" 2>/dev/null || true)"',
-          'case "$pid" in ""|*[!0-9]*) exit 0 ;; esac',
-          'kill -TERM "$pid" 2>/dev/null || true',
-          "sleep 1",
-          'kill -KILL "$pid" 2>/dev/null || true',
-          'rm -f "$SANDPILOT_AGENT_PID_FILE"'
-        ].join("\n")
-      ],
-      Env: [`SANDPILOT_AGENT_PID_FILE=${pidFile}`],
-      Tty: false,
-      User: "root",
-      WorkingDir: "/workspace"
-    });
-    const stream = await exec.start({
-      Detach: false,
-      Tty: false
-    });
+  const endAgents = (containerId: string, pidFiles: string) => {
+    const run = async () => {
+      const exec = await docker.getContainer(containerId).exec({
+        AttachStderr: true,
+        AttachStdout: true,
+        Cmd: ["sh", "-c", agentEndScript],
+        Env: [`SANDPILOT_AGENT_PID_FILES=${pidFiles}`],
+        Tty: false,
+        User: "agent",
+        WorkingDir: "/"
+      });
 
-    await waitForExecStream(stream);
+      await waitForExecStream(await exec.start({ Detach: false, Tty: false }));
+    };
+    // The container may already be gone, and every process with it.
+    const ending = run().catch(() => undefined);
+    const earlier = endings.get(containerId);
+    endings.set(containerId, earlier ? earlier.then(() => ending) : ending);
+
+    return ending;
   };
 
   return {
@@ -877,6 +905,9 @@ export const createDockerAgentSessionClient = (
       user,
       workingDir
     }) {
+      // A runner that was killed could not end its agents, which then go on unseen.
+      await (endings.get(containerId) ?? endAgents(containerId, allPidFiles));
+
       // Unique, so that stopping an old process never targets a resumed one.
       const pidFile = `${codexHome ?? "/tmp"}/sandpilot-${randomUUID()}.pid`;
       const container = docker.getContainer(containerId);
@@ -910,7 +941,17 @@ export const createDockerAgentSessionClient = (
         Tty: true
       });
       const resize = createExecResizer(exec);
+      let ending: Promise<void> | undefined;
+      const end = () => (ending ??= endAgents(containerId, pidFile));
       let closed = false;
+      const onEnd = () => {
+        if (!closed) {
+          closed = true;
+          // Only the connection can be lost, while the agent goes on.
+          void end();
+          onClose();
+        }
+      };
 
       // Multi-byte characters can be split across chunks.
       const decoder = new StringDecoder("utf8");
@@ -919,37 +960,29 @@ export const createDockerAgentSessionClient = (
         const data = decoder.write(chunk);
 
         if (data) {
-          onData(data);
+          stream.pause();
+          void onData(data).finally(() => stream.resume());
         }
       });
       // Without a listener, a dropped Docker connection would end the process.
       stream.on("error", () => stream.destroy());
-      stream.on("end", () => {
-        closed = true;
-        onClose();
-      });
-      stream.on("close", () => {
-        if (!closed) {
-          closed = true;
-          onClose();
-        }
-      });
+      stream.on("end", onEnd);
+      stream.on("close", onEnd);
 
       return {
-        close() {
-          // The container may already be gone, in which case there is nothing to kill.
-          void killAgentProcess(containerId, pidFile)
-            .catch(() => undefined)
-            .then(() => {
-              stream.end();
-              stream.destroy();
-            });
+        async close() {
+          await end();
+          stream.end();
+          stream.destroy();
         },
         resize(cols, rows) {
           void resize(cols, rows);
         },
         write(data) {
-          stream.write(data);
+          // An agent that does not read its input could otherwise fill the memory with it.
+          if (stream.writableLength < maxWaitingInput) {
+            stream.write(data);
+          }
         }
       };
     }

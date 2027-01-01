@@ -303,6 +303,127 @@ test("a question of OpenCode takes a number, and then an answer in own words", (
   );
 });
 
+test("the pages of OpenCode for several answers have buttons", () => {
+  const screen = `
+  ◆ Questions 1/1
+
+  Which checks should run? (select all that apply)
+
+  1. [x] Lint Look for mistakes
+  2. [ ] Tests Run every test
+  3. Type your own answer
+
+  ↑↓ select   enter choose   tab next   esc dismiss`;
+  const several = menuOf(screen, {
+    weakEndAt: (line) => (screen.split("\n")[line] ?? "").search(/Look|Run/)
+  });
+
+  assert.deepEqual(several?.options, [
+    { checked: true, description: "Look for mistakes", key: "1", label: "Lint" },
+    { checked: false, description: "Run every test", key: "2", label: "Tests" },
+    { key: "3", label: "Type your own answer", text: true },
+    { key: "\t", label: "Next" }
+  ]);
+
+  const review = menuOf(`
+  ◆ Questions Review
+
+  Checks: Lint
+
+  enter submit   esc dismiss`);
+
+  assert.equal(review?.details, "Questions Review\n\nChecks: Lint");
+  assert.deepEqual(review?.options, [{ key: "\r", label: "Submit" }]);
+});
+
+test("commands of the agents open lists, and pages for the terminal", () => {
+  const models = menuOf(`❯ /model
+${rule}
+  Select model
+  Your pick is the default for new sessions. For other models, use --model.
+
+  ❯ 1. Default (recommended) ✔  Use the default model (currently Opus 5.6)
+    2. Opus                     Opus 5.6 · For complex work and everyday tasks
+    3. Haiku                    Haiku 5.5 · Fastest for quick answers · $0.10/$0.50 per Mtok
+                                ($0.50/$2.50 for prompts over 100k)
+
+  ◐ Medium effort (default) ←/→ to adjust
+
+  ↑/↓ to navigate · s to use this session only · enter to save · esc to cancel`);
+
+  assert.match(models?.details ?? "", /^Select model\nYour pick/);
+  assert.deepEqual(models?.options.slice(1), [
+    {
+      description: "Opus 5.6 · For complex work and everyday tasks",
+      key: "2",
+      label: "Opus"
+    },
+    {
+      description:
+        "Haiku 5.5 · Fastest for quick answers · $0.10/$0.50 per Mtok ($0.50/$2.50 for prompts over 100k)",
+      key: "3",
+      label: "Haiku"
+    }
+  ]);
+
+  const permissions = menuOf(`  >_ OpenAI Codex (v0.180.0)
+     /workspace
+
+  Tip: Try the new model.
+
+  Update Model Permissions
+
+› 1. Ask for approval  Read and edit files in the workspace, and run commands, with approval
+                       for everything else
+  2. Full Access       Use with caution
+
+  enter select · esc back`);
+
+  assert.equal(permissions?.details, "Update Model Permissions");
+  assert.deepEqual(permissions?.options, [
+    {
+      description:
+        "Read and edit files in the workspace, and run commands, with approval for everything else",
+      key: "1",
+      label: "Ask for approval"
+    },
+    { description: "Use with caution", key: "2", label: "Full Access" }
+  ]);
+
+  for (const page of [
+    `
+${rule}
+  Effort
+
+      Faster                             Smarter
+      ──────────▲───────────────────────────────
+      low     medium     high     xhigh      max
+
+  ←/→ to adjust · s to use this session only · enter to save · esc to cancel`,
+    `
+${rule}
+  Settings  Status   Config   Usage   Stats
+
+  Model:  Default (claude-opus-5-6)
+
+  ←/→ to switch · esc to close`
+  ]) {
+    assert.deepEqual(menuOf(page)?.options, [{ key: "\u001b", label: "Close" }]);
+    assert.equal(menuOf(page)?.needsTerminal, true);
+  }
+
+  // A message would press the keys of this page.
+  const opened = menuOf(`• Done
+  Worked for 1s
+
+  🔒   This conversation is open in another app    r to retry
+      Close it there and press R to continue here.
+   r retry   f fork   ←/esc command center   ^c/q exit`);
+  assert.equal(opened?.needsTerminal, true);
+  assert.deepEqual(opened?.options, []);
+  assert.match(opened?.details ?? "", /^🔒/u);
+});
+
 test("signing in is left to the terminal", () => {
   const pages = [
     `
@@ -355,7 +476,10 @@ ${rule}
 
 › Ask Codex to do anything
 
-  GPT-6.3 Astra default · /workspace`
+  GPT-6.3 Astra default · /workspace`,
+    `› Show minutes
+
+  Waiting for startup · esc cancel`
   ]) {
     assert.equal(menuOf(screen), null, screen);
   }

@@ -19,23 +19,36 @@ export type AgentMenu = {
   complete: boolean;
   details: string;
   kind: "keys" | "list" | "row";
+  /** True when only the terminal can do what this page is for. */
+  needsTerminal?: boolean;
   options: AgentMenuOption[];
   /** The position of the marked option. */
   selected: number | null;
 };
 
+const escapeCharacter = String.fromCharCode(27);
+
 // Agents end a question with a line that names the keys for it.
 const hintPattern =
-  /\b(?:enter|esc)\s+(?:to\s+)?(?:amend|cancel|choose|confirm|continue|dismiss|reject|save|select|submit)\b/i;
-const textHintPattern = /\benter\s+(?:to\s+)?(?:save|submit)\b/i;
+  /\b(?:enter|esc)\s+(?:to\s+)?(?:amend|back|cancel|choose|close|command center|confirm|continue|dismiss|exit|go back|reject|save|select|submit)\b/i;
+// Claude Code says "enter to save", and has no page that takes only text.
+const textHintPattern = /\benter\s+save\b/i;
+const buttonHintPattern = /\benter\s+(?:to\s+)?(confirm|continue|submit)\b/i;
+const closeHintPattern = /\besc\s+(?:to\s+)?(?:back|cancel|close|dismiss|exit|go back)\b/i;
+const nextHintPattern = /\btab\s+(?:to\s+)?next\b/i;
 const interruptPattern = /\besc\s+(?:to\s+)?interrupt\b/i;
+// Codex keeps a prompt until it has started.
+const startingPattern = /^\s*Waiting for startup\b/;
+const inputPattern = /^\s*[❯›](?:\s|$)/u;
+const barInputPattern = /^\s*┃(?:\s|$)/u;
 const numberedPattern = /^(\s*)([❯›▶]\s+)?(\d)[.)]\s+(\S.*)$/u;
 const listPattern = /^(\s*)([❯›▶]\s+)?(?:[✔✓]\s+)?(\S.*)$/u;
 const buttonPattern = /^(\s*([❯›▶]\s+)?)(\S.*)$/u;
 const checkboxPattern = /^\[(.)\]\s+(\S.*)$/u;
 const ruleCharacters = /^\s*[─━═╌╍┄┅]{10,}\s*$/u;
+const rulePattern = /[─━═╌╍┄┅]{10,}/u;
 // What comes before a question: a rule, a message, or the picture on a start page.
-const messagePattern = /^[•◦●›❯✔✘✻■⚠]\s/u;
+const messagePattern = /^[•◦●›❯✔✘✻■⚠]\s|^\s*(?:Tip: |Worked for )/u;
 const picturePattern = /[░▒▓█▄▀]{3,}|\.{10,}/u;
 const titlePattern = /^\s*[△◆]\s+/u;
 // These pages of Claude Code name no keys, and their address does not fit into one line.
@@ -50,7 +63,15 @@ export const isAgentWorking = ({ lines }: Pick<AgentScreen, "lines">) =>
   lines
     .filter((line) => line.trim())
     .slice(-12)
-    .some((line) => interruptPattern.test(line));
+    .some((line) => interruptPattern.test(line) || startingPattern.test(line));
+
+/** The line in which an agent shows what is typed. Sent messages have no rule above them. */
+export const inputLineOf = ({ lines }: Pick<AgentScreen, "lines">) =>
+  lines.findLast(
+    (line, index) =>
+      barInputPattern.test(line) ||
+      (inputPattern.test(line) && rulePattern.test(lines[index - 1] ?? ""))
+  ) ?? null;
 
 const withoutIndent = (lines: string[]) => {
   const indent = Math.min(...lines.filter((line) => line.trim()).map(indentOf));
@@ -96,7 +117,9 @@ const detailsAbove = (lines: string[], end: number) => {
 
 const optionFrom = (text: string, key: string | null, weakEnd = -1): AgentMenuOption => {
   const answer = text.trimEnd().replace(keyHintPattern, "");
-  const labelEnd = weakEnd > 0 ? weakEnd : answer.length;
+  // A description has a weaker colour or a column of its own.
+  const columnEnd = answer.search(/\s{2,}/);
+  const labelEnd = weakEnd > 0 ? weakEnd : columnEnd > 0 ? columnEnd : answer.length;
   const description = answer.slice(labelEnd).trim();
   const [, mark, rest] = checkboxPattern.exec(answer.slice(0, labelEnd)) ?? [];
   const label = (rest ?? answer.slice(0, labelEnd)).trim();
@@ -157,12 +180,19 @@ const findNumbered = (
     }
   }
 
+  const keys = lines[hint] ?? "";
+
+  // OpenCode only names the key for the next page.
+  if (options.some(({ checked }) => checked !== undefined) && nextHintPattern.test(keys)) {
+    options.push({ key: "\t", label: "Next" });
+  }
+
   // Own words next to checkboxes need more than one key. The terminal takes them.
   const shown = options.filter(({ checked, text }) => checked === undefined || !text);
   const selected = marked ? shown.indexOf(marked) : -1;
 
   // A numbered list in a text has neither a marker nor arrow keys.
-  return options.length > 1 && (marked || /↑/u.test(lines[hint] ?? ""))
+  return options.length > 1 && (marked || /↑/u.test(keys))
     ? {
         ...detailsAbove(lines, first),
         kind: "keys",
@@ -250,34 +280,41 @@ export const findAgentMenu = (screen: AgentScreen): AgentMenu | null => {
       complete: true,
       details: "Claude Code asks you to sign in.",
       kind: "keys",
+      needsTerminal: true,
       options: [],
       selected: null
     };
   }
 
-  if (!hintPattern.test(keys)) {
+  if (!hintPattern.test(keys) || startingPattern.test(keys)) {
     return null;
   }
 
-  if (!textHintPattern.test(keys)) {
-    const menu =
-      findRow(lines, hint, screen.backgroundAt) ??
-      findNumbered(lines, hint, screen) ??
-      findList(lines, hint);
+  const page = { ...detailsAbove(lines, hint), kind: "keys" as const, selected: null };
 
-    if (menu) {
-      return menu;
-    }
+  if (textHintPattern.test(keys)) {
+    return { ...page, options: [{ key: "", label: "Your answer", text: true }] };
   }
 
-  return {
-    ...detailsAbove(lines, hint),
-    kind: "keys",
-    options: textHintPattern.test(keys)
-      ? [{ key: "", label: "Your answer", text: true }]
-      : /\benter\s+(?:to\s+)?(?:confirm|continue)\b/i.test(keys)
-        ? [{ key: "\r", label: "Continue" }]
-        : [],
-    selected: null
-  };
+  const menu =
+    findRow(lines, hint, screen.backgroundAt) ??
+    findNumbered(lines, hint, screen) ??
+    findList(lines, hint);
+
+  if (menu) {
+    return menu;
+  }
+
+  const [, button] = buttonHintPattern.exec(keys) ?? [];
+
+  return button
+    ? {
+        ...page,
+        options: [{ key: "\r", label: /submit/i.test(button) ? "Submit" : "Continue" }]
+      }
+    : {
+        ...page,
+        needsTerminal: true,
+        options: closeHintPattern.test(keys) ? [{ key: escapeCharacter, label: "Close" }] : []
+      };
 };

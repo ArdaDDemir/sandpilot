@@ -1,15 +1,21 @@
-import { execFileSync } from "node:child_process";
+import { execFile, execFileSync, spawn } from "node:child_process";
+import { once } from "node:events";
 import assert from "node:assert/strict";
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { Duplex } from "node:stream";
 import { test } from "node:test";
+import { promisify } from "node:util";
+import type Docker from "dockerode";
 import type { AgentChatReader } from "../agent-chat/agent-chat-reader.js";
 import {
   AgentSessionManager,
   type AgentSessionProcess,
   type DockerAgentSessionClient,
-  createCodexHomePreparationScript
+  agentEndScript,
+  createCodexHomePreparationScript,
+  createDockerAgentSessionClient
 } from "./agent-session-manager.js";
 import { sanitizeAgentOutput } from "./agent-output.js";
 import { createSecretPathResolver } from "../secrets/secret-paths.js";
@@ -31,6 +37,129 @@ class FakeAgentProcess implements AgentSessionProcess {
     this.input += data;
   }
 }
+
+const turn = () => new Promise((resolve) => setImmediate(resolve));
+
+/** Records what runs in a container. A command that ends agents ends with `finish`. */
+const createFakeDocker = () => {
+  const runs: { finish: () => void; pidFiles: string | null; stream: Duplex }[] = [];
+  const exec = async ({ Env }: { Env: string[] }) => {
+    const [, pidFiles = null] =
+      Env.map((entry) => entry.split("=")).find(([name]) => name === "SANDPILOT_AGENT_PID_FILES") ??
+      [];
+
+    return {
+      start: async () => {
+        // It never says that it has read its input.
+        const stream = new Duplex({ read: () => undefined, write: () => undefined });
+        runs.push({ finish: () => stream.push(null), pidFiles, stream });
+
+        return stream;
+      }
+    };
+  };
+
+  return { docker: { getContainer: () => ({ exec }) } as unknown as Docker, runs };
+};
+
+const agentProcess = {
+  command: ["codex"],
+  containerId: "container_1",
+  onClose: () => undefined,
+  onData: async () => undefined,
+  user: "agent",
+  workingDir: "/workspace"
+};
+
+test("an agent starts when earlier ones in its container have ended", async () => {
+  const { docker, runs } = createFakeDocker();
+  const client = createDockerAgentSessionClient(docker);
+  const agents = [client.openAgent(agentProcess), client.openAgent(agentProcess)];
+
+  // What another runner left behind ends first, and only once.
+  await turn();
+  assert.deepEqual(
+    runs.map(({ pidFiles }) => pidFiles),
+    ["/tmp/sandpilot-*.pid /home/agent/.sandpilot/codex-home/*/sandpilot-*.pid"]
+  );
+  runs[0]?.finish();
+  const [first] = await Promise.all(agents);
+  assert.equal(runs.length, 3);
+
+  void first?.close();
+  const next = client.openAgent(agentProcess);
+  await turn();
+  assert.equal(runs.length, 4);
+  assert.match(runs[3]?.pidFiles ?? "", /^\/tmp\/sandpilot-[0-9a-f-]{36}\.pid$/);
+  runs[3]?.finish();
+  await next;
+  assert.equal(runs.length, 5);
+});
+
+test(
+  "only the agents that wrote their files are ended",
+  { skip: process.platform !== "linux" },
+  async () => {
+    const folder = await createTempSecretsRoot();
+    const start = (name: string, isAgent: boolean) =>
+      spawn("sh", ["-c", `echo $$ > "${folder}/${name}"; exec sleep 30`], {
+        env: {
+          ...process.env,
+          ...(isAgent ? { SANDPILOT_AGENT_PID_FILE: `${folder}/${name}` } : {})
+        }
+      });
+    const agent = start("sandpilot-a.pid", true);
+    // Its process id is in the file of an agent that ended long ago.
+    const other = start("sandpilot-b.pid", false);
+    const ended = once(agent, "exit");
+
+    while ((await readdir(folder)).length < 2) {
+      await turn();
+    }
+
+    await promisify(execFile)("sh", ["-c", agentEndScript], {
+      env: { ...process.env, SANDPILOT_AGENT_PID_FILES: `${folder}/sandpilot-*.pid ${folder}/none-*` }
+    });
+
+    assert.deepEqual(await ended, [null, "SIGTERM"]);
+    assert.equal(other.exitCode, null);
+    assert.equal(other.signalCode, null);
+    assert.deepEqual(await readdir(folder), []);
+    other.kill();
+    await rm(folder, { force: true, recursive: true });
+  }
+);
+
+test("an agent waits while its output is drawn, and input that it does not read is dropped", async () => {
+  const { docker, runs } = createFakeDocker();
+  const client = createDockerAgentSessionClient(docker);
+  const seen: string[] = [];
+  let drawn = () => {};
+  const opening = client.openAgent({
+    ...agentProcess,
+    onData: (data) => {
+      seen.push(data);
+      return new Promise((resolve) => (drawn = resolve));
+    }
+  });
+  await turn();
+  runs[0]?.finish();
+  const agent = await opening;
+  const stream = runs[1]!.stream;
+
+  stream.push("one");
+  await turn();
+  stream.push("two");
+  await turn();
+  assert.deepEqual(seen, ["one"]);
+  drawn();
+  await turn();
+  assert.deepEqual(seen, ["one", "two"]);
+
+  agent.write("x".repeat(1_000_000));
+  agent.write("more");
+  assert.equal(stream.writableLength, 1_000_000);
+});
 
 test("codex session manager copies the login of the account to a writable CODEX_HOME", async () => {
   const process = new FakeAgentProcess();
@@ -686,7 +815,9 @@ test("agents work next to each other, each in a folder of its own", async () => 
   assert.equal("error" in second && second.error.code, "AGENT_SESSION_ALREADY_RUNNING");
   assert.equal("error" in unsafe && unsafe.error.code, "AGENT_SESSION_START_FAILED");
 
-  opened[0]?.onData("✻ Cooking… (3s · esc to interrupt)");
+  // The first characters turn on the mode for pasted text, as agents do when they start.
+  const input = `${"─".repeat(40)}\r\n❯ `;
+  opened[0]?.onData(`\u001b[?2004h✻ Cooking… (3s · esc to interrupt)\r\n${input}`);
   opened[1]?.onData(question);
   assert.deepEqual(await manager.activities("workspace_1"), {
     activities: { session_1: "WORKING", session_2: "ASKING", session_3: "WORKING" }
@@ -697,16 +828,22 @@ test("agents work next to each other, each in a folder of its own", async () => 
   const refused = await manager.prompt({ agentSessionId: "session_2", prompt: "Hello" });
   assert.equal("error" in refused && refused.error.code, "AGENT_QUESTION_OPEN");
   await manager.prompt({ agentSessionId: "session_1", prompt: "Hello" });
-  assert.deepEqual(processes.map(({ input }) => input), ["Hello\r", "", ""]);
+  // No Enter follows, because this agent does not show what is typed.
+  assert.deepEqual(processes.map(({ input }) => input), ["Hello ", "", ""]);
 
   assert.equal(manager.isWorkingIn("container_1", "fix-a"), true);
   manager.stop("session_2");
+  assert.equal(processes[1]?.closed, true);
   assert.equal(manager.isWorkingIn("container_1", "fix-a"), false);
   assert.equal(manager.isWorkingIn("container_2", "fix-b"), false);
   assert.equal("error" in (await start("session_4", "fix-a")), false);
 
   const stopped = await manager.prompt({ agentSessionId: "session_2", prompt: "Hello" });
   assert.equal("error" in stopped && stopped.error.code, "AGENT_SESSION_NOT_RUNNING");
+
+  await manager.stopAll();
+  assert.ok(processes.every(({ closed }) => closed));
+  assert.equal(manager.has("session_1"), false);
 });
 
 test("the conversation comes with the state of the agent, also after its end", async () => {

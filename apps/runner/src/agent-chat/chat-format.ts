@@ -34,14 +34,15 @@ const plain = (text: string) =>
   text
     .replace(ansiPattern, "")
     .replace(/\r+\n/g, "\n")
-    .replace(/[^\n]*\r(?=[^\n])/g, "")
+    // From the start of a line only, because this takes too long from every character.
+    .replace(/^[^\n]*\r(?=[^\n])/gm, "")
     .replace(controlPattern, "");
 
 const cut = (text: string, maxLength: number) =>
   text.length > maxLength ? `${text.slice(0, maxLength)}…` : text;
 
 export const outputFrom = (text: string) => {
-  const output = plain(text).replace(/^\n+|\s+$/g, "");
+  const output = plain(text).replace(/^\n+/, "").trimEnd();
 
   // Errors are usually at the end.
   return !output

@@ -4,7 +4,7 @@ const bellCharacter = String.fromCharCode(7);
 const credentialPatterns = [
   /("(?:access_token|refresh_token|id_token|token|OPENAI_API_KEY)"\s*:\s*")[^"]+/gi,
   /(\bbearer\s+)[A-Za-z0-9._~+/-]{16,}=*/gi,
-  /(\b)eyJ[\w-]{8,}\.[\w-]{8,}\.[\w-]+/g,
+  /(^|[^\w-])eyJ[\w-]{8,}\.[\w-]{8,}\.[\w-]+/g,
   /(\b)(?:sk-[\w-]{20,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_\w{20,}|AIza[\w-]{30,})/g
 ];
 
