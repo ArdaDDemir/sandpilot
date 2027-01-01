@@ -59,6 +59,8 @@ The compose service is for local image verification only. It does not mount the 
 
 New containers can use at most 2048 processes. Set `SANDPILOT_WORKSPACE_MEMORY_MB` and `SANDPILOT_WORKSPACE_CPUS` in `.env` to also limit memory and CPU, for example `4096` and `2`.
 
+To limit which hosts new workspaces can reach, see [Keys and workspace network](workspace-network.md#limit-the-network).
+
 ## Lifecycle
 
 The runner creates one Docker volume and one container per workspace:
@@ -167,7 +169,7 @@ Select a line number in the diff to comment on that line. **Send comments to the
 
 The Git tab switches branches with `git switch <branch>` and creates them with `git switch --create <branch>`. Git refuses a switch that would overwrite uncommitted changes.
 
-**Push and open pull request** pushes the current branch to `origin` and then opens a pull request with the connected GitHub token. It needs an `origin` on github.com. The dashboard shows which repository that is; check it, because code in the workspace can change the remote. The API calls GitHub, so this step does not pass the token to the workspace. If the branch already has an open pull request, the push updates it.
+**Push and open pull request** pushes the current branch to `origin` and then opens a pull request with the connected GitHub token. It needs an `origin` on github.com. The dashboard shows which repository that is; check it, because code in the workspace can change the remote. Neither step passes the token to the workspace. If the branch already has an open pull request, the push updates it.
 
 Stage and unstage pass normalized paths after `--`:
 
@@ -191,7 +193,7 @@ git config user.email agent@sandpilot.local
 git config user.name Agent
 ```
 
-Push defaults to `origin` and the current branch. For `https://github.com` remotes, Sandpilot uses the connected GitHub token. For other remotes, set up credentials inside the workspace.
+Push defaults to `origin` and the current branch. For `https://github.com` remotes, the runner adds the connected GitHub token. For other remotes, set up credentials inside the workspace.
 
 ## Preview Ports
 

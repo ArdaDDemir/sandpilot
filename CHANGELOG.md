@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.1.0-alpha.8 - 2027-01-01
+
+### Upgrading
+
+- Run `pnpm install` and `pnpm build`. There are no database changes.
+- A custom workspace image needs Node.js, and port 47800 must be free in the workspace.
+- To limit the network of new workspaces, set `SANDPILOT_WORKSPACE_ALLOWED_HOSTS`. It is
+  off by default.
+
+### Added
+
+- API keys for Claude Code and OpenCode and the GitHub token no longer enter the workspace.
+  The runner adds them to the requests. Codex still needs its login in the workspace. See
+  [Keys and workspace network](docs/workspace-network.md).
+- A list of hosts that new workspaces can reach. They have no other network access.
+
+### Changed
+
+- The GitHub token gives a clone or push access to that one repository only.
+- Claude Code no longer asks whether to use the API key.
+
 ## 0.1.0-alpha.7 - 2027-01-01
 
 ### Upgrading

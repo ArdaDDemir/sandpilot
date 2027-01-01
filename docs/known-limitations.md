@@ -86,13 +86,14 @@ other hosts are not supported. Review comments on GitHub are not shown in Sandpi
 Closing a terminal ends its shell if the shell is idle. If it still runs something, such
 as a dev server, it stays until that ends or the workspace stops.
 
-## GitHub Tokens Are Visible To The Workspace During Git Commands
+## Some Credentials Are Readable In The Workspace
 
-While Sandpilot clones or pushes, the token is passed to Git inside the container. Other processes of the same workspace user can read it during that time. Use a fine-grained token limited to the repositories you need.
+Any code in a workspace can read the Codex login, which is mounted for as long as the
+workspace exists, and logins that you make inside the workspace. Other keys stay outside,
+but code can use them while a session runs. See [Keys and workspace
+network](workspace-network.md).
 
-## Agent Credentials Are Readable In The Workspace
+## The Network Limit Applies To New Workspaces
 
-Agents need their login or API key inside the container, so any code in that workspace can
-read it while a session runs. The Codex login is mounted for as long as the workspace
-exists. Do not run untrusted code next to credentials, and use API keys with a spending
-limit.
+Limiting the hosts is off by default and does not change existing workspaces. It allows
+only HTTP and TLS on ports 80 and 443.

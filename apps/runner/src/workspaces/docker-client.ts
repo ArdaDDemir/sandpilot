@@ -2,8 +2,11 @@ import Docker from "dockerode";
 import { PassThrough } from "node:stream";
 import type { WorkspaceStatus } from "@sandpilot/shared";
 import { parseGitBranchName } from "@sandpilot/shared";
-import { githubAuthEnv } from "../workspace-git/github-auth-env.js";
 import { sanitizeGitOutput } from "../workspace-git/git-service.js";
+import type {
+  ContainerNetwork,
+  WithGitHubAccess
+} from "../workspace-network/workspace-network.js";
 import {
   isSandpilotWorkspaceContainerName,
   isSandpilotWorkspaceVolumeName,
@@ -83,6 +86,7 @@ export const createWorkspaceHostLimits = (
 };
 
 export const createDockerWorkspaceClient = (
+  network: { containers: ContainerNetwork; withGitHubAccess: WithGitHubAccess },
   docker = new Docker()
 ): DockerWorkspaceClient => {
   const runContainerCommand = async (
@@ -133,13 +137,15 @@ export const createDockerWorkspaceClient = (
 
   return {
     async cloneRepository({ containerId, gitAuthHeader, repoUrl }) {
-      const env = ["GIT_TERMINAL_PROMPT=0", ...githubAuthEnv(gitAuthHeader)];
-      const result = await runContainerCommand(containerId, [
-        "git",
-        "clone",
-        repoUrl,
-        "."
-      ], env);
+      const result = await network.withGitHubAccess(
+        { authHeader: gitAuthHeader, containerId, remoteUrl: repoUrl, write: false },
+        (env) =>
+          runContainerCommand(
+            containerId,
+            ["git", "clone", repoUrl, "."],
+            ["GIT_TERMINAL_PROMPT=0", ...env]
+          )
+      );
 
       if (result.exitCode !== 0) {
         const message = sanitizeGitOutput(
@@ -174,14 +180,18 @@ export const createDockerWorkspaceClient = (
         });
       }
 
+      const networkOptions = network.containers.containerOptions();
       const container = await docker.createContainer({
         Cmd: ["sleep", "infinity"],
+        Env: networkOptions.Env,
         HostConfig: {
           ...createWorkspaceHostLimits(),
+          ...networkOptions.HostConfig,
           Mounts: mounts
         },
         Image: image,
         Labels: {
+          ...networkOptions.Labels,
           "sandpilot.kind": "workspace",
           "sandpilot.workspaceId": workspaceId
         },
@@ -192,6 +202,15 @@ export const createDockerWorkspaceClient = (
       });
 
       await container.start();
+
+      try {
+        await network.containers.started(container.id);
+      } catch (error) {
+        network.containers.forget(container.id);
+        await container.remove({ force: true });
+        await docker.getVolume(names.volumeName).remove();
+        throw error;
+      }
 
       return {
         containerId: container.id,
@@ -217,6 +236,7 @@ export const createDockerWorkspaceClient = (
 
       try {
         const inspect = await container.inspect();
+        network.containers.forget(inspect.Id);
 
         if (inspect.State?.Running) {
           try {
@@ -303,6 +323,8 @@ export const createDockerWorkspaceClient = (
           throw error;
         }
       }
+
+      await network.containers.started(containerId);
     },
     async stopContainer(containerId) {
       try {

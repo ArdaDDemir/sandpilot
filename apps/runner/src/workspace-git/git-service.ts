@@ -18,6 +18,7 @@ import {
   validateGitCommitMessage,
   validateOptionalGitRef
 } from "@sandpilot/shared";
+import { hideGrantUrls } from "../workspace-network/workspace-network.js";
 import { normalizeWorkspacePath } from "../workspace-files/file-paths.js";
 
 export type DockerWorkspaceGitClient = {
@@ -174,7 +175,7 @@ export const parseGitBranchRefs = (output: string): string[] => {
 };
 
 export const sanitizeGitOutput = (output: string) => {
-  return output
+  return hideGrantUrls(output)
     .replace(/\b(https?:\/\/)([^:\s/@]+):([^@\s]+)@/giu, "$1[redacted]@")
     .replace(/authorization:\s*(basic|bearer)\s+[a-z0-9+/=_-]+/giu, "Authorization: [redacted]");
 };

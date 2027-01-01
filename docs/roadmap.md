@@ -47,6 +47,11 @@ file, Git, and preview actions.
 Notifications when an agent needs attention, and a dashboard that can be installed on a
 phone.
 
+### Phase 9: Keys And Network
+
+API keys and the GitHub token stay outside the workspace, and a list of allowed hosts can
+limit its network.
+
 ## Current Phase: Alpha Hardening
 
 Make the local/self-hosted alpha easier to trust and operate:
@@ -63,8 +68,8 @@ Make the local/self-hosted alpha easier to trust and operate:
 
 ## Next
 
-- Keeping provider keys outside the workspace container, and limiting which hosts a
-  workspace can reach.
+- Keeping the Codex login outside the workspace as well.
+- Choosing the allowed hosts for each workspace in the dashboard.
 - Ending preview access when the user logs out.
 - Detecting listening ports, so that previews need no port number.
 

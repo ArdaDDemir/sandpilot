@@ -801,7 +801,17 @@ const createAgentManager = (
   overrides: Partial<DockerAgentSessionClient> = {}
 ) => {
   const opened: Array<Parameters<DockerAgentSessionClient["openAgent"]>[0]> = [];
+  const access = { open: 0 };
   const manager = new AgentSessionManager({
+    async openModelAccess() {
+      access.open += 1;
+      return {
+        baseUrl: "http://gateway",
+        release: () => {
+          access.open -= 1;
+        }
+      };
+    },
     dockerClient: {
       async commandExists() {
         return true;
@@ -820,10 +830,10 @@ const createAgentManager = (
     }
   });
 
-  return { manager, opened };
+  return { access, manager, opened };
 };
 
-test("an agent gets its key from the environment and never prints it", async () => {
+test("an agent never receives its key and never prints it", async () => {
   const { manager, opened } = createAgentManager();
   const messages: string[] = [];
 
@@ -835,11 +845,29 @@ test("an agent gets its key from the environment and never prints it", async () 
   opened[0]?.onData("key: test-key-0123456789-abcdefghijklmnop");
   opened[0]?.onData("sk-...6789-abcdefghijklmnop");
 
-  assert.ok(opened[0]?.env?.includes("ANTHROPIC_API_KEY=test-key-0123456789-abcdefghijklmnop"));
+  assert.ok(opened[0]?.env?.includes("ANTHROPIC_BASE_URL=http://gateway"));
   assert.equal(opened[0]?.codexHome, undefined);
-  assert.equal(JSON.stringify(opened[0]?.command).includes("test-key"), false);
+  assert.equal(JSON.stringify(opened[0]).includes("test-key"), false);
   assert.equal(messages.join("").includes("test-key"), false);
   assert.equal(messages.join("").includes("abcdefghijklmnop"), false);
+});
+
+test("access to the model ends with the session, and when it does not start", async () => {
+  const { access, manager, opened } = createAgentManager();
+
+  await manager.start(agentRequest);
+  assert.equal(access.open, 1);
+  opened[0]?.onClose();
+  assert.equal(access.open, 0);
+
+  const failing = createAgentManager({
+    async openAgent() {
+      throw new Error("Docker is gone");
+    }
+  });
+
+  assert.equal("error" in (await failing.manager.start(agentRequest)), true);
+  assert.equal(failing.access.open, 0);
 });
 
 test("only one agent session can start per workspace, also at the same moment", async () => {

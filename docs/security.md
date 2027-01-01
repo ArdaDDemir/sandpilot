@@ -12,7 +12,7 @@ Sandpilot has three main runtime layers:
 - **Runner:** performs host operations such as Docker lifecycle, provider auth, terminal exec, file access, Git commands, and preview proxying.
 - **Workspace containers:** run user and agent commands as the non-root `agent` user inside `/workspace`.
 
-The runner is trusted infrastructure. It has access to Docker on the host, which is equivalent to root. Every request except `GET /health` needs a bearer token derived from `AUTH_SECRET`, or the value of `RUNNER_TOKEN`. Workspace containers may be able to reach the runner port over the Docker network, so this token is what keeps workspace code out.
+The runner is trusted infrastructure. It has access to Docker on the host, which is equivalent to root. Every request except `GET /health` needs a bearer token derived from `AUTH_SECRET`, or the value of `RUNNER_TOKEN`. Workspace containers may be able to reach the runner port over the Docker network, so this token is what keeps workspace code out. A [limited network](workspace-network.md#limit-the-network) takes that path away as well.
 
 The API rejects state-changing requests and WebSocket connections from other origins, and rejects calls that preview pages make to other API routes.
 
@@ -61,7 +61,9 @@ When a Codex session starts, the runner copies those mounted auth files into a w
 
 API keys for Claude Code and OpenCode, and GitHub tokens, are encrypted in the database with a key derived from `AUTH_SECRET`.
 
-Any code in a workspace can read the Codex login mounted there, the API key of a running agent session, and a GitHub token while Git uses it. Use a fine-grained GitHub token, and do not run untrusted code next to your credentials.
+These keys and tokens stay in the runner, which adds them to the requests of agents and Git. Code in a workspace can use them while a session or a Git command runs, but cannot read them. See [Keys and workspace network](workspace-network.md).
+
+The Codex login is different: any code in a workspace can read it. Do not run untrusted code next to it, and use a fine-grained GitHub token and keys with a spending limit.
 
 Protect `SANDPILOT_SECRETS_DIR` with restrictive host permissions and regular backups appropriate for secrets.
 See [Alpha operations](operations.md) for backup and restore commands.

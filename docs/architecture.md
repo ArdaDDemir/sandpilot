@@ -76,6 +76,9 @@ The current alpha includes:
   the API, which sends the notification.
 - Manual preview-port exposure through an authenticated proxy with a hostname for each
   preview. It reaches the container through a WebSocket to the runner and Docker exec.
+- A gateway in the runner that adds API keys and the GitHub token to requests from
+  workspaces, and a proxy with a list of allowed hosts. Containers reach both through a
+  tunnel over Docker exec, so neither needs a network interface or a port on the host.
 - Workspace audit events and an Activity tab for recent provider, workspace,
   file, Git, and preview actions.
 - Local diagnostics and smoke-test scripts.
