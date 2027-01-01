@@ -63,6 +63,9 @@ you record a new one, say so next to it, and update the start times of the steps
 `site/index.html`, `site/demo.mp4`, `site/demo-poster.webp` and the two files in
 `docs/assets/demo/`. `site/social.png` is also the image for **Settings > Social preview**.
 
+The relief map in `site/` and `apps/web/public/charts/` is invented terrain from a small erosion
+simulation. It contains no map data of others, and has the license of the project.
+
 ## Reporting issues
 
 Use the GitHub issue templates and include:

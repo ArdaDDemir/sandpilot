@@ -28,13 +28,15 @@
   --amber: #8a5200;
   --terminal: #0e1724;
   --deck: #14294a;
-  --frame: #14294a;
   --on-deck: #ffffff;
   --on-deck-muted: #b9c9e0;
   --on-deck-magenta: #f39ac2;
-  --lowland: #dce8da;
-  --upland: rgb(190 150 84 / 0.17);
-  --contour: rgb(122 92 44 / 0.5);
+  --lowland: #e3ecdc;
+  --sea: #c1d8e6;
+  --relief: url("relief-light.webp");
+  --night: #0d1a2d;
+  --night-relief: url("relief-dark.webp");
+  --lift: 0 1px 2px rgb(20 41 74 / 0.08), 0 10px 22px -12px rgb(20 41 74 / 0.35);
   --gutter: max(1.25rem, (100vw - 76rem) / 2);
   font-family: "B612", "Segoe UI", system-ui, sans-serif;
   font-size: 106.25%;
@@ -55,10 +57,10 @@
     --green: #6bcb9b;
     --amber: #e6b25a;
     --deck: #0b1422;
-    --frame: #34445c;
-    --lowland: #16263a;
-    --upland: rgb(134 181 236 / 0.07);
-    --contour: rgb(134 181 236 / 0.34);
+    --lowland: #1c2f47;
+    --sea: #0d1a2d;
+    --relief: var(--night-relief);
+    --lift: 0 10px 22px -12px rgb(0 0 0 / 0.7);
   }
 }
 
@@ -199,7 +201,7 @@ a:hover {
 .hero {
   position: relative;
   overflow: hidden;
-  background: var(--lowland);
+  background: var(--sea);
 }
 
 .hero-text {
@@ -254,17 +256,19 @@ h1 {
   color: var(--blue-strong);
 }
 
+/* The drawing and the relief have the same proportions, so that they stay aligned. */
 .chart {
   position: absolute;
   width: 100%;
   height: 100%;
+  background:
+    linear-gradient(
+      90deg,
+      var(--sea) calc(var(--gutter) + 12rem),
+      transparent calc(var(--gutter) + 42rem)
+    ),
+    var(--relief) right center / cover;
   fill: none;
-}
-
-.terrain path {
-  fill: var(--upland);
-  stroke: var(--contour);
-  stroke-width: 1.2;
 }
 
 .grid {
@@ -325,6 +329,7 @@ h1 {
   padding: clamp(1.1rem, 2.5vw, 2rem);
   border-radius: 10px;
   background: var(--deck);
+  box-shadow: 0 24px 48px -24px rgb(8 18 36 / 0.6);
   color: var(--on-deck);
 }
 
@@ -412,6 +417,29 @@ video {
 
 /* Sections */
 
+/* A strip of the chart at night. */
+.keys,
+footer {
+  background:
+    linear-gradient(90deg, var(--night) 20%, transparent 85%),
+    var(--night) var(--night-relief) right 45% / cover;
+  color: var(--on-deck);
+}
+
+.keys > p {
+  color: #d5e0f0;
+}
+
+.keys > p a,
+footer a {
+  color: var(--on-deck);
+}
+
+.keys :focus-visible,
+footer :focus-visible {
+  outline-color: var(--on-deck-magenta);
+}
+
 .agents,
 .keys,
 .phone,
@@ -419,6 +447,11 @@ video {
   display: grid;
   gap: 1.25rem;
   padding: clamp(3.5rem, 8vw, 6.5rem) var(--gutter) 0;
+}
+
+.keys {
+  margin-top: clamp(3.5rem, 8vw, 6.5rem);
+  padding-block: clamp(3rem, 6vw, 5rem);
 }
 
 .agents {
@@ -491,9 +524,11 @@ tbody th {
   gap: 0.3rem;
   min-height: 8rem;
   padding: 1.1rem 1.4rem;
-  border: 2px solid var(--blue);
+  border: 2px solid transparent;
   border-radius: 6px;
   background: var(--panel);
+  box-shadow: 0 14px 28px -12px rgb(3 9 20 / 0.7);
+  color: var(--ink);
 }
 
 .path strong {
@@ -504,8 +539,15 @@ tbody th {
   color: var(--muted);
 }
 
+/* The dashed border is the boundary that no key crosses. */
 .path .path-workspace {
-  border-style: dashed;
+  border: 2px dashed var(--on-deck-magenta);
+  background: var(--deck);
+  color: var(--on-deck);
+}
+
+.path .path-workspace span {
+  color: var(--on-deck-muted);
 }
 
 .path li:not(:last-child)::after {
@@ -514,7 +556,7 @@ tbody th {
   left: calc(100% + 2px);
   width: calc(4.5rem - 4px);
   height: 5px;
-  background: linear-gradient(var(--magenta) 0 0) 0 / calc(100% - 12px) 100% no-repeat;
+  background: linear-gradient(var(--on-deck-magenta) 0 0) 0 / calc(100% - 12px) 100% no-repeat;
   content: "";
 }
 
@@ -524,26 +566,37 @@ tbody th {
   left: -17px;
   width: 15px;
   height: 20px;
-  background: var(--magenta);
+  background: var(--on-deck-magenta);
   clip-path: polygon(0 0, 100% 50%, 0 100%);
   content: "";
 }
 
 .phone {
-  grid-template-columns: 19rem 1fr;
+  grid-template-columns: 27rem 1fr;
   align-items: center;
   gap: 2rem clamp(2rem, 7vw, 6rem);
 }
 
-.phone img {
-  display: block;
-  width: 100%;
-  height: auto;
-  border: 9px solid var(--frame);
-  border-radius: 30px;
+.phone-view {
+  padding: 2.5rem 1rem;
+  border-radius: 10px;
+  background: var(--relief) 62% center / cover;
+  box-shadow: inset 0 0 0 1px var(--line);
 }
 
-.phone > div {
+.phone-view img {
+  display: block;
+  width: min(100%, 18rem);
+  height: auto;
+  margin: auto;
+  border: 10px solid #0d1420;
+  border-radius: 42px;
+  box-shadow:
+    0 0 0 1.5px #55637a,
+    0 30px 44px -18px rgb(8 18 36 / 0.65);
+}
+
+.phone > div:last-child {
   display: grid;
   gap: 1.25rem;
 }
@@ -597,6 +650,7 @@ pre {
   border: 1px solid var(--line);
   border-radius: 6px;
   background: var(--terminal);
+  box-shadow: var(--lift);
   color: #e3eaf3;
 }
 
@@ -624,9 +678,8 @@ footer {
   display: grid;
   gap: 0.75rem;
   margin-top: clamp(3.5rem, 8vw, 6.5rem);
-  padding: 2rem var(--gutter) 2.5rem;
-  border-top: 1px solid var(--line);
-  color: var(--muted);
+  padding: 2.5rem var(--gutter) 3rem;
+  color: #d5e0f0;
   font-size: 0.9rem;
 }
 
@@ -639,10 +692,21 @@ footer p {
     padding-bottom: 2rem;
   }
 
+  .keys,
+  footer {
+    background-image:
+      linear-gradient(90deg, var(--night) 20%, color-mix(in srgb, var(--night) 66%, transparent)),
+      var(--night-relief);
+  }
+
+  /* The sea goes on behind the text above. */
   .chart {
     position: static;
     display: block;
     height: clamp(15rem, 42vw, 25rem);
+    background:
+      linear-gradient(var(--sea), transparent 5rem),
+      var(--relief) right center / cover;
   }
 
   .hero {
@@ -652,6 +716,10 @@ footer p {
 }
 
 @media (max-width: 64rem) {
+  .phone {
+    grid-template-columns: 21rem 1fr;
+  }
+
   .demo-body,
   .agents,
   .install-ways {
@@ -696,10 +764,6 @@ footer p {
 
   .phone {
     grid-template-columns: minmax(0, 1fr);
-  }
-
-  .phone img {
-    width: min(100%, 17rem);
   }
 
   .topbar nav {

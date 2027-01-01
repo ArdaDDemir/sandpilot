@@ -25,10 +25,12 @@
   --on-deck: #ffffff;
   --on-deck-muted: #b9c9e0;
   --on-deck-magenta: #f39ac2;
-  --lowland: #dce8da;
-  --upland: rgb(190 150 84 / 0.17);
-  --contour: rgb(122 92 44 / 0.5);
+  --lowland: #e3ecdc;
+  --relief: url("/charts/relief-light.webp");
+  --deck-relief: url("/charts/deck-light.webp");
+  --lift: 0 1px 2px rgb(20 41 74 / 0.08), 0 8px 16px -10px rgb(20 41 74 / 0.28);
   --shadow: 0 12px 32px rgb(20 41 74 / 0.18);
+  --gutter: 1.5rem;
   --mono: ui-monospace, "SF Mono", "Cascadia Mono", Consolas, "Liberation Mono", monospace;
   font-family: "B612", "Segoe UI", system-ui, sans-serif;
   font-size: 15px;
@@ -52,9 +54,10 @@
     --red: #f49a92;
     --deck: #0b1422;
     --deck-line: #22314a;
-    --lowland: #16263a;
-    --upland: rgb(134 181 236 / 0.07);
-    --contour: rgb(134 181 236 / 0.34);
+    --lowland: #1c2f47;
+    --relief: url("/charts/relief-dark.webp");
+    --deck-relief: url("/charts/deck-dark.webp");
+    --lift: 0 8px 16px -10px rgb(0 0 0 / 0.6);
     --shadow: 0 12px 32px rgb(0 0 0 / 0.5);
   }
 }
@@ -463,12 +466,16 @@ textarea {
 
 .page {
   display: grid;
-  grid-template-columns: minmax(0, 1fr);
+  grid-template-columns:
+    [full-start] minmax(var(--gutter), 1fr) [content-start] minmax(0, 97rem)
+    [content-end] minmax(var(--gutter), 1fr) [full-end];
   align-content: start;
-  gap: 1.25rem;
-  max-width: 100rem;
-  margin: 0 auto;
-  padding: 1.5rem;
+  gap: 1.25rem 0;
+  padding-bottom: 1.5rem;
+}
+
+.page > * {
+  grid-column: content;
 }
 
 .page > section {
@@ -477,7 +484,55 @@ textarea {
   margin-top: 0.75rem;
 }
 
-.page-header,
+.page > .page-header {
+  display: grid;
+  grid-column: full;
+  grid-template-columns: subgrid;
+  background: var(--deck) var(--deck-relief) right center / auto max(100%, 15rem) no-repeat;
+}
+
+.page-header > * {
+  grid-column: content;
+}
+
+/* The band is dark in both themes. The open tab below it belongs to the page again. */
+.page-header-row {
+  --ink: var(--on-deck);
+  --muted: var(--on-deck-muted);
+  --line: rgb(185 201 224 / 0.45);
+  --well: var(--deck-line);
+  --blue: #8fbdf2;
+  --blue-strong: #b4d3f7;
+  --on-blue: #0e1a2c;
+  --magenta: var(--on-deck-magenta);
+  --green: #74d3a3;
+  --amber: #e6b25a;
+  --red: #ffb1aa;
+  --panel: #2a1218;
+  padding-block: 1.5rem;
+  color: var(--ink);
+}
+
+.page-header .page-actions :where(.secondary-button, .danger-button):not(:hover) {
+  background: color-mix(in srgb, var(--deck) 82%, transparent);
+}
+
+.page-title,
+.tabs button:not([aria-selected="true"]) {
+  /* Labels on a chart have a halo, so that they stay readable on every ground. */
+  text-shadow:
+    0 0 2px var(--deck),
+    0 0 4px var(--deck),
+    0 0 8px var(--deck),
+    0 0 12px var(--deck);
+}
+
+.page-title p {
+  max-width: 60ch;
+  text-wrap: pretty;
+}
+
+.page-header-row,
 .section-header {
   display: flex;
   flex-wrap: wrap;
@@ -490,7 +545,7 @@ textarea {
   align-items: baseline;
 }
 
-.page-header > :first-child {
+.page-title {
   display: grid;
   flex: 1 1 20rem;
   min-width: 0;
@@ -527,9 +582,17 @@ textarea {
   display: grid;
   justify-items: start;
   gap: 0.6rem;
-  padding: 2rem;
-  border: 1px dashed var(--muted);
+  padding: 3rem 2rem;
+  border: 1px solid var(--line);
   border-radius: 8px;
+  background:
+    linear-gradient(90deg, var(--panel) 40%, transparent 75%),
+    var(--panel) var(--relief) right 40% / 60rem no-repeat;
+  box-shadow: var(--lift);
+}
+
+.empty p {
+  max-width: 44ch;
 }
 
 /* Workspaces are laid out like flight progress strips: one holder per workspace,
@@ -555,6 +618,7 @@ textarea {
   border-left: 10px solid var(--edge);
   border-radius: 5px;
   background: var(--panel);
+  box-shadow: var(--lift);
   overflow: hidden;
 }
 
@@ -604,6 +668,20 @@ textarea {
 .strip-action button {
   width: 100%;
   padding: 0 0.5rem;
+}
+
+/* Sheets that lie on the page. */
+
+.summary-list,
+.setup,
+.agent-bar,
+.composer,
+.account-group,
+.activity-list,
+.checks,
+.diff-viewer,
+.terminal-surface {
+  box-shadow: var(--lift);
 }
 
 /* Dashboard */
@@ -697,16 +775,16 @@ textarea {
   display: flex;
   gap: 0.25rem;
   overflow-x: auto;
-  border-bottom: 1px solid var(--line);
 }
 
+/* The open tab is the top of the sheet below it. */
 .tabs button {
-  min-height: 2.6rem;
+  min-height: 2.9rem;
   border: 0;
-  border-bottom: 3px solid transparent;
-  border-radius: 0;
+  border-top: 3px solid transparent;
+  border-radius: 7px 7px 0 0;
   background: none;
-  color: var(--muted);
+  color: var(--on-deck-muted);
   font-weight: 400;
 }
 
@@ -715,17 +793,19 @@ textarea {
 }
 
 .tabs button:hover:not(:disabled) {
-  background: none;
-  color: var(--ink);
+  background: color-mix(in srgb, var(--deck-line) 60%, transparent);
+  color: var(--on-deck);
 }
 
 .tabs button[aria-selected="true"] {
-  border-bottom-color: var(--magenta);
+  border-top-color: var(--magenta);
+  background: var(--ground);
   color: var(--ink);
   font-weight: 700;
 }
 
 .tabs button:focus-visible {
+  outline-color: var(--on-deck-magenta);
   outline-offset: -3px;
 }
 
@@ -766,6 +846,8 @@ textarea {
 }
 
 .terminal-surface {
+  outline: 1px solid var(--line);
+  outline-offset: -1px;
   height: max(22rem, calc(100dvh - 19rem));
   min-width: 0;
   overflow: hidden;
@@ -1025,6 +1107,20 @@ textarea {
   height: 100%;
 }
 
+.code-editor-shell .cm-editor {
+  background: var(--panel);
+}
+
+.code-editor-shell .cm-editor .cm-gutters {
+  border-right: 1px solid var(--line);
+  background: var(--well);
+  color: var(--muted);
+}
+
+.code-editor-shell .cm-editor :is(.cm-activeLine, .cm-activeLineGutter) {
+  background: color-mix(in srgb, var(--blue) 10%, transparent);
+}
+
 .code-editor-shell .cm-scroller {
   font-family: var(--mono);
   font-size: 0.87rem;
@@ -1080,6 +1176,28 @@ button.diff-line-number[aria-expanded="true"] {
   color: var(--on-blue);
 }
 
+.diff-file {
+  position: sticky;
+  left: 0;
+  display: flex;
+  align-items: baseline;
+  gap: 0.75rem;
+  padding: 0.4rem 0.9rem;
+  border-block: 1px solid var(--line);
+  background: var(--well);
+  font-size: 0.93rem;
+  overflow-wrap: anywhere;
+}
+
+.diff-file:first-child {
+  margin-top: -0.6rem;
+  border-top: 0;
+}
+
+.diff-file span {
+  color: var(--muted);
+}
+
 .diff-meta {
   color: var(--muted);
 }
@@ -1091,12 +1209,23 @@ button.diff-line-number[aria-expanded="true"] {
   gap: 0.5rem;
   justify-items: start;
   width: min(100%, 44rem);
+  margin-block: 0.35rem;
   padding: 0.6rem 0.9rem;
   border-left: 4px solid var(--magenta);
+  border-radius: 0 6px 6px 0;
   background: var(--well);
+  box-shadow: var(--lift);
   font-size: 1rem;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+
+.diff-more {
+  position: sticky;
+  left: 0.9rem;
+  justify-self: start;
+  margin: 0.6rem 0.9rem;
+  font-size: 1rem;
 }
 
 .diff-added {
@@ -1229,28 +1358,63 @@ button.diff-line-number[aria-expanded="true"] {
   border: 0;
 }
 
-.activity-event {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  gap: 0.35rem 1rem;
-  padding: 0.75rem 1rem;
+.activity-day {
+  padding: 1rem;
 }
 
-.activity-event + .activity-event {
+.activity-day + .activity-day {
   border-top: 1px solid var(--line);
 }
 
-.activity-event p,
+.activity-day ol {
+  margin: 0.5rem 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* A day is a course with a fix for each event, like the one on the chart. */
+.activity-event {
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.1rem 1.5rem;
+  padding: 0.4rem 0 0.4rem 7.5rem;
+}
+
+.activity-event::before {
+  position: absolute;
+  top: 0.75rem;
+  left: 5.6rem;
+  width: 0.85rem;
+  height: 0.75rem;
+  background: var(--magenta);
+  clip-path: polygon(50% 0, 100% 100%, 0 100%);
+  content: "";
+}
+
+.activity-event:not(:last-child)::after {
+  position: absolute;
+  top: 1.7rem;
+  bottom: -0.55rem;
+  left: calc(6.025rem - 1px);
+  border-left: 2px solid color-mix(in srgb, var(--magenta) 45%, transparent);
+  content: "";
+}
+
 .activity-event time {
+  position: absolute;
+  left: 0;
+  width: 4.75rem;
   color: var(--muted);
-  font-size: 0.93rem;
+  font-variant-numeric: tabular-nums;
 }
 
 .activity-metadata {
   display: flex;
   flex-wrap: wrap;
-  grid-column: 1 / -1;
   gap: 0.2rem 1.5rem;
+  margin: 0;
   font-size: 0.93rem;
 }
 
@@ -1436,7 +1600,7 @@ details[open] summary {
   position: relative;
   overflow: hidden;
   border-left: 1px solid var(--line);
-  background: var(--lowland);
+  background: var(--lowland) var(--relief) 46% center / cover;
 }
 
 .chart {
@@ -1444,12 +1608,6 @@ details[open] summary {
   width: 100%;
   height: 100%;
   fill: none;
-}
-
-.chart-terrain path {
-  fill: var(--upland);
-  stroke: var(--contour);
-  stroke-width: 1.2;
 }
 
 .chart-grid {
@@ -1537,6 +1695,17 @@ details[open] summary {
   }
 }
 
+/* The text reaches the relief here, which has to stay behind it. */
+@media (max-width: 80rem) {
+  .page > .page-header {
+    background-image:
+      linear-gradient(90deg, var(--deck) 40%, color-mix(in srgb, var(--deck) 62%, transparent)),
+      var(--deck-relief);
+    background-position: 0 0, right center;
+    background-size: auto, auto max(100%, 15rem);
+  }
+}
+
 @media (max-width: 48rem) {
   .topbar {
     flex-wrap: wrap;
@@ -1555,8 +1724,12 @@ details[open] summary {
     font-size: 0.93rem;
   }
 
-  .page {
-    padding: 1rem;
+  :root {
+    --gutter: 1rem;
+  }
+
+  .page-header-row {
+    padding-block: 1.1rem;
   }
 
   .strip {
@@ -1598,6 +1771,24 @@ details[open] summary {
   .topbar-nav .icon,
   .tabs .icon {
     display: none;
+  }
+
+  .tabs {
+    gap: 0;
+    justify-content: space-between;
+  }
+
+  .tabs button {
+    padding-inline: 0.45rem;
+    font-size: 0.93rem;
+  }
+
+  /* The relief goes below the text, which is as wide as the sheet. */
+  .empty {
+    padding: 1.5rem 1.25rem 8.5rem;
+    background:
+      linear-gradient(var(--panel) calc(100% - 8rem), transparent calc(100% - 4rem)),
+      var(--panel) var(--relief) 60% 100% / 44rem no-repeat;
   }
 
   .overview .strip {

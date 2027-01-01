@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { AuditEventCard } from "@sandpilot/shared";
-import { buildAuditEventView } from "./[id]/audit-activity-model";
+import { buildAuditEventView, groupByDay } from "./[id]/audit-activity-model";
 
 const auditEvent = (
   overrides: Partial<AuditEventCard> = {}
@@ -54,4 +54,24 @@ test("audit activity view humanizes unknown actions", () => {
       value: "main"
     }
   ]);
+});
+
+test("activity is grouped by day, in the order it arrives", () => {
+  const days = groupByDay(
+    [
+      auditEvent({ createdAt: "2026-05-04T08:00:00.000Z", id: "audit_3" }),
+      auditEvent({ createdAt: "2026-05-03T17:30:00.000Z", id: "audit_2" }),
+      auditEvent({ createdAt: "2026-05-03T10:00:00.000Z", id: "audit_1" })
+    ],
+    (createdAt) => createdAt.slice(0, 10)
+  );
+
+  assert.deepEqual(
+    days.map(({ day, events }) => [day, events.map((event) => event.id)]),
+    [
+      ["2026-05-04", ["audit_3"]],
+      ["2026-05-03", ["audit_2", "audit_1"]]
+    ]
+  );
+  assert.deepEqual(groupByDay([], String), []);
 });

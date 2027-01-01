@@ -1,12 +1,29 @@
 # Changelog
 
-## Unreleased
+## 0.1.0-alpha.10 - 2027-01-01
+
+### Upgrading
+
+- Run `pnpm install` and `pnpm build`. There are no database or configuration changes.
 
 ### Added
 
-- A demo video in the README.
-- A static site in `site/`. It is published to GitHub Pages only when Pages is turned on for
-  the repository. See [CONTRIBUTING.md](CONTRIBUTING.md#the-site).
+- A demo video, in the README and on the new [site](https://ardaddemir.github.io/sandpilot/).
+  The source of the site is in `site/`, see [CONTRIBUTING.md](CONTRIBUTING.md#the-site).
+
+### Changed
+
+- A shaded relief map on top of every page, on the login page and where a list is still empty.
+- The Git tab shows all changes when it opens, below the name of each file instead of the
+  header lines of Git. Diffs of more than 2,000 lines open in parts.
+- The Activity tab is a timeline, grouped by day.
+- The code editor has the colours of the dashboard in dark mode.
+
+### Fixed
+
+- On phones, the tab that is open could be outside the screen.
+- After a commit, the Git tab could say that there is no diff output instead of no changes.
+- An open comment stayed on the same line number when you chose another file in the Git tab.
 
 ## 0.1.0-alpha.9 - 2027-01-01
 

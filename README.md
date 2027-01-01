@@ -13,7 +13,7 @@
 </picture>
 
 <p align="center">
-  <a href="site/demo.mp4?raw=true">Download the full video</a> (66 seconds, no sound). Recorded in the real app with a
+  <a href="site/demo.mp4?raw=true">Download the full video</a> (69 seconds, no sound). Recorded in the real app with a
   sample project. The replies of the model are scripted.
 </p>
 
@@ -47,13 +47,13 @@ machine you control.
 | Claude Code, OpenCode | Start, resume and stop sessions. Needs the [optional image](docs/provider-auth.md#claude-code) |
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/screenshots/git-dark.png">
-  <img alt="Reviewing a change in a Sandpilot workspace" src="docs/assets/screenshots/git-light.png">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/screenshots/git-dark.webp">
+  <img alt="Reviewing a change in a Sandpilot workspace" src="docs/assets/screenshots/git-light.webp">
 </picture>
 
 <p>
-  <img alt="Dashboard with service health and setup steps" src="docs/assets/screenshots/dashboard.png" width="68%">
-  <img alt="Workspaces on a phone" src="docs/assets/screenshots/workspaces-mobile.png" width="22%">
+  <img alt="Dashboard with service health and setup steps" src="docs/assets/screenshots/dashboard.webp" width="68%">
+  <img alt="Workspaces on a phone" src="docs/assets/screenshots/workspaces-mobile.webp" width="22%">
 </p>
 
 ## Quick start
