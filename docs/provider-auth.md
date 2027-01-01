@@ -15,7 +15,7 @@ several, with a name for each, such as `Work` and `Personal`:
 Encryption uses a key derived from `AUTH_SECRET`. After changing it, enter the keys and the
 GitHub token again.
 
-![Accounts for each agent](assets/screenshots/accounts.png)
+![Accounts for each agent](assets/screenshots/accounts.webp)
 
 ## Choosing an account
 

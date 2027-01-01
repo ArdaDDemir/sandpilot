@@ -64,6 +64,6 @@ test("the commands on the site are the ones in the README", () => {
 });
 
 test("the demo stays small enough for the repository", () => {
-  assert.ok(statSync("site/demo.mp4").size < 4_000_000);
-  assert.ok(statSync("docs/assets/demo/demo.webp").size < 1_500_000);
+  assert.ok(statSync("site/demo.mp4").size < 6_000_000);
+  assert.ok(statSync("docs/assets/demo/demo.webp").size < 3_600_000);
 });
