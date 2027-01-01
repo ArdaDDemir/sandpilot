@@ -176,6 +176,12 @@ Sandpilot does not set a permission mode. Claude Code can start in its own auto 
 it works without asking before each step. The **Terminal** view shows the mode below the
 prompt; press Shift+Tab to change it.
 
+From February 16, 2027, auto mode needs checks by Anthropic's API. Sandpilot passes on
+everything that Claude Code and the API exchange for them. Enter `/status` in the
+**Terminal** view and look at **Auto mode server** to see whether they are on. Without them,
+Claude Code asks you before such a step or refuses it. See [Anthropic's
+page](https://code.claude.com/docs/en/auto-mode-classifier-billing).
+
 Claude Code is software by Anthropic under its own terms. If you run it as part of a
 product or service for others, read Anthropic's [legal and compliance
 page](https://code.claude.com/docs/en/legal-and-compliance) first.
