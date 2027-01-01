@@ -1460,10 +1460,19 @@ button.diff-line-number[aria-expanded="true"] {
 }
 
 .chat-prompt p {
-  max-height: 16rem;
-  overflow: auto;
   color: var(--ink);
   white-space: pre-wrap;
+}
+
+.chat-prompt-short {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 8;
+}
+
+.chat-prompt button {
+  margin-top: 0.5rem;
 }
 
 .chat-prompt-sending {

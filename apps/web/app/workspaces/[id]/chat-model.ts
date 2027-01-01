@@ -80,6 +80,13 @@ const verbs: Record<AgentStepAction, [task: string, now: string, done: string]> 
   web: ["Open", "Opening", "Opened"]
 };
 
+const longMessageLength = 900;
+const longMessageLines = 14;
+
+/** A long message is shortened at first, so that it does not push the answers away. */
+export const isLongMessage = (text: string) =>
+  text.length > longMessageLength || text.split("\n").length > longMessageLines;
+
 export type StepState = "done" | "failed" | "running" | "stopped";
 
 /** An agent that no longer works does not finish a step that it began. */

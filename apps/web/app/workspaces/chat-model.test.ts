@@ -4,6 +4,7 @@ import type { AgentChatEntry } from "@sandpilot/shared";
 import {
   changedLinesOf,
   chatBlocksFrom,
+  isLongMessage,
   isRecorded,
   isSending,
   mergeChat,
@@ -91,6 +92,13 @@ test("a step says what happened to it", () => {
   });
   assert.equal(changedLinesOf(running), null);
   assert.equal(changedLinesOf(step("a", { diff: "+new", status: "FAILED" })), null);
+});
+
+test("only a long message is shortened", () => {
+  assert.equal(isLongMessage("Show the minutes until departure"), false);
+  assert.equal(isLongMessage(Array(14).fill("line").join("\n")), false);
+  assert.equal(isLongMessage(Array(15).fill("line").join("\n")), true);
+  assert.equal(isLongMessage("word ".repeat(200)), true);
 });
 
 test("a sent prompt is shown until the agent has recorded it", () => {

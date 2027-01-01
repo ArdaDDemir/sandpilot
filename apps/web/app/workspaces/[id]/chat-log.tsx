@@ -4,6 +4,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode }
 import {
   changedLinesOf,
   chatBlocksFrom,
+  isLongMessage,
   stepStateOf,
   stepVerbOf,
   type ChatItem,
@@ -86,6 +87,22 @@ function Steps({ isBusy, steps }: { isBusy: boolean; steps: ChatStep[] }) {
   );
 }
 
+function Prompt({ isSending = false, text }: { isSending?: boolean; text: string }) {
+  const [showsAll, setShowsAll] = useState(false);
+  const isLong = isLongMessage(text);
+
+  return (
+    <div className={`chat-prompt${isSending ? " chat-prompt-sending" : ""}`}>
+      <p className={isLong && !showsAll ? "chat-prompt-short" : undefined}>{text}</p>
+      {isLong ? (
+        <button className="tiny-button" onClick={() => setShowsAll(!showsAll)} type="button">
+          {showsAll ? "Show less" : "Show all"}
+        </button>
+      ) : null}
+    </div>
+  );
+}
+
 type ChatLogProps = {
   /** What is shown after the last message. */
   children: ReactNode;
@@ -109,6 +126,16 @@ export function ChatLog({ children, isBusy, items, label, sending, truncated }: 
 
     if (element) {
       element.scrollTop = element.scrollHeight;
+    }
+  };
+
+  const notePosition = () => {
+    const element = scrollRef.current;
+
+    if (element) {
+      followsEnd.current =
+        element.scrollHeight - element.scrollTop - element.clientHeight < endTolerance;
+      setIsAtEnd(followsEnd.current);
     }
   };
 
@@ -148,11 +175,9 @@ export function ChatLog({ children, isBusy, items, label, sending, truncated }: 
       <div
         aria-label={label}
         className="chat-log"
-        onScroll={({ currentTarget }) => {
-          const { clientHeight, scrollHeight, scrollTop } = currentTarget;
-          followsEnd.current = scrollHeight - scrollTop - clientHeight < endTolerance;
-          setIsAtEnd(followsEnd.current);
-        }}
+        // Whoever opens a step or a long message wants to read it, and not to follow the end.
+        onClick={() => requestAnimationFrame(notePosition)}
+        onScroll={notePosition}
         ref={scrollRef}
         role="region"
         tabIndex={0}
@@ -168,18 +193,12 @@ export function ChatLog({ children, isBusy, items, label, sending, truncated }: 
               {block.text}
             </p>
           ) : block.role === "user" ? (
-            <div className="chat-prompt" key={block.id}>
-              <p>{block.text}</p>
-            </div>
+            <Prompt key={block.id} text={block.text} />
           ) : (
             <Markdown key={block.id} text={block.text} />
           )
         )}
-        {sending ? (
-          <div className="chat-prompt chat-prompt-sending">
-            <p>{sending}</p>
-          </div>
-        ) : null}
+        {sending ? <Prompt isSending text={sending} /> : null}
         {children}
       </div>
       {isAtEnd ? null : (
