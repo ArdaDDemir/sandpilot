@@ -1,16 +1,13 @@
 import Link from "next/link";
-import { BrandMark } from "./brand";
+import { EntryScreen } from "./entry-screen";
 
 export default function NotFoundPage() {
   return (
-    <main className="auth-shell">
-      <section className="auth-panel">
-        <BrandMark />
-        <h1>Page not found</h1>
-        <p>
-          <Link href="/dashboard">Go to the dashboard</Link>
-        </p>
-      </section>
-    </main>
+    <EntryScreen title="Page not found">
+      <p>The address is wrong, or the workspace was deleted.</p>
+      <p>
+        <Link href="/dashboard">Go to the dashboard</Link>
+      </p>
+    </EntryScreen>
   );
 }

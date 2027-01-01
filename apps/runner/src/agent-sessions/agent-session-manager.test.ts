@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -9,7 +9,6 @@ import {
   type AgentSessionProcess,
   type DockerAgentSessionClient,
   createCodexHomePreparationScript,
-  normalizeMountPathForComparison,
   sanitizeAgentOutput
 } from "./agent-session-manager.js";
 import { createSecretPathResolver } from "../secrets/secret-paths.js";
@@ -32,19 +31,13 @@ class FakeAgentProcess implements AgentSessionProcess {
   }
 }
 
-test("codex session manager copies mounted credentials to a writable CODEX_HOME", async () => {
+test("codex session manager copies the login of the account to a writable CODEX_HOME", async () => {
   const process = new FakeAgentProcess();
   const calls: unknown[] = [];
   const prepareCalls: unknown[] = [];
   const client: DockerAgentSessionClient = {
     async commandExists() {
       return true;
-    },
-    async getCodexCredentialMount() {
-      return {
-        readOnly: true,
-        source: resolver.providerDir("user_1", "codex")
-      };
     },
     async isContainerRunning() {
       return true;
@@ -67,8 +60,10 @@ test("codex session manager copies mounted credentials to a writable CODEX_HOME"
     secretsRoot
   });
   const started = await manager.startCodex({
+    accountId: null,
     agentSessionId: "session_1",
     containerId: "container_1",
+    credential: null,
     userId: "user_1",
     workspaceId: "workspace_1"
   });
@@ -93,9 +88,7 @@ test("codex session manager copies mounted credentials to a writable CODEX_HOME"
     prepareCalls[0],
     {
       containerId: "container_1",
-      resume: false,
-      sourceCodexHome: "/home/agent/.sandpilot/provider-auth/codex",
-      user: "agent",
+      login: "{}",
       writableCodexHome: "/home/agent/.sandpilot/codex-home/session_1"
     }
   );
@@ -113,12 +106,6 @@ test("codex session manager starts Codex with a resume id", async () => {
     async commandExists() {
       return true;
     },
-    async getCodexCredentialMount() {
-      return {
-        readOnly: true,
-        source: resolver.providerDir("user_1", "codex")
-      };
-    },
     async isContainerRunning() {
       return true;
     },
@@ -130,8 +117,10 @@ test("codex session manager starts Codex with a resume id", async () => {
   const manager = new AgentSessionManager({ dockerClient: client, secretsRoot });
 
   await manager.startCodex({
+    accountId: null,
     agentSessionId: "session_1",
     containerId: "container_1",
+    credential: null,
     resumeProviderSessionId: "019decfd-a722-7570-bb9c-bd51b394663d",
     userId: "user_1",
     workspaceId: "workspace_1"
@@ -155,7 +144,6 @@ test("codex home preparation trusts the managed workspace directory", () => {
 
   assert.match(script, /\[projects\."\/workspace"\]/);
   assert.match(script, /trust_level = "trusted"/);
-  assert.match(script, /chown -R "\$SANDPILOT_CODEX_USER:\$SANDPILOT_CODEX_USER"/);
 });
 
 test("codex session manager replays startup output to late stream subscribers", async () => {
@@ -166,12 +154,6 @@ test("codex session manager replays startup output to late stream subscribers", 
   const client: DockerAgentSessionClient = {
     async commandExists() {
       return true;
-    },
-    async getCodexCredentialMount() {
-      return {
-        readOnly: true,
-        source: resolver.providerDir("user_1", "codex")
-      };
     },
     async isContainerRunning() {
       return true;
@@ -184,8 +166,10 @@ test("codex session manager replays startup output to late stream subscribers", 
   const manager = new AgentSessionManager({ dockerClient: client, secretsRoot });
 
   await manager.startCodex({
+    accountId: null,
     agentSessionId: "session_1",
     containerId: "container_1",
+    credential: null,
     userId: "user_1",
     workspaceId: "workspace_1"
   });
@@ -219,12 +203,6 @@ test("codex session manager allows one active session per workspace", async () =
     async commandExists() {
       return true;
     },
-    async getCodexCredentialMount() {
-      return {
-        readOnly: true,
-        source: resolver.providerDir("user_1", "codex")
-      };
-    },
     async isContainerRunning() {
       return true;
     },
@@ -234,14 +212,18 @@ test("codex session manager allows one active session per workspace", async () =
   };
   const manager = new AgentSessionManager({ dockerClient: client, secretsRoot });
   await manager.startCodex({
+    accountId: null,
     agentSessionId: "session_1",
     containerId: "container_1",
+    credential: null,
     userId: "user_1",
     workspaceId: "workspace_1"
   });
   const second = await manager.startCodex({
+    accountId: null,
     agentSessionId: "session_2",
     containerId: "container_1",
+    credential: null,
     userId: "user_1",
     workspaceId: "workspace_1"
   });
@@ -265,12 +247,6 @@ test("codex session manager reports in-memory session status", async () => {
     async commandExists() {
       return true;
     },
-    async getCodexCredentialMount() {
-      return {
-        readOnly: true,
-        source: resolver.providerDir("user_1", "codex")
-      };
-    },
     async isContainerRunning() {
       return true;
     },
@@ -285,8 +261,10 @@ test("codex session manager reports in-memory session status", async () => {
   });
 
   await manager.startCodex({
+    accountId: null,
     agentSessionId: "session_1",
     containerId: "container_1",
+    credential: null,
     userId: "user_1",
     workspaceId: "workspace_1"
   });
@@ -314,12 +292,6 @@ test("codex session manager forwards terminal resizes to Codex process", async (
     async commandExists() {
       return true;
     },
-    async getCodexCredentialMount() {
-      return {
-        readOnly: true,
-        source: resolver.providerDir("user_1", "codex")
-      };
-    },
     async isContainerRunning() {
       return true;
     },
@@ -330,8 +302,10 @@ test("codex session manager forwards terminal resizes to Codex process", async (
   const manager = new AgentSessionManager({ dockerClient: client, secretsRoot });
 
   await manager.startCodex({
+    accountId: null,
     agentSessionId: "session_1",
     containerId: "container_1",
+    credential: null,
     userId: "user_1",
     workspaceId: "workspace_1"
   });
@@ -351,12 +325,6 @@ test("codex session manager reports missing Codex CLI", async () => {
     async commandExists() {
       return false;
     },
-    async getCodexCredentialMount() {
-      return {
-        readOnly: true,
-        source: resolver.providerDir("user_1", "codex")
-      };
-    },
     async isContainerRunning() {
       return true;
     },
@@ -368,8 +336,10 @@ test("codex session manager reports missing Codex CLI", async () => {
 
   assert.deepEqual(
     await manager.startCodex({
-      agentSessionId: "session_1",
+      accountId: null,
+    agentSessionId: "session_1",
       containerId: "container_1",
+    credential: null,
       userId: "user_1",
       workspaceId: "workspace_1"
     }),
@@ -384,111 +354,10 @@ test("codex session manager reports missing Codex CLI", async () => {
   await rm(secretsRoot, { force: true, recursive: true });
 });
 
-test("codex session manager reports missing credential mount", async () => {
-  const client: DockerAgentSessionClient = {
-    async commandExists() {
-      return true;
-    },
-    async getCodexCredentialMount() {
-      return null;
-    },
-    async isContainerRunning() {
-      return true;
-    },
-    async openAgent() {
-      throw new Error("openAgent should not be called");
-    }
-  };
-  const manager = new AgentSessionManager({ dockerClient: client });
-
-  assert.deepEqual(
-    await manager.startCodex({
-      agentSessionId: "session_1",
-      containerId: "container_1",
-      userId: "user_1",
-      workspaceId: "workspace_1"
-    }),
-    {
-      error: {
-        code: "CODEX_CREDENTIAL_MOUNT_MISSING",
-        message:
-          "Codex credentials are not mounted in this workspace. Recreate the workspace after connecting Codex."
-      }
-    }
-  );
-});
-
-test("codex session manager accepts Docker Desktop translated Windows mount paths", async () => {
-  assert.equal(
-    normalizeMountPathForComparison(
-      "/run/desktop/mnt/host/c/Users/Administrator/Desktop/Projects/sandpilot/apps/runner/.sandpilot/secrets/users/user_hash/codex"
-    ),
-    normalizeMountPathForComparison(
-      "C:\\Users\\Administrator\\Desktop\\Projects\\sandpilot\\apps\\runner\\.sandpilot\\secrets\\users\\user_hash\\codex"
-    )
-  );
-  assert.equal(
-    normalizeMountPathForComparison(
-      "/host_mnt/c/Users/Administrator/Desktop/Projects/sandpilot/apps/runner/.sandpilot/secrets/users/user_hash/codex"
-    ),
-    normalizeMountPathForComparison(
-      "C:\\Users\\Administrator\\Desktop\\Projects\\sandpilot\\apps\\runner\\.sandpilot\\secrets\\users\\user_hash\\codex"
-    )
-  );
-});
-
-test("codex session manager starts when Docker reports the mounted path in Docker Desktop format", { skip: process.platform !== "win32" }, async () => {
-  const process = new FakeAgentProcess();
-  const secretsRoot = await createTempSecretsRoot();
-  const resolver = createSecretPathResolver({ secretsRoot });
-  const expectedCodexDir = resolver.providerDir("user_1", "codex");
-  await mkdir(expectedCodexDir, { recursive: true });
-  await writeFile(path.join(expectedCodexDir, "auth.json"), "{}");
-  const dockerSource = expectedCodexDir
-    .replace(/^([A-Za-z]):\\/, (_match, drive: string) => {
-      return `/run/desktop/mnt/host/${drive.toLowerCase()}/`;
-    })
-    .replaceAll("\\", "/");
-  const client: DockerAgentSessionClient = {
-    async commandExists() {
-      return true;
-    },
-    async getCodexCredentialMount() {
-      return {
-        readOnly: true,
-        source: dockerSource
-      };
-    },
-    async isContainerRunning() {
-      return true;
-    },
-    async openAgent() {
-      return process;
-    }
-  };
-  const manager = new AgentSessionManager({
-    dockerClient: client,
-    secretsRoot
-  });
-  const started = await manager.startCodex({
-    agentSessionId: "session_1",
-    containerId: "container_1",
-    userId: "user_1",
-    workspaceId: "workspace_1"
-  });
-
-  assert.equal("error" in started, false);
-
-  await rm(secretsRoot, { force: true, recursive: true });
-});
-
 test("codex session manager reports stopped workspace containers", async () => {
   const client: DockerAgentSessionClient = {
     async commandExists() {
       throw new Error("commandExists should not be called");
-    },
-    async getCodexCredentialMount() {
-      throw new Error("getCodexCredentialMount should not be called");
     },
     async isContainerRunning() {
       return false;
@@ -501,8 +370,10 @@ test("codex session manager reports stopped workspace containers", async () => {
 
   assert.deepEqual(
     await manager.startCodex({
-      agentSessionId: "session_1",
+      accountId: null,
+    agentSessionId: "session_1",
       containerId: "container_1",
+    credential: null,
       userId: "user_1",
       workspaceId: "workspace_1"
     }),
@@ -515,92 +386,6 @@ test("codex session manager reports stopped workspace containers", async () => {
   );
 });
 
-test("codex session manager rejects mounts from another user's secret directory", async () => {
-  const secretsRoot = await createTempSecretsRoot();
-  const resolver = createSecretPathResolver({ secretsRoot });
-  await mkdir(resolver.providerDir("user_1", "codex"), { recursive: true });
-  await writeFile(path.join(resolver.providerDir("user_1", "codex"), "auth.json"), "{}");
-  await mkdir(resolver.providerDir("user_2", "codex"), { recursive: true });
-  await writeFile(path.join(resolver.providerDir("user_2", "codex"), "auth.json"), "{}");
-  const client: DockerAgentSessionClient = {
-    async commandExists() {
-      throw new Error("commandExists should not be called");
-    },
-    async getCodexCredentialMount() {
-      return {
-        readOnly: true,
-        source: resolver.providerDir("user_2", "codex")
-      };
-    },
-    async isContainerRunning() {
-      return true;
-    },
-    async openAgent() {
-      throw new Error("openAgent should not be called");
-    }
-  };
-  const manager = new AgentSessionManager({ dockerClient: client, secretsRoot });
-
-  assert.deepEqual(
-    await manager.startCodex({
-      agentSessionId: "session_1",
-      containerId: "container_1",
-      userId: "user_1",
-      workspaceId: "workspace_1"
-    }),
-    {
-      error: {
-        code: "CODEX_CREDENTIAL_MOUNT_MISSING",
-        message:
-          "Codex credentials are not mounted in this workspace. Recreate the workspace after connecting Codex."
-      }
-    }
-  );
-
-  await rm(secretsRoot, { force: true, recursive: true });
-});
-
-test("codex session manager reports missing credential files", async () => {
-  const secretsRoot = await createTempSecretsRoot();
-  const resolver = createSecretPathResolver({ secretsRoot });
-  await mkdir(resolver.providerDir("user_1", "codex"), { recursive: true });
-  const client: DockerAgentSessionClient = {
-    async commandExists() {
-      throw new Error("commandExists should not be called");
-    },
-    async getCodexCredentialMount() {
-      return {
-        readOnly: true,
-        source: resolver.providerDir("user_1", "codex")
-      };
-    },
-    async isContainerRunning() {
-      return true;
-    },
-    async openAgent() {
-      throw new Error("openAgent should not be called");
-    }
-  };
-  const manager = new AgentSessionManager({ dockerClient: client, secretsRoot });
-
-  assert.deepEqual(
-    await manager.startCodex({
-      agentSessionId: "session_1",
-      containerId: "container_1",
-      userId: "user_1",
-      workspaceId: "workspace_1"
-    }),
-    {
-      error: {
-        code: "CODEX_CREDENTIALS_NOT_FOUND",
-        message: "Codex credentials were not found for this user."
-      }
-    }
-  );
-
-  await rm(secretsRoot, { force: true, recursive: true });
-});
-
 test("codex session manager returns typed process start failures", async () => {
   const secretsRoot = await createTempSecretsRoot();
   const resolver = createSecretPathResolver({ secretsRoot });
@@ -609,12 +394,6 @@ test("codex session manager returns typed process start failures", async () => {
   const client: DockerAgentSessionClient = {
     async commandExists() {
       return true;
-    },
-    async getCodexCredentialMount() {
-      return {
-        readOnly: true,
-        source: resolver.providerDir("user_1", "codex")
-      };
     },
     async isContainerRunning() {
       return true;
@@ -627,8 +406,10 @@ test("codex session manager returns typed process start failures", async () => {
 
   assert.deepEqual(
     await manager.startCodex({
-      agentSessionId: "session_1",
+      accountId: null,
+    agentSessionId: "session_1",
       containerId: "container_1",
+    credential: null,
       userId: "user_1",
       workspaceId: "workspace_1"
     }),
@@ -645,19 +426,9 @@ test("codex session manager returns typed process start failures", async () => {
 });
 
 test("codex session manager returns workspace Codex diagnostics", async () => {
-  const secretsRoot = await createTempSecretsRoot();
-  const resolver = createSecretPathResolver({ secretsRoot });
-  await mkdir(resolver.providerDir("user_1", "codex"), { recursive: true });
-  await writeFile(path.join(resolver.providerDir("user_1", "codex"), "auth.json"), "{}");
   const client: DockerAgentSessionClient = {
     async commandExists() {
       return true;
-    },
-    async getCodexCredentialMount() {
-      return {
-        readOnly: true,
-        source: resolver.providerDir("user_1", "codex")
-      };
     },
     async isContainerRunning() {
       return true;
@@ -666,23 +437,18 @@ test("codex session manager returns workspace Codex diagnostics", async () => {
       throw new Error("openAgent should not be called");
     }
   };
-  const manager = new AgentSessionManager({ dockerClient: client, secretsRoot });
+  const manager = new AgentSessionManager({ dockerClient: client });
   const diagnostics = await manager.diagnostics({
-    containerId: "container_1",
-    userId: "user_1"
+    containerId: "container_1"
   });
 
   assert.deepEqual(
     diagnostics.checks.map((check) => [check.id, check.status]),
     [
       ["workspace-running", "OK"],
-      ["workspace-codex-cli", "OK"],
-      ["codex-credential-mount", "OK"],
-      ["codex-credentials", "OK"]
+      ["workspace-codex-cli", "OK"]
     ]
   );
-
-  await rm(secretsRoot, { force: true, recursive: true });
 });
 
 const createTempSecretsRoot = () => mkdtemp(path.join(os.tmpdir(), "sandpilot-codex-"));
@@ -716,14 +482,10 @@ test("a stopped process that closes late does not end the resumed session", asyn
   await mkdir(resolver.providerDir("user_1", "codex"), { recursive: true });
   await writeFile(path.join(resolver.providerDir("user_1", "codex"), "auth.json"), "{}");
   const closeCallbacks: Array<() => void> = [];
-  const resumed: boolean[] = [];
   const manager = new AgentSessionManager({
     dockerClient: {
       async commandExists() {
         return true;
-      },
-      async getCodexCredentialMount() {
-        return { readOnly: true, source: resolver.providerDir("user_1", "codex") };
       },
       async isContainerRunning() {
         return true;
@@ -732,15 +494,14 @@ test("a stopped process that closes late does not end the resumed session", asyn
         closeCallbacks.push(input.onClose);
         return new FakeAgentProcess();
       },
-      async prepareCodexHome(input) {
-        resumed.push(input.resume);
-      }
     },
     secretsRoot
   });
   const session = {
+    accountId: null,
     agentSessionId: "session_1",
     containerId: "container_1",
+    credential: null,
     userId: "user_1",
     workspaceId: "workspace_1"
   };
@@ -752,41 +513,86 @@ test("a stopped process that closes late does not end the resumed session", asyn
   assert.equal(manager.has("session_1"), true);
   closeCallbacks[1]?.();
   assert.equal(manager.has("session_1"), false);
-  assert.deepEqual(resumed, [false, true]);
 
   await rm(secretsRoot, { force: true, recursive: true });
 });
 
 test(
-  "resuming keeps the Codex conversation and a new session starts clean",
+  "Codex keeps a login that it refreshed, until the session gets another account",
   { skip: process.platform !== "linux" },
   async () => {
-    const root = await createTempSecretsRoot();
-    const home = path.join(root, "home");
-    const source = path.join(root, "source");
-    await mkdir(source);
-    await mkdir(home);
-    await writeFile(path.join(source, "auth.json"), "{}");
-    await writeFile(path.join(home, "conversation"), "history");
-    const prepare = (resume: string) =>
+    const home = await createTempSecretsRoot();
+    const login = () => readFile(path.join(home, "auth.json"), "utf8");
+    const prepare = (value: string) =>
       execFileSync("sh", ["-c", createCodexHomePreparationScript()], {
-        env: {
-          ...process.env,
-          SANDPILOT_CODEX_HOME: home,
-          SANDPILOT_CODEX_RESUME: resume,
-          SANDPILOT_CODEX_SOURCE: source,
-          SANDPILOT_CODEX_USER: String(process.getuid?.())
-        }
+        env: { ...process.env, SANDPILOT_CODEX_HOME: home, SANDPILOT_CODEX_LOGIN: value }
       });
 
-    prepare("1");
-    assert.deepEqual((await readdir(home)).sort(), ["auth.json", "config.toml", "conversation"]);
-    prepare("0");
-    assert.deepEqual((await readdir(home)).sort(), ["auth.json", "config.toml"]);
+    await writeFile(path.join(home, "conversation"), "history");
+    prepare("first");
+    assert.equal(await login(), "first");
+    await writeFile(path.join(home, "auth.json"), "refreshed");
+    prepare("first");
+    assert.equal(await login(), "refreshed");
+    prepare("second");
+    assert.equal(await login(), "second");
+    prepare("");
+    assert.deepEqual((await readdir(home)).sort(), ["config.toml", "conversation"]);
+    assert.equal((await readFile(path.join(home, "config.toml"), "utf8")).match(/trusted/g)?.length, 1);
 
-    await rm(root, { force: true, recursive: true });
+    await rm(home, { force: true, recursive: true });
   }
 );
+
+test("each Codex account has its own login, and a missing one does not start", async () => {
+  const secretsRoot = await createTempSecretsRoot();
+  const resolver = createSecretPathResolver({ secretsRoot });
+  const logins: Array<string | null> = [];
+  const store = async (accountId: string | null, login: string) => {
+    const directory = resolver.codexDir("user_1", accountId);
+    await mkdir(directory, { recursive: true });
+    await writeFile(path.join(directory, "auth.json"), login);
+  };
+  await store(null, "old");
+  await store("account_2", "second");
+  const manager = new AgentSessionManager({
+    dockerClient: {
+      async commandExists() {
+        return true;
+      },
+      async isContainerRunning() {
+        return true;
+      },
+      async openAgent() {
+        return new FakeAgentProcess();
+      },
+      async prepareCodexHome({ login }) {
+        logins.push(login);
+      }
+    },
+    secretsRoot
+  });
+  const start = async (accountId: string | null, userId = "user_1") => {
+    const result = await manager.startCodex({
+      accountId,
+      agentSessionId: "session_1",
+      containerId: "container_1",
+      credential: null,
+      userId,
+      workspaceId: "workspace_1"
+    });
+    manager.stop("session_1");
+    return "error" in result ? result.error.code : result.status;
+  };
+
+  assert.equal(await start(null), "RUNNING");
+  assert.equal(await start("account_2"), "RUNNING");
+  assert.equal(await start("account_3"), "CODEX_CREDENTIALS_NOT_FOUND");
+  assert.equal(await start("account_2", "user_2"), "CODEX_CREDENTIALS_NOT_FOUND");
+  assert.deepEqual(logins, ["old", "second"]);
+
+  await rm(secretsRoot, { force: true, recursive: true });
+});
 
 const agentRequest = {
   agentSessionId: "session_1",
@@ -815,9 +621,6 @@ const createAgentManager = (
     dockerClient: {
       async commandExists() {
         return true;
-      },
-      async getCodexCredentialMount() {
-        throw new Error("only Codex uses the mount");
       },
       async isContainerRunning() {
         return true;
@@ -898,4 +701,33 @@ test("a failed start does not block the next one", async () => {
   assert.equal("error" in failed && failed.error.code, "AGENT_CLI_NOT_FOUND");
   installed = true;
   assert.equal("error" in (await manager.start(agentRequest)), false);
+});
+
+test("Codex with an API key gets neither the key nor a login", async () => {
+  const prepared: Array<string | null> = [];
+  const { access, manager, opened } = createAgentManager({
+    async prepareCodexHome({ login }) {
+      prepared.push(login);
+    }
+  });
+  const request = {
+    accountId: "account_1",
+    agentSessionId: "session_1",
+    containerId: "container_1",
+    credential: { apiKey: agentRequest.credential.apiKey, modelProvider: "openai" as const },
+    userId: "user_1",
+    workspaceId: "workspace_1"
+  };
+
+  assert.equal("error" in (await manager.startCodex(request)), false);
+  assert.deepEqual(prepared, [null]);
+  assert.ok(
+    opened[0]?.command.includes('model_providers.sandpilot.base_url="http://gateway/v1"')
+  );
+  assert.equal(JSON.stringify(opened[0]).includes("test-key"), false);
+  opened[0]?.onClose();
+  assert.equal(access.open, 0);
+
+  const wrong = await manager.startCodex({ ...request, credential: agentRequest.credential });
+  assert.equal("error" in wrong && wrong.error.code, "AGENT_SESSION_START_FAILED");
 });

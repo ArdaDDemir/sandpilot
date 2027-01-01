@@ -2,6 +2,7 @@
 
 import { useEffect, useState, type KeyboardEvent } from "react";
 import type { WorkspaceCard } from "@sandpilot/shared";
+import { Icon } from "../../icons";
 import { PageHeader } from "../../page-header";
 import { canStart, runLifecycleAction } from "../lifecycle";
 import { WorkspaceStatusLabel } from "../status";
@@ -203,6 +204,7 @@ export function WorkspaceView({
             tabIndex={activeTab === tab ? 0 : -1}
             type="button"
           >
+            <Icon name={tab} />
             {tabLabels[tab]}
           </button>
         ))}

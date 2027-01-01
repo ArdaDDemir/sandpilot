@@ -43,27 +43,21 @@ Use Sandpilot only on infrastructure you control. Do not run untrusted workloads
 
 Provider auth files are sensitive.
 
-Codex auth files live under:
+ChatGPT logins for Codex live below this directory, one directory per account:
 
 ```text
-${SANDPILOT_SECRETS_DIR}/users/<sha256(userId)>/codex
+${SANDPILOT_SECRETS_DIR}/users/<sha256(userId)>
 ```
 
 Sandpilot should never print `auth.json`, return token contents to the frontend, or store raw token text in terminal events. The runner sanitizes provider-auth output before streaming it to the browser.
 
-When a workspace is created, the user's Codex secret directory may be mounted read-only at:
+When a Codex session starts with such a login, the runner copies it into the directory of that session, `/home/agent/.sandpilot/codex-home/<agentSessionId>`. Token contents are not logged or returned by the API. Workspaces from earlier versions still have the login mounted read-only at `/home/agent/.sandpilot/provider-auth/codex`. Sandpilot no longer uses that mount; create a new workspace to get rid of it.
 
-```text
-/home/agent/.sandpilot/provider-auth/codex
-```
-
-When a Codex session starts, the runner copies those mounted auth files into a writable per-session `CODEX_HOME` under `/home/agent/.sandpilot/codex-home/<agentSessionId>` so the CLI can maintain its runtime state. Token contents are not logged or returned by the API.
-
-API keys for Claude Code and OpenCode, and GitHub tokens, are encrypted in the database with a key derived from `AUTH_SECRET`.
+API keys for Codex, Claude Code and OpenCode, and GitHub tokens, are encrypted in the database with a key derived from `AUTH_SECRET`.
 
 These keys and tokens stay in the runner, which adds them to the requests of agents and Git. Code in a workspace can use them while a session or a Git command runs, but cannot read them. See [Keys and workspace network](workspace-network.md).
 
-The Codex login is different: any code in a workspace can read it. Do not run untrusted code next to it, and use a fine-grained GitHub token and keys with a spending limit.
+A ChatGPT login is different: any code in the workspace can read the copy of a session. Do not run untrusted code next to it, or use an OpenAI API key instead. Use a fine-grained GitHub token and keys with a spending limit.
 
 Protect `SANDPILOT_SECRETS_DIR` with restrictive host permissions and regular backups appropriate for secrets.
 See [Alpha operations](operations.md) for backup and restore commands.

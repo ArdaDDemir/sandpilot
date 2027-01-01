@@ -1,76 +1,82 @@
-# Provider Auth
+# Accounts and provider auth
 
-Provider auth lets users connect the accounts that their workspaces use:
+Under **Accounts** you connect the accounts that your workspaces use. Each agent can have
+several, with a name for each, such as `Work` and `Personal`:
 
-| Provider | Credential | Where it is stored |
+| Provider | Accounts | Where the credential is stored |
 | --- | --- | --- |
-| Codex | Login of the Codex CLI | Files in the secrets directory |
-| Claude Code | Anthropic API key, or no stored credential | Encrypted in the database |
-| OpenCode | API key of a model provider | Encrypted in the database |
-| GitHub | Personal access token | Encrypted in the database |
+| Codex | ChatGPT logins | Files in the secrets directory, one directory per account |
+| Codex | OpenAI API keys | Encrypted in the database |
+| Claude Code | Anthropic API keys | Encrypted in the database |
+| Claude Code | Claude subscriptions | Not stored. You sign in inside each workspace |
+| OpenCode | API keys of a model provider | Encrypted in the database |
+| GitHub | One personal access token | Encrypted in the database |
 
-Encryption uses a key derived from `AUTH_SECRET`. After changing it, connect Claude Code,
-OpenCode and GitHub again.
+Encryption uses a key derived from `AUTH_SECRET`. After changing it, enter the keys and the
+GitHub token again.
 
-## Codex Device Auth
+![Accounts for each agent](assets/screenshots/accounts.png)
 
-When a user clicks `Connect` for Codex:
+## Choosing an account
 
-- The API creates or updates that user's `ProviderAccount` and sets it to `CONNECTING`.
-- The API asks the runner to start Codex auth for that user.
-- The runner checks that `codex` is available on `PATH`.
-- If the CLI is missing, the runner returns `CODEX_CLI_NOT_FOUND`.
-- If the CLI is available and the runner host already has a local Codex login at
-  the host user's `.codex/auth.json`, Sandpilot copies that file into the
-  user-scoped Sandpilot secret directory and marks Codex `CONNECTED`.
-- If no existing local login is available, the runner starts
-  `codex login --device-auth`.
-- The runner sets `CODEX_HOME` to a user-scoped secret directory before spawning
-  the CLI.
-- Safe CLI output is streamed to the browser over server-sent events.
-- When the CLI exits successfully and an auth file exists, the API marks the provider `CONNECTED`.
+The **Agent** tab has a list of accounts next to the agent. The choice applies to the session
+that you start or resume. A session can continue with another account of the same agent:
+stop it, choose the account and select **Resume**. The conversation is kept.
 
-Tokens are never sent to the frontend. Sandpilot only streams sanitized CLI output such as login URLs, device codes, and status messages. Output lines that look like tokens, bearer headers, secrets, API keys, or `auth.json` content are redacted before crossing the runner boundary.
+Sandpilot never switches accounts by itself, also not when one reaches a limit. Connect only
+accounts that are yours, and check the terms of the provider before you use several.
 
-Some Codex CLI/account combinations may reject `codex login --device-auth` with
-`403 Forbidden`. If `codex login status` already says the host user is logged in,
-clicking `Connect` in Sandpilot imports that existing local login instead of
-requiring a second device-auth flow.
+Removing an account does not delete its sessions. To resume one, choose another account.
 
-## Secret Storage
+## Codex with a ChatGPT login
 
-Local Codex auth files are stored under the configured secrets root:
+When you add a ChatGPT login:
 
-```text
-${SANDPILOT_SECRETS_DIR}/users/<sha256(userId)>/codex
-```
+- The runner checks that `codex` is on its `PATH`. If not, it returns `CODEX_CLI_NOT_FOUND`.
+- For the first login, the runner imports an existing one from the `.codex/auth.json` of the
+  host user.
+- Otherwise, for every further login and for **Sign in again**, it runs `codex login --device-auth` with
+  `CODEX_HOME` set to the directory of that account. The dialog shows the link and the code.
+- When the CLI succeeds and the login file exists, the account becomes `Connected`.
 
-`SANDPILOT_SECRETS_DIR` defaults to `.sandpilot/secrets`, relative to `apps/runner`. The user directory segment is a SHA-256 hash of the Sandpilot user id, so arbitrary user id text cannot escape the secrets root. Disconnecting Codex removes only that user's Codex directory.
+Tokens are never sent to the browser. The runner redacts output lines that look like tokens,
+bearer headers, secrets, API keys or `auth.json` content.
 
-## Workspace Access
+Some accounts reject the device login with `403 Forbidden`. Then run `codex login` on the
+host, remove the other ChatGPT logins and add the account again.
 
-When a workspace container is created, the runner mounts that user's Codex secret directory into the container as read-only:
+The logins are stored here:
 
 ```text
-/home/agent/.sandpilot/provider-auth/codex
+${SANDPILOT_SECRETS_DIR}/users/<sha256(userId)>/codex-accounts/<sha256(accountId)>
 ```
 
-For compatibility, older local workspaces may still have the read-only mount at `/home/agent/.codex`. When a Codex agent session starts, the runner copies the mounted auth files into a user-owned writable session directory inside the container and points `CODEX_HOME` there:
+A login from before several accounts were possible stays in `users/<sha256(userId)>/codex`.
+`SANDPILOT_SECRETS_DIR` defaults to `.sandpilot/secrets`, relative to `apps/runner`. Removing
+an account deletes only its directory.
+
+### In the workspace
+
+Logins are not mounted. When a session starts, the runner copies the login of the chosen
+account into the directory of that session, readable by the workspace user only:
 
 ```text
 /home/agent/.sandpilot/codex-home/<agentSessionId>
 ```
 
-This gives the Codex CLI access to auth files and a writable runtime directory without sending token contents through the API or frontend. Existing workspace containers created before any Codex mount existed cannot be updated in place by Docker; recreate those workspaces before starting Codex sessions.
+Codex renews the login there. A resumed session keeps the renewed one, unless you choose
+another account or sign in again. If the session continues with an API key, the login is
+removed from its directory.
 
-Before starting Codex inside a workspace, the runner checks:
+Each session has its own copy, and it stays in the workspace when the session stops or the
+account is removed. To get rid of the copies, delete the workspaces. Sandpilot does not copy
+a renewed login back, because code in the workspace could have changed the file. If Codex
+then reports that the login expired in another session, select **Sign in again**.
 
-- the workspace container is running;
-- the read-only mount source matches the current Sandpilot user's hashed Codex secret directory;
-- `${SANDPILOT_SECRETS_DIR}/users/<sha256(userId)>/codex/auth.json` exists;
-- `codex` is available inside the workspace container.
+## Codex with an API key
 
-If any check fails, the API returns a typed error such as `WORKSPACE_NOT_RUNNING`, `CODEX_CREDENTIAL_MOUNT_MISSING`, `CODEX_CREDENTIALS_NOT_FOUND`, or `CODEX_CLI_NOT_FOUND`. Token file contents are never read, logged, returned, or stored in `TerminalEvent`; only sanitized Codex session output is recorded for chat history replay.
+Sandpilot checks the key with OpenAI and adds it to the requests of Codex. The key does not
+enter the workspace.
 
 ## Health Checks
 
@@ -105,12 +111,10 @@ pnpm dev:safe
 ```
 
 6. Register or log in through the web app.
-7. Open `Providers`.
-8. Click `Connect` on Codex.
-9. If the host user is already logged in, Sandpilot should mark Codex
-   `connected` immediately.
-10. Otherwise, complete the external Codex device-auth flow.
-11. Verify the Codex card becomes `connected`.
+7. Open **Accounts** and select **Add account** for Codex.
+8. Choose the ChatGPT login. If the host user is already logged in, the account is
+   `Connected` at once. Otherwise complete the device login in the dialog.
+9. Start a Codex session in a workspace with that account.
 
 ## GitHub
 
@@ -135,12 +139,21 @@ then create a new workspace:
 pnpm workspace:image:build:agents
 ```
 
-There are two ways to sign in:
+There are two kinds of accounts:
 
-- Connect an Anthropic API key under **Providers**. Sandpilot checks the key with Anthropic
-  and adds it to the requests of Claude Code.
-- Start a session without connecting anything, and sign in inside Claude Code. The login
-  stays in that workspace, and Sandpilot does not read or copy it.
+- **Anthropic API key.** Sandpilot checks it with Anthropic and adds it to the requests of
+  Claude Code.
+- **Claude subscription.** Sandpilot stores only the name. You sign in inside Claude Code
+  the first time you use the account in a workspace, and the login stays in that workspace,
+  in `/home/agent/.claude-accounts/<accountId>`. Sandpilot does not read or copy it.
+  Removing the account does not delete these logins. To delete one, use `/logout` in Claude
+  Code first, or delete the workspace.
+
+Without an account, choose **Sign in inside this workspace**. That is the login in
+`/home/agent/.claude`, which earlier versions used.
+
+All accounts of a workspace share its conversations, but each subscription account has its
+own settings, such as the theme.
 
 Sandpilot refuses Claude subscription tokens (`sk-ant-oat...`). Anthropic does not allow
 other products to store them.
@@ -161,7 +174,7 @@ page](https://code.claude.com/docs/en/legal-and-compliance) first.
 
 OpenCode uses the same optional image. Choose a model provider (Anthropic, OpenAI, Google,
 OpenRouter or OpenCode Zen) and enter an API key for it. Sandpilot checks the key with the
-provider first.
+provider first. Add more accounts for other providers or keys.
 
 Sessions use only the provider you chose. They also ignore an `opencode.json` and plugins
 in the repository, because those could send your prompts to another server.

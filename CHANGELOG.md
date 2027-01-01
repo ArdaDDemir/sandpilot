@@ -1,5 +1,32 @@
 # Changelog
 
+## 0.1.0-alpha.9 - 2027-01-01
+
+### Upgrading
+
+- Back up the database, then run `pnpm install`, `pnpm db:migrate:deploy` and `pnpm build`.
+- The migration lets a user have several accounts for a provider. It keeps connected accounts
+  and deletes the rows of disconnected ones, which hold no credential.
+- To go back to alpha.8, see [Undo the accounts migration](docs/operations.md#undo-the-accounts-migration).
+- **Providers** is now called **Accounts**. Scripts that use the `/providers` API need the
+  new routes.
+
+### Added
+
+- Several accounts for Codex, Claude Code and OpenCode. Choose one when you start or resume a
+  session; the conversation is kept when you change it. See
+  [Accounts](docs/provider-auth.md).
+- Codex with an OpenAI API key, which stays outside the workspace.
+- Claude subscriptions as named accounts. You still sign in inside the workspace.
+- Ctrl+Enter or Cmd+Enter sends the prompt to the agent.
+
+### Changed
+
+- New look for the whole dashboard, in light and dark mode and on phones.
+- New workspaces no longer have the Codex login mounted. Only sessions that use a ChatGPT
+  login get a copy.
+- Workspaces created before you connected Codex can use it as well.
+
 ## 0.1.0-alpha.8 - 2027-01-01
 
 ### Upgrading

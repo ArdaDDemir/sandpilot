@@ -5,12 +5,12 @@ import WebSocket from "ws";
 import {
   agentNames,
   agentSessionNotRunningMessage,
-  type AgentCredential,
   type AgentProvider,
   type AgentSessionCard,
   type AgentSessionCreateRequest,
   type AgentSessionEventsResponse,
   type AgentSessionResponse,
+  type AgentSessionResumeRequest,
   type AgentSessionsResponse,
   type AgentSessionServerMessage,
   type CodexWorkspaceDiagnosticsResponse,
@@ -20,7 +20,7 @@ import {
 import { createAuthMiddleware } from "../auth/routes.js";
 import { getSessionCookie, verifySessionToken } from "../auth/session.js";
 import type { AuthUserStore } from "../auth/types.js";
-import { agentCredentialFor } from "../providers/agent-keys.js";
+import { accountKind, agentAccessFor, type AgentAccess } from "../providers/accounts.js";
 import type { ProviderAccountStore } from "../providers/types.js";
 import { runnerAuthHeaders, type RunnerClient } from "../runner/client.js";
 import type { WorkspaceRecord, WorkspaceStore } from "../workspaces/types.js";
@@ -53,6 +53,7 @@ const toAgentSessionCard = (
   session: AgentSessionRecord
 ): AgentSessionCard => ({
   id: session.id,
+  accountId: session.accountId,
   workspaceId: session.workspaceId,
   provider: session.provider,
   status: session.status,
@@ -80,6 +81,9 @@ const codexResumePattern =
 export const extractCodexProviderSessionId = (data: string) =>
   codexResumePattern.exec(data)?.[1] ?? null;
 
+const isAccountChoice = (value: unknown): value is string | null | undefined =>
+  value === undefined || value === null || typeof value === "string";
+
 const parseCreateBody = (
   body: unknown
 ): { ok: true; value: AgentSessionCreateRequest } | { ok: false; error: string } => {
@@ -99,58 +103,22 @@ const parseCreateBody = (
     };
   }
 
-  return {
-    ok: true,
-    value: {
-      provider
-    }
-  };
-};
+  const accountId = (body as { accountId?: unknown }).accountId;
 
-const hasConnectedCodexProvider = async (
-  providerStore: ProviderAccountStore,
-  userId: string
-) => {
-  const providers = await providerStore.listForUser(userId);
-
-  return providers.some(
-    (provider) =>
-      provider.provider === "CODEX" &&
-      provider.status === "CONNECTED" &&
-      provider.hasCredential
-  );
-};
-
-type AgentAccess =
-  | { credential: AgentCredential | null; ok: true }
-  | { error: string; ok: false };
-
-/** Claude Code may run without a stored key: its own sign-in works in the terminal. */
-const agentAccessFor = async (
-  options: AgentSessionRouteOptions,
-  userId: string,
-  provider: AgentProvider
-): Promise<AgentAccess> => {
-  const name = agentNames[provider];
-
-  if (provider === "CODEX") {
-    return (await hasConnectedCodexProvider(options.providerStore, userId))
-      ? { credential: null, ok: true }
-      : { error: `${name} provider is not connected`, ok: false };
-  }
-
-  const credential = await agentCredentialFor(options, userId, provider);
-
-  if (credential === "unreadable") {
+  if (!isAccountChoice(accountId)) {
     return {
-      error: `The stored ${name} key cannot be read because AUTH_SECRET changed. Disconnect ${name} in Providers, then connect it again.`,
-      ok: false
+      ok: false,
+      error: "accountId must be a string or null"
     };
   }
 
-  return credential || provider === "CLAUDE"
-    ? { credential, ok: true }
-    : { error: `${name} provider is not connected`, ok: false };
+  return {
+    ok: true,
+    value: {
+      accountId,
+      provider
+    }
+  };
 };
 
 const newProviderSessionId = (provider: AgentProvider) => {
@@ -168,9 +136,9 @@ const newProviderSessionId = (provider: AgentProvider) => {
 const startOnRunner = async (
   { runnerClient }: AgentSessionRouteOptions,
   input: {
+    access: Extract<AgentAccess, { ok: true }>;
     agentSessionId: string;
     containerId: string;
-    credential: AgentCredential | null;
     provider: AgentProvider;
     providerSessionId: string | null;
     userId: string;
@@ -178,11 +146,14 @@ const startOnRunner = async (
   }
 ): Promise<RpcResult<RunnerAgentSessionStartResponse>> => {
   const { agentSessionId, containerId, provider, providerSessionId, workspaceId } = input;
+  const { account, credential } = input.access;
 
   if (provider === "CODEX" && runnerClient.startCodexSession) {
     return runnerClient.startCodexSession({
+      accountId: account?.loginId ?? null,
       agentSessionId,
       containerId,
+      credential,
       ...(providerSessionId ? { resumeProviderSessionId: providerSessionId } : {}),
       userId: input.userId,
       workspaceId
@@ -193,7 +164,8 @@ const startOnRunner = async (
     return runnerClient.startAgentSession({
       agentSessionId,
       containerId,
-      credential: input.credential,
+      credential,
+      loginProfile: account && accountKind(account) === "LOGIN" ? account.id : null,
       provider,
       providerSessionId,
       workspaceId
@@ -370,7 +342,7 @@ export const registerAgentSessionRoutes = async (
         return undefined;
       }
 
-      const { provider } = parsed.value;
+      const { accountId, provider } = parsed.value;
       const agentName = agentNames[provider];
       const workspace = await options.workspaceStore.findForUser(
         userId,
@@ -400,7 +372,7 @@ export const registerAgentSessionRoutes = async (
         return undefined;
       }
 
-      const access = await agentAccessFor(options, userId, provider);
+      const access = await agentAccessFor(options, userId, provider, accountId);
 
       if (!access.ok) {
         reply.code(409).send({
@@ -422,15 +394,16 @@ export const registerAgentSessionRoutes = async (
       }
 
       const session = await options.agentSessionStore.create({
+        accountId: access.account?.id ?? null,
         provider,
         workspaceId: reconciledWorkspace.id
       });
 
       const providerSessionId = newProviderSessionId(provider);
       const runnerResponse = await startOnRunner(options, {
+        access,
         agentSessionId: session.id,
         containerId: workspace.containerId,
-        credential: access.credential,
         provider,
         providerSessionId,
         userId,
@@ -477,6 +450,16 @@ export const registerAgentSessionRoutes = async (
       const userId = currentUserId(request, reply);
 
       if (!userId) {
+        return undefined;
+      }
+
+      const accountId = (request.body as AgentSessionResumeRequest | null | undefined)
+        ?.accountId;
+
+      if (!isAccountChoice(accountId)) {
+        reply.code(400).send({
+          error: "accountId must be a string or null"
+        });
         return undefined;
       }
 
@@ -536,7 +519,15 @@ export const registerAgentSessionRoutes = async (
         return undefined;
       }
 
-      const access = await agentAccessFor(options, userId, session.provider);
+      const access = await agentAccessFor(
+        options,
+        userId,
+        session.provider,
+        // Claude Code may have signed in by itself, and then does so again.
+        accountId !== undefined
+          ? accountId
+          : (session.accountId ?? (session.provider === "CLAUDE" ? null : undefined))
+      );
 
       if (!access.ok) {
         reply.code(409).send({
@@ -558,9 +549,9 @@ export const registerAgentSessionRoutes = async (
       }
 
       const runnerResponse = await startOnRunner(options, {
+        access,
         agentSessionId: session.id,
         containerId: workspace.containerId,
-        credential: access.credential,
         provider: session.provider,
         providerSessionId: session.providerSessionId,
         userId,
@@ -581,6 +572,7 @@ export const registerAgentSessionRoutes = async (
         session.id,
         "RUNNING",
         {
+          accountId: access.account?.id ?? null,
           endedAt: null,
           processId: runnerResponse.processId,
           startedAt: new Date()
@@ -643,8 +635,7 @@ export const registerAgentSessionRoutes = async (
       }
 
       const diagnostics = await options.runnerClient.getCodexWorkspaceDiagnostics({
-        containerId: workspace.containerId,
-        userId
+        containerId: workspace.containerId
       });
 
       if ("error" in diagnostics) {
@@ -654,7 +645,19 @@ export const registerAgentSessionRoutes = async (
         return undefined;
       }
 
-      return diagnostics;
+      const access = await agentAccessFor(options, userId, "CODEX", undefined);
+
+      return {
+        checks: [
+          ...diagnostics.checks,
+          {
+            id: "codex-account",
+            label: "Codex account",
+            message: access.ok ? "An account is connected." : access.error,
+            status: access.ok ? "OK" : "ERROR"
+          }
+        ]
+      };
     }
   );
 

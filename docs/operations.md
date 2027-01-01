@@ -118,9 +118,35 @@ Check disk usage with `docker system df`. Avoid `docker system prune` on a Sandp
 host: it removes every stopped container, including stopped workspaces, and has no
 dry run.
 
-Provider secret cleanup should normally happen through provider disconnect
-actions. Manual deletion of `SANDPILOT_SECRETS_DIR` signs users out of provider
+To delete a login or a key, remove the account under **Accounts**. Manual deletion of `SANDPILOT_SECRETS_DIR` signs users out of provider
 CLIs and can break active or resumable agent sessions.
+
+## Undo The Accounts Migration
+
+Version alpha.8 allows one account for each provider and does not run with the database of a
+later version. The best way back is the backup from before the update. Without one, stop
+Sandpilot, back up the database, and run the SQL below. It keeps the oldest account of each
+provider and **deletes the others with their keys**. Remove accounts that you do not need in
+the dashboard first, and keep an API key for Claude Code, because alpha.8 does not know
+subscription accounts or Codex API keys.
+
+Afterwards connect Codex again in alpha.8. Workspaces that the later version created cannot
+run Codex there, because alpha.8 mounts the login when it creates a workspace.
+
+```sql
+BEGIN;
+-- Only one account per user and provider fits the old schema. Keep the oldest.
+DELETE FROM "ProviderAccount" a USING "ProviderAccount" b
+  WHERE a."userId" = b."userId" AND a."provider" = b."provider"
+    AND (a."createdAt", a."id") > (b."createdAt", b."id");
+ALTER TABLE "AgentSession" DROP COLUMN "providerAccountId";
+ALTER TABLE "ProviderAccount" DROP COLUMN "label";
+CREATE UNIQUE INDEX "ProviderAccount_userId_provider_key" ON "ProviderAccount"("userId", "provider");
+DELETE FROM "_prisma_migrations" WHERE migration_name = '20270102120000_allow_several_provider_accounts';
+COMMIT;
+```
+
+Then check out alpha.8, run `pnpm install` and `pnpm build`, and start it.
 
 ## Deployment Guardrails
 
@@ -138,7 +164,7 @@ For alpha deployments beyond a local laptop:
 - Set `CORS_ORIGIN` to the exact web origin.
 - Set `COOKIE_DOMAIN` when the dashboard and the API use different hostnames.
 - Use a long random `AUTH_SECRET`. Changing it later logs everyone out and makes
-  stored GitHub tokens and API keys unreadable, so reconnect those providers afterwards.
+  stored GitHub tokens and API keys unreadable, so enter them again afterwards.
   Browsers with notifications have to open the Agent tab once.
 - Set `SANDPILOT_WORKSPACE_MEMORY_MB` and `SANDPILOT_WORKSPACE_CPUS` to stop one
   workspace from using the whole host. They apply to workspaces created later.

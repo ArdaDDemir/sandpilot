@@ -20,6 +20,6 @@ export default function manifest(): MetadataRoute.Manifest {
     scope: "/",
     short_name: "Sandpilot",
     start_url: "/workspaces",
-    theme_color: "#1a2536"
+    theme_color: "#14294a"
   };
 }

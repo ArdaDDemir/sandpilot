@@ -8,6 +8,7 @@ import type {
   CodexAuthStartRequest,
   CodexAuthStartResponse,
   CodexAuthStatusResponse,
+  CodexLogin,
   RpcResult
 } from "@sandpilot/shared";
 import { createSecretPathResolver } from "../secrets/secret-paths.js";
@@ -40,7 +41,6 @@ type CodexAuthJob = {
   status: CodexAuthStatusResponse["status"];
   subscribers: Set<(event: CodexAuthEvent) => void>;
   timeout: NodeJS.Timeout;
-  userId: string;
 };
 
 type CodexAuthManagerOptions = {
@@ -51,6 +51,8 @@ type CodexAuthManagerOptions = {
   spawnProcess?: SpawnProcess;
   timeoutMs?: number;
 };
+
+const jobKeyFor = ({ accountId, userId }: CodexLogin) => JSON.stringify([userId, accountId]);
 
 const codexNotFoundError = {
   code: "CODEX_CLI_NOT_FOUND" as const,
@@ -145,6 +147,8 @@ export class CodexAuthManager {
   private readonly codexCliAvailable: () => Promise<boolean>;
   private readonly localCodexHome: string;
   private readonly jobs = new Map<string, CodexAuthJob>();
+  // Starting takes a while, and two sign-ins must not write to one directory.
+  private readonly starting = new Map<string, { cancelled: boolean }>();
   private readonly pathResolver: ReturnType<typeof createSecretPathResolver>;
   private readonly resolveCodexCommand: () => Promise<ResolvedCodexCommand>;
   private readonly spawnProcess: SpawnProcess;
@@ -186,15 +190,32 @@ export class CodexAuthManager {
   async start(
     request: CodexAuthStartRequest
   ): Promise<RpcResult<CodexAuthStartResponse>> {
-    const existingJob = this.jobs.get(request.userId);
+    const jobKey = jobKeyFor(request);
 
-    if (existingJob && existingJob.status === "PENDING") {
+    if (this.starting.has(jobKey) || this.jobs.get(jobKey)?.status === "PENDING") {
       return {
         status: "PENDING",
         message: "Codex auth is already running"
       };
     }
 
+    const attempt = { cancelled: false };
+    this.starting.set(jobKey, attempt);
+
+    try {
+      return await this.startJob(request, jobKey, attempt);
+    } finally {
+      if (this.starting.get(jobKey) === attempt) {
+        this.starting.delete(jobKey);
+      }
+    }
+  }
+
+  private async startJob(
+    request: CodexAuthStartRequest,
+    jobKey: string,
+    attempt: { cancelled: boolean }
+  ): Promise<RpcResult<CodexAuthStartResponse>> {
     let codexCommand: ResolvedCodexCommand;
 
     try {
@@ -217,10 +238,22 @@ export class CodexAuthManager {
       };
     }
 
-    const codexHome = this.codexHomeForUser(request.userId);
+    const codexHome = this.codexHomeFor(request);
     await mkdir(codexHome, { recursive: true });
+    const imported =
+      request.importLocal && (await this.importExistingLocalAuth(codexHome));
 
-    if (await this.importExistingLocalAuth(codexHome)) {
+    if (attempt.cancelled) {
+      await rm(codexHome, { force: true, recursive: true });
+      return {
+        error: {
+          code: "CODEX_CREDENTIALS_NOT_FOUND",
+          message: "The account was removed while the sign-in started."
+        }
+      };
+    }
+
+    if (imported) {
       return {
         status: "CONNECTED",
         message: "Imported existing local Codex login"
@@ -246,13 +279,12 @@ export class CodexAuthManager {
       status: "PENDING",
       subscribers: new Set(),
       timeout: setTimeout(() => {
-        this.finish(request.userId, "TIMEOUT", "Codex auth timed out");
+        this.finish(job, "TIMEOUT", "Codex auth timed out");
         child.kill();
-      }, this.timeoutMs),
-      userId: request.userId
+      }, this.timeoutMs)
     };
 
-    this.jobs.set(request.userId, job);
+    this.jobs.set(jobKey, job);
     this.emit(job, {
       type: "status",
       status: "CONNECTING",
@@ -267,20 +299,20 @@ export class CodexAuthManager {
       this.handleOutput(job, "stderr", data);
     });
     child.on("error", (error) => {
-      this.finish(request.userId, "ERROR", error.message);
+      this.finish(job, "ERROR", error.message);
     });
     child.on("exit", async (code, signal) => {
       if (job.status !== "PENDING") {
         return;
       }
 
-      if (code === 0 && (await this.authFileExists(request.userId))) {
-        this.finish(request.userId, "CONNECTED", "Codex auth completed");
+      if (code === 0 && (await this.authFileExists(request))) {
+        this.finish(job, "CONNECTED", "Codex auth completed");
         return;
       }
 
       this.finish(
-        request.userId,
+        job,
         "ERROR",
         job.lastOutputLine ??
           (signal
@@ -295,8 +327,8 @@ export class CodexAuthManager {
     };
   }
 
-  async status(userId: string): Promise<CodexAuthStatusResponse> {
-    const job = this.jobs.get(userId);
+  async status(login: CodexLogin): Promise<CodexAuthStatusResponse> {
+    const job = this.jobs.get(jobKeyFor(login));
 
     if (job) {
       return {
@@ -305,7 +337,7 @@ export class CodexAuthManager {
       };
     }
 
-    if (await this.authFileExists(userId)) {
+    if (await this.authFileExists(login)) {
       return {
         status: "CONNECTED",
         message: "Codex auth file exists"
@@ -318,15 +350,21 @@ export class CodexAuthManager {
     };
   }
 
-  async disconnect(userId: string): Promise<CodexAuthDisconnectResponse> {
-    const job = this.jobs.get(userId);
+  async disconnect(login: CodexLogin): Promise<CodexAuthDisconnectResponse> {
+    const job = this.jobs.get(jobKeyFor(login));
+    const attempt = this.starting.get(jobKeyFor(login));
+
+    if (attempt) {
+      attempt.cancelled = true;
+    }
 
     if (job && job.status === "PENDING") {
-      this.finish(userId, "CANCELLED", "Codex auth was cancelled");
+      this.finish(job, "CANCELLED", "Codex auth was cancelled");
       job.child.kill();
     }
 
-    await rm(this.codexHomeForUser(userId), {
+    this.jobs.delete(jobKeyFor(login));
+    await rm(this.codexHomeFor(login), {
       force: true,
       recursive: true
     });
@@ -338,10 +376,10 @@ export class CodexAuthManager {
   }
 
   subscribe(
-    userId: string,
+    login: CodexLogin,
     subscriber: (event: CodexAuthEvent) => void
   ): () => void {
-    const job = this.jobs.get(userId);
+    const job = this.jobs.get(jobKeyFor(login));
 
     if (!job) {
       subscriber({
@@ -386,13 +424,12 @@ export class CodexAuthManager {
   }
 
   private finish(
-    userId: string,
+    job: CodexAuthJob,
     status: "CONNECTED" | "ERROR" | "TIMEOUT" | "CANCELLED",
     message: string
   ) {
-    const job = this.jobs.get(userId);
-
-    if (!job) {
+    // A process that was stopped still reports its exit.
+    if (job.status !== "PENDING") {
       return;
     }
 
@@ -414,13 +451,13 @@ export class CodexAuthManager {
     }
   }
 
-  private codexHomeForUser(userId: string) {
-    return this.pathResolver.providerDir(userId, "codex");
+  private codexHomeFor({ accountId, userId }: CodexLogin) {
+    return this.pathResolver.codexDir(userId, accountId);
   }
 
-  private async authFileExists(userId: string) {
+  private async authFileExists(login: CodexLogin) {
     try {
-      await access(path.join(this.codexHomeForUser(userId), "auth.json"));
+      await access(path.join(this.codexHomeFor(login), "auth.json"));
       return true;
     } catch {
       return false;

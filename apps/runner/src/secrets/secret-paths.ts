@@ -26,6 +26,18 @@ export const createSecretPathResolver = ({ secretsRoot }: SecretPathResolverOpti
 
   return {
     root,
+    /** Without an account, this is the directory from before there could be several. */
+    codexDir(userId: string, accountId: string | null) {
+      return accountId === null
+        ? this.providerDir(userId, "codex")
+        : path.resolve(
+            root,
+            "users",
+            hashPathSegment(userId),
+            "codex-accounts",
+            hashPathSegment(accountId)
+          );
+    },
     providerDir(userId: string, provider: string) {
       const normalizedProvider = provider.toLowerCase();
 

@@ -298,27 +298,39 @@ test("authenticated users can create and list their own workspaces", async () =>
 test("workspace creation passes connected GitHub credentials for GitHub HTTPS clones", async () => {
   const memory = createMemoryStores();
   let runnerPayload: unknown = null;
+  const unused = async (): Promise<never> => {
+    throw new Error("not used");
+  };
   const credentialProviderStore: ProviderAccountStore = {
     async listForUser() {
-      return [];
+      return [
+        {
+          authMode: "API_KEY",
+          createdAt: new Date(),
+          displayName: "sandpilot-user",
+          hasCredential: true,
+          id: "account_1",
+          label: null,
+          lastVerifiedAt: null,
+          loginId: "account_1",
+          provider: "GITHUB",
+          status: "CONNECTED",
+          updatedAt: new Date(),
+          userId: "user_1"
+        }
+      ];
     },
-    async startConnect() {
-      throw new Error("not used");
-    },
-    async disconnect() {
-      throw new Error("not used");
-    },
-    async getCredential(userId, provider) {
+    async getCredential(userId, accountId) {
       assert.equal(userId, "user_1");
-      assert.equal(provider, "GITHUB");
+      assert.equal(accountId, "account_1");
       return {
         encryptedBlob: encryptProviderCredential("github_pat_test", config.authSecret),
         storageMode: "DB_ENCRYPTED"
       };
     },
-    async updateStatus() {
-      throw new Error("not used");
-    }
+    create: unused,
+    remove: unused,
+    update: unused
   };
   const capturingRunnerClient: RunnerClient = {
     ...runnerClient,

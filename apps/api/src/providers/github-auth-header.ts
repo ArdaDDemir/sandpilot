@@ -10,7 +10,12 @@ export const githubTokenFor = async (
   options: GitHubCredentialOptions,
   userId: string
 ) => {
-  const credential = await options.providerStore?.getCredential?.(userId, "GITHUB");
+  const accounts = (await options.providerStore?.listForUser(userId)) ?? [];
+  const account = accounts.find(
+    ({ provider, status }) => provider === "GITHUB" && status === "CONNECTED"
+  );
+  const credential =
+    account && (await options.providerStore?.getCredential(userId, account.id));
 
   if (!credential || credential.storageMode !== "DB_ENCRYPTED") {
     return null;

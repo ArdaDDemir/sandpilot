@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import type { Terminal } from "@xterm/xterm";
 import {
@@ -12,11 +13,21 @@ import {
   type AgentSessionsResponse,
   type AgentSessionServerMessage,
   type CodexWorkspaceDiagnosticsResponse,
-  type DiagnosticCheck
+  type DiagnosticCheck,
+  type ProviderCard,
+  type ProvidersResponse
 } from "@sandpilot/shared";
-import { apiSocketUrl, apiUrl } from "../../api";
+import { apiSocketUrl, apiUrl, errorMessageFrom } from "../../api";
+import { CallSign, Icon } from "../../icons";
 import { NotificationControl } from "../../notification-control";
 import { terminalOptions } from "../../terminal-theme";
+import {
+  accountLabelOf,
+  accountOptions,
+  firstReadyAgent,
+  selectedAccount,
+  workspaceSignIn
+} from "./account-choice";
 import { promptInputFor, terminalKeys } from "./agent-input";
 
 type AgentPanelProps = {
@@ -26,6 +37,9 @@ type AgentPanelProps = {
 };
 
 const agentProviders: AgentProvider[] = ["CODEX", "CLAUDE", "OPENCODE"];
+/** Not an account id, and not the empty value of the sign-in inside a workspace. */
+const unchosen = "unchosen";
+const noProviders: ProviderCard[] = [];
 
 const agentStreamUrlFor = (workspaceId: string, sessionId: string) =>
   apiSocketUrl(
@@ -60,7 +74,13 @@ export function AgentPanel({ onPromptChange, prompt, workspaceId }: AgentPanelPr
   const fitTerminalRef = useRef<() => void>(() => undefined);
   const socketRef = useRef<WebSocket | null>(null);
   const terminalRef = useRef<Terminal | null>(null);
-  const [agent, setAgent] = useState<AgentProvider>("CODEX");
+  // Null until someone chooses, or opens a session.
+  const [chosenAgent, setChosenAgent] = useState<AgentProvider | null>(null);
+  const [wantedAccount, setWantedAccount] = useState<string | null>(null);
+  // Null until they are loaded. Nothing starts before, as the account is not known.
+  const [loadedProviders, setProviders] = useState<ProviderCard[] | null>(null);
+  const providers = loadedProviders ?? noProviders;
+  const [accountsFailed, setAccountsFailed] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
   const [diagnostics, setDiagnostics] = useState<DiagnosticCheck[]>([]);
@@ -68,6 +88,10 @@ export function AgentPanel({ onPromptChange, prompt, workspaceId }: AgentPanelPr
   const [session, setSession] = useState<AgentSessionCard | null>(null);
   const [socketReady, setSocketReady] = useState(false);
   const [status, setStatus] = useState("No session selected");
+
+  const agent = chosenAgent ?? firstReadyAgent(agentProviders, providers);
+  const options = accountOptions(providers, agent);
+  const account = selectedAccount(providers, agent, wantedAccount);
 
   const loadSessionEvents = async (nextSession: AgentSessionCard) => {
     terminalRef.current?.clear();
@@ -186,7 +210,10 @@ export function AgentPanel({ onPromptChange, prompt, workspaceId }: AgentPanelPr
   const selectSession = async (nextSession: AgentSessionCard) => {
     setError(null);
     setSession(nextSession);
-    setAgent(nextSession.provider);
+    setChosenAgent(nextSession.provider);
+    setWantedAccount(
+      nextSession.accountId ?? (nextSession.provider === "CLAUDE" ? workspaceSignIn : null)
+    );
     setStatus(nextSession.status.toLowerCase());
     socketRef.current?.close();
     setSocketReady(false);
@@ -339,12 +366,27 @@ export function AgentPanel({ onPromptChange, prompt, workspaceId }: AgentPanelPr
       }
     };
 
+    const loadAccounts = async () => {
+      try {
+        const response = await fetch(`${apiUrl}/providers`, { credentials: "include" });
+
+        if (!response.ok) {
+          throw new Error(`Status ${response.status}`);
+        }
+
+        setProviders(((await response.json()) as ProvidersResponse).providers);
+      } catch {
+        setAccountsFailed(true);
+      }
+    };
+
     let terminalCleanup: (() => void) | undefined;
     void startTerminal().then((cleanup) => {
       terminalCleanup = cleanup;
       void refreshSessions();
     });
     void loadDiagnostics();
+    void loadAccounts();
 
     return () => {
       disposed = true;
@@ -364,82 +406,85 @@ export function AgentPanel({ onPromptChange, prompt, workspaceId }: AgentPanelPr
     setSession(nextSession);
   };
 
-  const startAgent = async () => {
-    setError(null);
-    setPending(true);
-    terminalRef.current?.clear();
-
-    try {
-      const response = await fetch(`${apiUrl}/workspaces/${workspaceId}/agent-sessions`, {
-        body: JSON.stringify({
-          provider: agent
-        }),
-        credentials: "include",
-        headers: {
-          "Content-Type": "application/json"
-        },
-        method: "POST"
-      });
-      const body = (await response.json()) as
-        | AgentSessionResponse
-        | { error?: string | { message?: string } };
-
-      if (!response.ok) {
-        const errorBody = body as { error?: string | { message?: string } };
-        const message =
-          typeof errorBody.error === "string"
-            ? errorBody.error
-            : errorBody.error?.message ?? `Failed to start ${agentNames[agent]} session`;
-        setError(message);
-        setStatus("Setup required");
-        return;
-      }
-
-      const nextSession = (body as AgentSessionResponse).agentSession;
-      upsertSession(nextSession);
-      setStatus(nextSession.status.toLowerCase());
-      connectStream(nextSession);
-    } finally {
-      setPending(false);
-    }
-  };
-
-  const resumeAgent = async () => {
-    if (!session) {
-      return;
-    }
-
+  /** Posts to the sessions of this workspace. Shows the error and returns null on failure. */
+  const postSession = async (path: string, fallback: string, body?: object) => {
     setError(null);
     setPending(true);
 
     try {
       const response = await fetch(
-        `${apiUrl}/workspaces/${workspaceId}/agent-sessions/${session.id}/resume`,
+        `${apiUrl}/workspaces/${workspaceId}/agent-sessions${path}`,
         {
+          body: body ? JSON.stringify(body) : undefined,
           credentials: "include",
+          headers: body ? { "Content-Type": "application/json" } : undefined,
           method: "POST"
         }
       );
-      const body = (await response.json()) as
-        | AgentSessionResponse
-        | { error?: string | { message?: string } };
+      const payload: unknown = await response.json().catch(() => null);
 
       if (!response.ok) {
-        const errorBody = body as { error?: string | { message?: string } };
-        const message =
-          typeof errorBody.error === "string"
-            ? errorBody.error
-            : errorBody.error?.message ?? `Failed to resume ${agentNames[session.provider]} session`;
-        setError(message);
-        return;
+        setError(errorMessageFrom(payload, fallback));
+        return null;
       }
 
-      const nextSession = (body as AgentSessionResponse).agentSession;
-      upsertSession(nextSession);
-      setStatus(nextSession.status.toLowerCase());
-      connectStream(nextSession);
+      const { agentSession } = payload as AgentSessionResponse;
+      upsertSession(agentSession);
+      setStatus(agentSession.status.toLowerCase());
+      return agentSession;
+    } catch {
+      setError(`${fallback}. The API did not respond.`);
+      return null;
     } finally {
       setPending(false);
+    }
+  };
+
+  // Without an account to send, the API explains what is missing.
+  const accountChoice = account === null ? {} : { accountId: account || null };
+
+  const accountMissing = () => {
+    if (account !== null || options.length === 0) {
+      return false;
+    }
+
+    setError(
+      "Choose an account first. One that is not connected needs a new sign-in or key under Accounts."
+    );
+    return true;
+  };
+
+  const startAgent = async () => {
+    if (accountMissing()) {
+      return;
+    }
+
+    terminalRef.current?.clear();
+    const started = await postSession("", `Failed to start ${agentNames[agent]}`, {
+      ...accountChoice,
+      provider: agent
+    });
+
+    if (started) {
+      connectStream(started);
+    } else {
+      setStatus("Setup required");
+    }
+  };
+
+  const resumeAgent = async () => {
+    if (!session || accountMissing()) {
+      return;
+    }
+
+    const resumed = await postSession(
+      `/${session.id}/resume`,
+      `Failed to resume ${agentNames[session.provider]}`,
+      accountChoice
+    );
+
+    if (resumed) {
+      connectStream(resumed);
     }
   };
 
@@ -448,31 +493,11 @@ export function AgentPanel({ onPromptChange, prompt, workspaceId }: AgentPanelPr
       return;
     }
 
-    setPending(true);
-    setError(null);
+    const stopped = await postSession(`/${session.id}/stop`, "Failed to stop the session");
 
-    try {
-      const response = await fetch(
-        `${apiUrl}/workspaces/${workspaceId}/agent-sessions/${session.id}/stop`,
-        {
-          credentials: "include",
-          method: "POST"
-        }
-      );
-      const body = (await response.json()) as AgentSessionResponse | { error?: string };
-
-      if (!response.ok) {
-        setError("error" in body && body.error ? body.error : "Failed to stop session");
-        return;
-      }
-
+    if (stopped) {
       socketRef.current?.close();
-      const nextSession = (body as AgentSessionResponse).agentSession;
-      upsertSession(nextSession);
-      setStatus(nextSession.status.toLowerCase());
-      terminalRef.current?.writeln(`\r\n${agentNames[nextSession.provider]} session stopped.`);
-    } finally {
-      setPending(false);
+      terminalRef.current?.writeln(`\r\n${agentNames[stopped.provider]} session stopped.`);
     }
   };
 
@@ -505,7 +530,9 @@ export function AgentPanel({ onPromptChange, prompt, workspaceId }: AgentPanelPr
   };
 
   const canResume =
-    session?.status === "STOPPED" && Boolean(session.providerSessionId);
+    session?.status === "STOPPED" &&
+    session.provider === agent &&
+    Boolean(session.providerSessionId);
 
   const isActive = session?.status === "RUNNING" || session?.status === "STARTING";
   const activeName = agentNames[isActive && session ? session.provider : agent];
@@ -517,11 +544,7 @@ export function AgentPanel({ onPromptChange, prompt, workspaceId }: AgentPanelPr
     <section className="terminal-panel" aria-label="Agent session">
       <div className="agent-session-layout">
         <aside className="agent-session-sidebar" aria-label="Session history">
-          <div className="agent-sidebar-header">
-            <div>
-              <h2>Sessions</h2>
-            </div>
-          </div>
+          <h2>Sessions</h2>
 
           <div className="agent-session-list">
             {sessions.length > 0 ? (
@@ -534,9 +557,14 @@ export function AgentPanel({ onPromptChange, prompt, workspaceId }: AgentPanelPr
                   onClick={() => void selectSession(item)}
                   type="button"
                 >
-                  <strong>{formatSessionTime(item)}</strong>
+                  <CallSign provider={item.provider} />
                   <span>
-                    {agentNames[item.provider]}, {statusLabelFor(item).toLowerCase()}
+                    <strong>{formatSessionTime(item)}</strong>
+                    <small>
+                      {accountLabelOf(providers, item.provider, item.accountId) ??
+                        agentNames[item.provider]}
+                      , {statusLabelFor(item).toLowerCase()}
+                    </small>
                   </span>
                 </button>
               ))
@@ -549,16 +577,22 @@ export function AgentPanel({ onPromptChange, prompt, workspaceId }: AgentPanelPr
         </aside>
 
         <div className="agent-session-main">
-          <div className="terminal-toolbar">
-            <div>
-              <h2>{activeName}</h2>
-              <p role="status">{status}</p>
+          <div className="agent-bar">
+            <div className="agent-bar-title">
+              <CallSign provider={isActive && session ? session.provider : agent} />
+              <div>
+                <h2>{activeName}</h2>
+                <p role="status">{status}</p>
+              </div>
             </div>
-            <div className="provider-actions">
+            <div className="agent-bar-controls">
               <select
-                aria-label="Agent for new sessions"
+                aria-label="Agent"
                 disabled={pending || isActive}
-                onChange={(event) => setAgent(event.target.value as AgentProvider)}
+                onChange={(event) => {
+                  setChosenAgent(event.target.value as AgentProvider);
+                  setWantedAccount(null);
+                }}
                 value={agent}
               >
                 {agentProviders.map((item) => (
@@ -567,12 +601,33 @@ export function AgentPanel({ onPromptChange, prompt, workspaceId }: AgentPanelPr
                   </option>
                 ))}
               </select>
-              <button disabled={pending || isActive} onClick={startAgent} type="button">
+              {options.length > 0 ? (
+                <select
+                  aria-label="Account"
+                  disabled={pending || isActive}
+                  onChange={(event) => setWantedAccount(event.target.value)}
+                  value={account ?? unchosen}
+                >
+                  {account === null ? (
+                    <option disabled value={unchosen}>
+                      Choose an account
+                    </option>
+                  ) : null}
+                  {options.map((item) => (
+                    <option disabled={item.disabled} key={item.value} value={item.value}>
+                      {item.label}
+                    </option>
+                  ))}
+                </select>
+              ) : (
+                <Link href="/settings/providers">Add an account</Link>
+              )}
+              <button disabled={pending || isActive || !loadedProviders} onClick={startAgent} type="button">
                 Start session
               </button>
               <button
                 className="secondary-button"
-                disabled={pending || !canResume}
+                disabled={pending || !canResume || !loadedProviders}
                 onClick={resumeAgent}
                 type="button"
               >
@@ -590,6 +645,11 @@ export function AgentPanel({ onPromptChange, prompt, workspaceId }: AgentPanelPr
           </div>
 
           {error ? <p className="form-error" role="alert">{error}</p> : null}
+          {accountsFailed ? (
+            <p className="form-error" role="alert">
+              Your accounts could not be loaded. Reload the page to start a session.
+            </p>
+          ) : null}
 
           {problems.length > 0 ? (
             <div className="agent-diagnostics" aria-label="Codex setup diagnostics">
@@ -603,7 +663,18 @@ export function AgentPanel({ onPromptChange, prompt, workspaceId }: AgentPanelPr
             </div>
           ) : null}
 
-          <div className="terminal-surface" ref={containerRef} />
+          <div className="terminal-frame">
+            <div className="terminal-surface" ref={containerRef} />
+            {session ? null : (
+              <div className="terminal-hint">
+                <h3>No session yet</h3>
+                <p>
+                  Choose an agent and an account above, then start a session. It keeps running
+                  when you close this page.
+                </p>
+              </div>
+            )}
+          </div>
 
           <div aria-label="Terminal keys" className="terminal-keys" role="group">
             {terminalKeys.map((key) => (
@@ -620,21 +691,35 @@ export function AgentPanel({ onPromptChange, prompt, workspaceId }: AgentPanelPr
             ))}
           </div>
 
-          <div className="agent-input-row">
+          <div className="composer">
             <textarea
               aria-label={`${activeName} prompt`}
               onChange={(event) => onPromptChange(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) {
+                  event.preventDefault();
+                  sendPrompt();
+                }
+              }}
               placeholder={`Describe a task for ${activeName}`}
               rows={Math.min(10, Math.max(2, prompt.split("\n").length))}
               value={prompt}
             />
-            <button
-              disabled={!prompt.trim() || !socketReady}
-              onClick={sendPrompt}
-              type="button"
-            >
-              Send
-            </button>
+            <div>
+              <p>
+                {socketReady
+                  ? "Ctrl or Cmd with Enter sends it."
+                  : "Start or resume a session to send it."}
+              </p>
+              <button
+                disabled={!prompt.trim() || !socketReady}
+                onClick={sendPrompt}
+                type="button"
+              >
+                <Icon name="send" />
+                Send
+              </button>
+            </div>
           </div>
         </div>
       </div>

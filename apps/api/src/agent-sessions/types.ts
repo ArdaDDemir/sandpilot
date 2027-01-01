@@ -3,6 +3,8 @@ import type { NoticeSubject } from "../notifications/types.js";
 
 export type AgentSessionRecord = {
   id: string;
+  /** Null without an account, and when it was removed. */
+  accountId: string | null;
   workspaceId: string;
   provider: AgentProvider;
   status: AgentSessionStatus;
@@ -24,6 +26,7 @@ export type AgentSessionEventRecord = {
 
 export type AgentSessionStore = {
   create(input: {
+    accountId: string | null;
     workspaceId: string;
     provider: AgentProvider;
   }): Promise<AgentSessionRecord>;
@@ -55,6 +58,7 @@ export type AgentSessionStore = {
     agentSessionId: string,
     status: AgentSessionStatus,
     data?: {
+      accountId?: string | null;
       endedAt?: Date | null;
       processId?: string | null;
       providerSessionId?: string | null;

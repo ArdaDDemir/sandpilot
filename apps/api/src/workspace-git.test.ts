@@ -13,8 +13,28 @@ import {
   openPullRequest,
   type OpenPullRequestInput
 } from "./providers/github-pull-request.js";
+import type { ProviderAccountRecord } from "./providers/types.js";
 import type { RunnerClient } from "./runner/client.js";
 import type { WorkspaceRecord, WorkspaceStore } from "./workspaces/types.js";
+
+const unused = async (): Promise<never> => {
+  throw new Error("not used");
+};
+
+const githubAccount: ProviderAccountRecord = {
+  authMode: "API_KEY",
+  createdAt: new Date(),
+  displayName: "sandpilot-user",
+  hasCredential: true,
+  id: "account_1",
+  label: null,
+  lastVerifiedAt: null,
+  loginId: "account_1",
+  provider: "GITHUB",
+  status: "CONNECTED",
+  updatedAt: new Date(),
+  userId: "user_1"
+};
 
 const config = {
   apiPort: 4000,
@@ -327,26 +347,20 @@ test("workspace git push forwards the connected GitHub credential", async () => 
     auditEventStore: memory.auditEventStore,
     config,
     providerStore: {
-      async disconnect() {
-        throw new Error("not used");
-      },
-      async getCredential(userId, provider) {
+      create: unused,
+      async getCredential(userId, accountId) {
         assert.equal(userId, "user_1");
-        assert.equal(provider, "GITHUB");
+        assert.equal(accountId, githubAccount.id);
         return {
           encryptedBlob: encryptProviderCredential("test-token", config.authSecret),
           storageMode: "DB_ENCRYPTED"
         };
       },
       async listForUser() {
-        return [];
+        return [githubAccount];
       },
-      async startConnect() {
-        throw new Error("not used");
-      },
-      async updateStatus() {
-        throw new Error("not used");
-      }
+      remove: unused,
+      update: unused
     },
     runnerClient: {
       ...runnerClient,
@@ -557,9 +571,6 @@ const openPullRequestServer = async ({
   const memory = createMemory();
   const opened: OpenPullRequestInput[] = [];
   const pushed: unknown[] = [];
-  const unused = async (): Promise<never> => {
-    throw new Error("not used");
-  };
   const server = await createApiServer({
     auditEventStore: memory.auditEventStore,
     config,
@@ -573,7 +584,7 @@ const openPullRequestServer = async ({
       };
     },
     providerStore: {
-      disconnect: unused,
+      create: unused,
       async getCredential() {
         return token
           ? {
@@ -582,9 +593,11 @@ const openPullRequestServer = async ({
             }
           : null;
       },
-      listForUser: unused,
-      startConnect: unused,
-      updateStatus: unused
+      async listForUser() {
+        return [githubAccount];
+      },
+      remove: unused,
+      update: unused
     },
     runnerClient: {
       ...runnerClient,

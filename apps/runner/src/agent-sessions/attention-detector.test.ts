@@ -79,9 +79,6 @@ test("the session manager reports attention and unexpected ends, not its own sto
       async commandExists() {
         return true;
       },
-      async getCodexCredentialMount() {
-        return null;
-      },
       async isContainerRunning() {
         return true;
       },

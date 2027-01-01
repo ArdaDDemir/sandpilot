@@ -68,11 +68,10 @@ The runner creates one Docker volume and one container per workspace:
 - Container name: `sandpilot_ws_<workspaceId>`
 - Volume name: `sandpilot_vol_<workspaceId>`
 - Volume mount: `/workspace`
-- Codex credential mount: `/home/agent/.sandpilot/provider-auth/codex`
 
 Workspace IDs are validated before they are used in Docker names. The runner talks to Docker on the host; the workspace container itself does not receive the host Docker socket.
 
-Codex credentials are mounted read-only from the runner host. The runner creates the user-scoped host directory before creating the container. When a Codex session starts, the runner verifies that the workspace is running, the mount source matches the current user's hashed secret directory, `auth.json` exists on the host, and `codex` is available inside the container. It then copies the mounted auth files into a writable per-session `CODEX_HOME` under `/home/agent/.sandpilot/codex-home`. Existing containers cannot receive new Docker bind mounts dynamically, so containers created before this mount existed should be recreated before starting Codex sessions.
+No login is mounted. See [Accounts and provider auth](provider-auth.md) for how sessions get theirs.
 
 The API owns database state and user scoping. The runner owns Docker operations. Creating a workspace starts the container immediately, while start, stop, and inspect operate on the stored container ID.
 
@@ -232,24 +231,22 @@ contents in audit events. The Activity tab also renders only a small allowlist
 of metadata fields such as path, size, port, provider, branch, remote, and
 counts.
 
-## Codex Agent Sessions
+## Agent Sessions
 
-The workspace detail page has an Agent tab. Starting a Codex session calls the API, which verifies:
+The Agent tab starts Codex, Claude Code or OpenCode with the account that you choose there. The API verifies that:
 
 - the browser session is authenticated;
-- the workspace belongs to the current user;
-- the user's Codex provider is connected;
-- there is no other active Codex session for the workspace.
+- the workspace and the account belong to the current user;
+- the account is connected;
+- there is no other active session of that agent in the workspace.
 
-The API creates an `AgentSession` row, then asks the runner to start `codex` inside the workspace container. The runner checks that the container has the Codex credential mount and that `codex` exists inside the container. If either check fails, it returns a typed error without exposing credential contents.
+The API creates an `AgentSession` row, which remembers the account, then asks the runner to start the agent as `agent` in `/workspace`. If the agent is not in the workspace image or a login is missing, the API returns a typed error without credential contents.
 
-The Codex process runs as `agent`, in `/workspace`, with:
+Codex runs with its own directory for each session:
 
 ```text
 CODEX_HOME=/home/agent/.sandpilot/codex-home/<agentSessionId>
 ```
-
-The source credentials remain mounted read-only at `/home/agent/.sandpilot/provider-auth/codex` for new workspaces. Older local workspaces that mount `/home/agent/.codex` are still accepted by the runner for compatibility.
 
 Output and input are proxied through authenticated WebSockets. Sanitized Codex output is also recorded in `TerminalEvent` for session history replay, and the API captures Codex's `codex resume <id>` value so stopped sessions can be resumed from the workspace UI.
 

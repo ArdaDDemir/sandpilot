@@ -85,20 +85,17 @@ const createDefaultProviderStore = (): ProviderAccountStore => {
     async listForUser() {
       return [];
     },
-    async startConnect() {
+    async create() {
       throw new Error("Provider store is not configured");
     },
-    async disconnect() {
+    async update() {
+      throw new Error("Provider store is not configured");
+    },
+    async remove() {
       throw new Error("Provider store is not configured");
     },
     async getCredential() {
       return null;
-    },
-    async connectWithCredential() {
-      throw new Error("Provider store is not configured");
-    },
-    async updateStatus() {
-      throw new Error("Provider store is not configured");
     }
   };
 };

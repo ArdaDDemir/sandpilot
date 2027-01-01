@@ -8,9 +8,15 @@ import type {
 } from "./audit-events/types.js";
 import { createSessionToken, sessionCookieName } from "./auth/session.js";
 import type { AuthUserRecord } from "./auth/types.js";
+import type { ProviderAccount } from "@sandpilot/shared";
+import { agentCredentialFor } from "./providers/agent-keys.js";
 import { encryptProviderCredential } from "./providers/credentials.js";
 import { githubAuthHeaderFor } from "./providers/github-auth-header.js";
-import type { ProviderAccountRecord, ProviderAccountStore } from "./providers/types.js";
+import type {
+  ProviderAccountRecord,
+  ProviderAccountStore,
+  ProviderCredentialRecord
+} from "./providers/types.js";
 import type { RunnerClient } from "./runner/client.js";
 
 const config = {
@@ -47,111 +53,62 @@ const createMemoryStores = () => {
     }
   ];
   const providerAccounts: ProviderAccountRecord[] = [];
-  const credentialDeletes: string[] = [];
+  const credentials = new Map<string, ProviderCredentialRecord>();
 
   const providerStore: ProviderAccountStore = {
     async listForUser(userId) {
       return providerAccounts.filter((account) => account.userId === userId);
     },
-    async startConnect(userId, provider, authMode) {
-      const existing = providerAccounts.find(
-        (account) => account.userId === userId && account.provider === provider
-      );
-
-      if (existing) {
-        existing.status = "CONNECTING";
-        existing.authMode = authMode;
-        existing.updatedAt = new Date();
-        return existing;
-      }
-
+    async create(userId, { credential, ...changes }) {
+      const id = `account_${providerAccounts.length + 1}`;
       const account: ProviderAccountRecord = {
-        id: `provider_${providerAccounts.length + 1}`,
-        userId,
-        provider,
-        status: "CONNECTING",
-        authMode,
+        createdAt: new Date(),
         displayName: null,
+        hasCredential: Boolean(credential),
+        id,
+        label: null,
         lastVerifiedAt: null,
-        hasCredential: false,
-        createdAt: new Date(),
-        updatedAt: new Date()
-      };
-      providerAccounts.push(account);
-      return account;
-    },
-    async disconnect(userId, provider) {
-      const existing = providerAccounts.find(
-        (account) => account.userId === userId && account.provider === provider
-      );
-
-      if (existing) {
-        if (existing.hasCredential) {
-          credentialDeletes.push(existing.id);
-        }
-        existing.status = "DISCONNECTED";
-        existing.hasCredential = false;
-        existing.updatedAt = new Date();
-        return existing;
-      }
-
-      const account: ProviderAccountRecord = {
-        id: `provider_${providerAccounts.length + 1}`,
+        loginId: id,
+        updatedAt: new Date(),
         userId,
-        provider,
-        status: "DISCONNECTED",
-        authMode: "UNKNOWN",
-        displayName: null,
-        lastVerifiedAt: null,
-        hasCredential: false,
-        createdAt: new Date(),
-        updatedAt: new Date()
+        ...changes
       };
       providerAccounts.push(account);
-      return account;
-    },
-    async connectWithCredential(userId, provider, authMode, credential) {
-      const existing = providerAccounts.find(
-        (account) => account.userId === userId && account.provider === provider
-      );
 
-      if (existing) {
-        existing.status = "CONNECTED";
-        existing.authMode = authMode;
-        existing.displayName = credential.displayName;
-        existing.hasCredential = true;
-        existing.lastVerifiedAt = new Date();
-        existing.updatedAt = new Date();
-        return existing;
+      if (credential) {
+        credentials.set(id, credential);
       }
 
-      const account: ProviderAccountRecord = {
-        id: `provider_${providerAccounts.length + 1}`,
-        userId,
-        provider,
-        status: "CONNECTED",
-        authMode,
-        displayName: credential.displayName,
-        lastVerifiedAt: new Date(),
-        hasCredential: true,
-        createdAt: new Date(),
-        updatedAt: new Date()
-      };
-      providerAccounts.push(account);
       return account;
     },
-    async updateStatus(userId, provider, status) {
-      const existing = providerAccounts.find(
-        (account) => account.userId === userId && account.provider === provider
+    async update(userId, accountId, { credential, ...changes }) {
+      const account = providerAccounts.find(
+        ({ id, userId: owner }) => id === accountId && owner === userId
       );
 
-      if (!existing) {
-        throw new Error("Provider account not found");
+      if (!account) {
+        return null;
       }
 
-      existing.status = status;
-      existing.updatedAt = new Date();
-      return existing;
+      if (credential) {
+        credentials.set(accountId, credential);
+        account.hasCredential = true;
+      }
+
+      return Object.assign(account, changes);
+    },
+    async remove(userId, accountId) {
+      const index = providerAccounts.findIndex(
+        ({ id, userId: owner }) => id === accountId && owner === userId
+      );
+
+      if (index >= 0) {
+        providerAccounts.splice(index, 1);
+        credentials.delete(accountId);
+      }
+    },
+    async getCredential(_userId, accountId) {
+      return credentials.get(accountId) ?? null;
     }
   };
   const auditEventStore: AuditEventStore = {
@@ -177,7 +134,7 @@ const createMemoryStores = () => {
   return {
     auditEventStore,
     auditEvents,
-    credentialDeletes,
+    credentials,
     providerAccounts,
     providerStore,
     userStore: {
@@ -199,664 +156,473 @@ const authCookieFor = async (userId: string) => {
   return `${sessionCookieName}=${token}`;
 };
 
-test("providers endpoints require authentication", async () => {
-  const memory = createMemoryStores();
-  const server = await createApiServer({
-    auditEventStore: memory.auditEventStore,
-    config,
-    providerStore: memory.providerStore,
-    userStore: memory.userStore
-  });
+const key = "test-key-0123456789";
+const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
 
-  const response = await server.inject({
-    method: "GET",
-    url: "/providers"
-  });
-
-  assert.equal(response.statusCode, 401);
-  assert.equal(response.json().error, "Authentication required");
-
-  const connectResponse = await server.inject({
-    method: "POST",
-    url: "/providers/codex/connect/start"
-  });
-
-  assert.equal(connectResponse.statusCode, 401);
-  assert.equal(connectResponse.json().error, "Authentication required");
-
-  const disconnectResponse = await server.inject({
-    method: "POST",
-    url: "/providers/codex/disconnect"
-  });
-
-  assert.equal(disconnectResponse.statusCode, 401);
-  assert.equal(disconnectResponse.json().error, "Authentication required");
-
-  await server.close();
-});
-
-test("providers list returns all provider cards with user-specific statuses", async () => {
-  const memory = createMemoryStores();
-  memory.providerAccounts.push({
-    id: "provider_1",
-    userId: "user_1",
-    provider: "CODEX",
-    status: "CONNECTED",
-    authMode: "DEVICE_AUTH",
-    displayName: "Local Codex",
-    lastVerifiedAt: null,
-    hasCredential: true,
-    createdAt: new Date(),
-    updatedAt: new Date()
-  });
-  memory.providerAccounts.push({
-    id: "provider_2",
-    userId: "user_2",
-    provider: "CODEX",
-    status: "ERROR",
-    authMode: "DEVICE_AUTH",
-    displayName: "Other user",
-    lastVerifiedAt: null,
-    hasCredential: false,
-    createdAt: new Date(),
-    updatedAt: new Date()
-  });
-
-  const server = await createApiServer({
-    auditEventStore: memory.auditEventStore,
-    config,
-    providerStore: memory.providerStore,
-    userStore: memory.userStore
-  });
-
-  const response = await server.inject({
-    method: "GET",
-    url: "/providers",
-    headers: {
-      cookie: await authCookieFor("user_1")
-    }
-  });
-
-  assert.equal(response.statusCode, 200);
-  assert.deepEqual(
-    response.json().providers.map((provider: { provider: string }) => provider.provider),
-    ["CODEX", "CLAUDE", "OPENCODE", "GITHUB"]
-  );
-  assert.equal(response.json().providers[0].status, "CONNECTED");
-  assert.equal(response.json().providers[1].status, "DISCONNECTED");
-
-  await server.close();
-});
-
-test("providers list reconciles a completed Codex auth job", async () => {
-  const memory = createMemoryStores();
-  memory.providerAccounts.push({
-    id: "provider_1",
-    userId: "user_1",
-    provider: "CODEX",
-    status: "CONNECTING",
-    authMode: "DEVICE_AUTH",
-    displayName: null,
-    lastVerifiedAt: null,
-    hasCredential: false,
-    createdAt: new Date(),
-    updatedAt: new Date()
-  });
-  const runnerClient: RunnerClient = {
-    async getHealth() {
-      throw new Error("getHealth is not used");
-    },
-    async getCodexAuthStatus() {
-      return {
-        status: "CONNECTED",
-        message: "Codex auth file exists"
-      };
-    }
-  };
-  const server = await createApiServer({
-    auditEventStore: memory.auditEventStore,
-    config,
-    providerStore: memory.providerStore,
-    runnerClient,
-    userStore: memory.userStore
-  });
-
-  const response = await server.inject({
-    method: "GET",
-    url: "/providers",
-    headers: {
-      cookie: await authCookieFor("user_1")
-    }
-  });
-
-  assert.equal(response.statusCode, 200);
-  assert.equal(response.json().providers[0].status, "CONNECTED");
-  assert.equal(memory.providerAccounts[0]?.status, "CONNECTED");
-
-  await server.close();
-});
-
-test("providers list clears stale connecting state for placeholder providers", async () => {
-  const memory = createMemoryStores();
-  memory.providerAccounts.push({
-    id: "provider_1",
-    userId: "user_1",
-    provider: "GITHUB",
-    status: "CONNECTING",
-    authMode: "SSH_KEY",
-    displayName: null,
-    lastVerifiedAt: null,
-    hasCredential: false,
-    createdAt: new Date(),
-    updatedAt: new Date()
-  });
-  const server = await createApiServer({
-    config,
-    providerStore: memory.providerStore,
-    userStore: memory.userStore
-  });
-
-  const response = await server.inject({
-    method: "GET",
-    url: "/providers",
-    headers: {
-      cookie: await authCookieFor("user_1")
-    }
-  });
-
-  assert.equal(response.statusCode, 200);
-  const github = response
-    .json()
-    .providers.find((provider: { provider: string }) => provider.provider === "GITHUB");
-  assert.equal(github.status, "DISCONNECTED");
-  assert.equal(memory.providerAccounts[0]?.status, "DISCONNECTED");
-
-  await server.close();
-});
-
-test("connect start creates or updates the current user's provider account", async () => {
-  const memory = createMemoryStores();
-  const runnerClient: RunnerClient = {
+/** Answers for the runner, and remembers what it was asked. */
+const createRunner = (overrides: Partial<RunnerClient> = {}) => {
+  const calls: Array<{ name: string; request: unknown }> = [];
+  const client: RunnerClient = {
     async getHealth() {
       return {
-        codexCli: {
-          available: true
-        },
+        codexCli: { available: true },
         secretsDir: "C:/sandpilot-test-secrets",
         service: "runner",
         status: "ok",
         version: "test"
       };
     },
-    async startCodexAuth() {
-      return {
-        status: "PENDING",
-        message: "Codex auth started"
-      };
-    }
-  };
-  const server = await createApiServer({
-    config,
-    providerStore: memory.providerStore,
-    runnerClient,
-    userStore: memory.userStore
-  });
-
-  const response = await server.inject({
-    method: "POST",
-    url: "/providers/codex/connect/start",
-    headers: {
-      cookie: await authCookieFor("user_1")
-    }
-  });
-
-  assert.equal(response.statusCode, 200);
-  assert.equal(response.json().provider.provider, "CODEX");
-  assert.equal(response.json().provider.status, "CONNECTING");
-  assert.equal(response.json().provider.authMode, "DEVICE_AUTH");
-  assert.equal(memory.providerAccounts[0]?.userId, "user_1");
-
-  await server.close();
-});
-
-test("connect start sets the provider-specific auth mode", async () => {
-  const memory = createMemoryStores();
-  const runnerClient: RunnerClient = {
-    async getHealth() {
-      return {
-        codexCli: {
-          available: true
-        },
-        secretsDir: "C:/sandpilot-test-secrets",
-        service: "runner",
-        status: "ok",
-        version: "test"
-      };
+    async startCodexAuth(request) {
+      calls.push({ name: "start", request });
+      return { message: "Codex auth started", status: "PENDING" };
     },
-    async startCodexAuth() {
-      return {
-        status: "PENDING",
-        message: "Codex auth started"
-      };
-    }
-  };
-  const server = await createApiServer({
-    config,
-    providerStore: memory.providerStore,
-    runnerClient,
-    userStore: memory.userStore
-  });
-
-  const cases = [["codex", "DEVICE_AUTH"]] as const;
-
-  for (const [provider, authMode] of cases) {
-    const response = await server.inject({
-      method: "POST",
-      url: `/providers/${provider}/connect/start`,
-      headers: {
-        cookie: await authCookieFor("user_1")
-      }
-    });
-
-    assert.equal(response.statusCode, 200);
-    assert.equal(response.json().provider.authMode, authMode);
-  }
-
-  await server.close();
-});
-
-test("codex connect marks provider connected when runner imports existing local auth", async () => {
-  const memory = createMemoryStores();
-  const runnerClient: RunnerClient = {
-    async getHealth() {
-      return {
-        codexCli: {
-          available: true
-        },
-        secretsDir: "C:/sandpilot-test-secrets",
-        service: "runner",
-        status: "ok",
-        version: "test"
-      };
+    async getCodexAuthStatus(request) {
+      calls.push({ name: "status", request });
+      return { message: "Codex auth is running", status: "PENDING" };
     },
-    async startCodexAuth() {
-      return {
-        status: "CONNECTED",
-        message: "Imported existing local Codex login"
-      };
-    }
-  };
-  const server = await createApiServer({
-    config,
-    providerStore: memory.providerStore,
-    runnerClient,
-    userStore: memory.userStore
-  });
-
-  const response = await server.inject({
-    headers: {
-      cookie: await authCookieFor("user_1")
+    async disconnectCodexAuth(request) {
+      calls.push({ name: "disconnect", request });
+      return { message: "Codex disconnected", status: "DISCONNECTED" };
     },
-    method: "POST",
-    url: "/providers/codex/connect/start"
-  });
+    ...overrides
+  };
 
-  assert.equal(response.statusCode, 200);
-  assert.equal(response.json().provider.status, "CONNECTED");
-  assert.equal(memory.providerAccounts[0]?.status, "CONNECTED");
-
-  await server.close();
-});
-
-const connectAgent = async (provider: string, body: unknown, status = 200) => {
-  const memory = createMemoryStores();
-  const requests: Array<{ headers: Headers; url: string }> = [];
-  const originalFetch = globalThis.fetch;
-  globalThis.fetch = (async (url: string, init?: RequestInit) => {
-    requests.push({ headers: new Headers(init?.headers), url });
-    return new Response("{}", { status });
-  }) as typeof fetch;
-  const server = await createApiServer({
-    auditEventStore: memory.auditEventStore,
-    config,
-    providerStore: memory.providerStore,
-    userStore: memory.userStore
-  });
-
-  try {
-    const response = await server.inject({
-      body: body as object,
-      headers: { cookie: await authCookieFor("user_1") },
-      method: "POST",
-      url: `/providers/${provider}/connect/start`
-    });
-
-    return { memory, requests, response };
-  } finally {
-    globalThis.fetch = originalFetch;
-    await server.close();
-  }
+  return { calls, client };
 };
 
-test("agent keys are verified, stored, and never returned or logged", async () => {
-  const claude = await connectAgent("claude", { token: " test-key-0123456789 " });
-
-  assert.equal(claude.response.statusCode, 200);
-  assert.equal(claude.response.json().provider.status, "CONNECTED");
-  assert.equal(claude.requests[0]?.url, "https://api.anthropic.com/v1/models");
-  assert.equal(claude.requests[0]?.headers.get("x-api-key"), "test-key-0123456789");
-  assert.equal(claude.response.body.includes("test-key"), false);
-  assert.equal(JSON.stringify(claude.memory.auditEvents).includes("test-key"), false);
-
-  const opencode = await connectAgent("opencode", {
-    modelProvider: "openrouter",
-    token: "test-key-0123456789"
+const startServer = async (
+  runnerClient = createRunner().client,
+  answer = () => json({ login: "sandpilot-user" })
+) => {
+  const memory = createMemoryStores();
+  const requests: Array<{ headers: Headers; url: string }> = [];
+  const server = await createApiServer({
+    auditEventStore: memory.auditEventStore,
+    config,
+    providerStore: memory.providerStore,
+    runnerClient,
+    userStore: memory.userStore
   });
+  const call = async (
+    method: "DELETE" | "GET" | "POST" | "PUT",
+    url: string,
+    body?: object,
+    userId = "user_1"
+  ) => {
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = (async (target: string, init?: RequestInit) => {
+      requests.push({ headers: new Headers(init?.headers), url: target });
+      return answer();
+    }) as typeof fetch;
 
-  assert.equal(opencode.response.json().provider.displayName, "OpenRouter");
-  assert.equal(opencode.requests[0]?.url, "https://openrouter.ai/api/v1/key");
+    try {
+      return await server.inject({
+        body,
+        headers: { cookie: await authCookieFor(userId) },
+        method,
+        url
+      });
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  };
+  const accountsOf = async (provider: string, userId?: string) =>
+    (await call("GET", "/providers", undefined, userId))
+      .json()
+      .providers.find((item: { provider: string }) => item.provider === provider).accounts;
+
+  return { accountsOf, call, memory, requests, server };
+};
+
+test("providers endpoints require authentication", async () => {
+  const { server } = await startServer();
+
+  for (const [method, url] of [
+    ["GET", "/providers"],
+    ["POST", "/providers/codex/accounts"],
+    ["POST", "/providers/accounts/account_1/connect"],
+    ["GET", "/providers/accounts/account_1/login/events"],
+    ["PUT", "/providers/accounts/account_1"],
+    ["DELETE", "/providers/accounts/account_1"]
+  ] as const) {
+    const response = await server.inject({ method, url });
+
+    assert.equal(response.statusCode, 401, `${method} ${url}`);
+    assert.equal(response.json().error, "Authentication required");
+  }
+
+  await server.close();
 });
 
-test("agent keys that cannot be used are refused without storing anything", async () => {
-  const attempts = [
-    await connectAgent("claude", { token: "test-key-0123456789" }, 401),
-    await connectAgent("claude", { token: "test-key-0123456789" }, 500),
-    await connectAgent("claude", {}),
-    await connectAgent("claude", { token: "test-key-0123456789\nx: y" }),
-    await connectAgent("claude", { token: "sk-ant-oat01-subscription-token" }),
-    await connectAgent("opencode", { modelProvider: "other", token: "test-key-0123456789" })
+test("an agent can have several accounts, each with its own name and key", async () => {
+  const { accountsOf, call, memory, requests, server } = await startServer();
+  const created = [
+    await call("POST", "/providers/claude/accounts", { token: ` ${key}-1 ` }),
+    await call("POST", "/providers/claude/accounts", { token: `${key}-2` }),
+    await call("POST", "/providers/claude/accounts", { label: "  Work   key ", token: `${key}-3` }),
+    await call("POST", "/providers/claude/accounts", { kind: "LOGIN" }),
+    await call("POST", "/providers/codex/accounts", { token: `${key}-4` }),
+    await call("POST", "/providers/opencode/accounts", {
+      modelProvider: "openrouter",
+      token: `${key}-5`
+    })
   ];
 
   assert.deepEqual(
-    attempts.map(({ memory, requests, response }) => [
+    created.map(({ statusCode }) => statusCode),
+    [201, 201, 201, 201, 201, 201]
+  );
+  assert.deepEqual(
+    (await accountsOf("CLAUDE")).map(({ detail, kind, label, status }: ProviderAccount) => [
+      label,
+      kind,
+      detail,
+      status
+    ]),
+    [
+      ["Anthropic key", "API_KEY", "Anthropic", "CONNECTED"],
+      ["Anthropic key 2", "API_KEY", "Anthropic", "CONNECTED"],
+      ["Work key", "API_KEY", "Anthropic", "CONNECTED"],
+      ["Claude subscription", "LOGIN", null, "CONNECTED"]
+    ]
+  );
+  assert.equal((await accountsOf("CODEX"))[0].label, "OpenAI key");
+  assert.equal((await accountsOf("OPENCODE"))[0].detail, "OpenRouter");
+  assert.deepEqual(
+    requests.map(({ url }) => url),
+    [
+      "https://api.anthropic.com/v1/models",
+      "https://api.anthropic.com/v1/models",
+      "https://api.anthropic.com/v1/models",
+      "https://api.openai.com/v1/models",
+      "https://openrouter.ai/api/v1/key"
+    ]
+  );
+  assert.equal(requests[0]?.headers.get("x-api-key"), `${key}-1`);
+  assert.equal(memory.credentials.size, 5);
+
+  const stored = await agentCredentialFor(
+    { authSecret: config.authSecret, providerStore: memory.providerStore },
+    "user_1",
+    "account_2"
+  );
+  assert.deepEqual(stored, { apiKey: `${key}-2`, modelProvider: "anthropic" });
+
+  for (const text of [
+    ...created.map(({ body }) => body),
+    JSON.stringify(memory.auditEvents),
+    JSON.stringify([...memory.credentials])
+  ]) {
+    assert.equal(text.includes("test-key"), false);
+  }
+
+  await server.close();
+});
+
+test("accounts can be renamed, get a new key, and be removed one by one", async () => {
+  const { accountsOf, call, memory, server } = await startServer();
+  await call("POST", "/providers/claude/accounts", { token: `${key}-1` });
+  await call("POST", "/providers/claude/accounts", { token: `${key}-2` });
+
+  const renamed = await call("PUT", "/providers/accounts/account_1", { label: "Personal" });
+  assert.equal(renamed.json().account.label, "Personal");
+
+  const before = memory.credentials.get("account_1")?.encryptedBlob;
+  const replaced = await call("POST", "/providers/accounts/account_1/connect", {
+    token: `${key}-3`
+  });
+  assert.equal(replaced.json().account.label, "Personal");
+  assert.notEqual(memory.credentials.get("account_1")?.encryptedBlob, before);
+
+  for (const label of ["", "   ", "x".repeat(61), "a\u0000b", 5]) {
+    const response = await call("PUT", "/providers/accounts/account_1", { label });
+    assert.equal(response.statusCode, 400);
+    assert.equal(response.json().error.code, "ACCOUNT_NAME_INVALID");
+  }
+
+  assert.equal((await call("DELETE", "/providers/accounts/account_1")).statusCode, 200);
+  assert.deepEqual(
+    (await accountsOf("CLAUDE")).map(({ id }: ProviderAccount) => id),
+    ["account_2"]
+  );
+  assert.deepEqual([...memory.credentials.keys()], ["account_2"]);
+
+  await server.close();
+});
+
+test("two accounts of one agent cannot have the same name", async () => {
+  const { accountsOf, call, requests, server } = await startServer();
+  await call("POST", "/providers/claude/accounts", { kind: "LOGIN", label: "Work" });
+  await call("POST", "/providers/claude/accounts", { kind: "LOGIN" });
+  const checkedKeys = requests.length;
+
+  for (const response of [
+    await call("POST", "/providers/claude/accounts", { kind: "LOGIN", label: "Work" }),
+    await call("POST", "/providers/claude/accounts", { label: " work ", token: key }),
+    await call("PUT", "/providers/accounts/account_2", { label: "WORK" })
+  ]) {
+    assert.equal(response.statusCode, 409);
+    assert.equal(response.json().error.code, "ACCOUNT_NAME_TAKEN");
+  }
+
+  assert.equal(requests.length, checkedKeys);
+  assert.equal((await accountsOf("CLAUDE")).length, 2);
+
+  // Its own name in another case, and the same name for another agent, are fine.
+  const own = await call("PUT", "/providers/accounts/account_1", { label: "work" });
+  assert.equal(own.statusCode, 200);
+  const other = await call("POST", "/providers/codex/accounts", { label: "Work", token: key });
+  assert.equal(other.statusCode, 201);
+
+  await server.close();
+});
+
+test("another user can neither see nor change an account", async () => {
+  const { accountsOf, call, memory, server } = await startServer();
+  await call("POST", "/providers/claude/accounts", { token: key });
+
+  assert.deepEqual(await accountsOf("CLAUDE", "user_2"), []);
+
+  for (const [method, url, body] of [
+    ["PUT", "/providers/accounts/account_1", { label: "Mine" }],
+    ["POST", "/providers/accounts/account_1/connect", { token: key }],
+    ["GET", "/providers/accounts/account_1/login/events", undefined],
+    ["DELETE", "/providers/accounts/account_1", undefined]
+  ] as const) {
+    assert.equal((await call(method, url, body, "user_2")).statusCode, 404, `${method} ${url}`);
+  }
+
+  assert.equal(memory.providerAccounts[0]?.label, "Anthropic key");
+  await server.close();
+});
+
+test("agent keys that cannot be used are refused without storing anything", async () => {
+  const attempt = async (provider: string, body: object, status = 200) => {
+    const { call, memory, requests, server } = await startServer(undefined, () =>
+      json({}, status)
+    );
+    const response = await call("POST", `/providers/${provider}/accounts`, body);
+    await server.close();
+
+    return [
       response.statusCode,
       response.json().error.code,
       requests.length,
       memory.providerAccounts.length
-    ]),
+    ];
+  };
+
+  assert.deepEqual(
     [
+      await attempt("claude", { token: key }, 401),
+      await attempt("codex", { token: key }, 401),
+      await attempt("claude", { token: key }, 500),
+      await attempt("claude", {}),
+      await attempt("claude", { token: `${key}\nx: y` }),
+      await attempt("claude", { token: "sk-ant-oat01-subscription-token" }),
+      await attempt("opencode", { modelProvider: "other", token: key }),
+      await attempt("opencode", { kind: "LOGIN" }),
+      await attempt("claude", { label: "x".repeat(61), token: key })
+    ],
+    [
+      [400, "API_KEY_INVALID", 1, 0],
       [400, "API_KEY_INVALID", 1, 0],
       [400, "MODEL_PROVIDER_UNREACHABLE", 1, 0],
       [400, "API_KEY_INVALID", 0, 0],
       [400, "API_KEY_INVALID", 0, 0],
       [400, "API_KEY_INVALID", 0, 0],
-      [400, "MODEL_PROVIDER_INVALID", 0, 0]
+      [400, "MODEL_PROVIDER_INVALID", 0, 0],
+      [400, "LOGIN_NOT_SUPPORTED", 0, 0],
+      [400, "ACCOUNT_NAME_INVALID", 0, 0]
     ]
   );
 });
 
-test("github connect verifies and stores a token-backed credential", async () => {
-  const memory = createMemoryStores();
-  const originalFetch = globalThis.fetch;
-  globalThis.fetch = (async () =>
-    new Response(
-      JSON.stringify({
-        login: "sandpilot-user",
-        name: "Sandpilot User"
-      }),
-      {
-        headers: {
-          "content-type": "application/json"
-        },
-        status: 200
-      }
-    )) as typeof fetch;
-  const server = await createApiServer({
-    auditEventStore: memory.auditEventStore,
-    config,
-    providerStore: memory.providerStore,
-    userStore: memory.userStore
-  });
+test("GitHub keeps one account, and a new token replaces the old one", async () => {
+  let login = "first-user";
+  const { accountsOf, call, memory, server } = await startServer(undefined, () =>
+    json({ login })
+  );
+  const token = "github_pat_test_token_1234567890";
 
-  try {
-    const response = await server.inject({
-      body: {
-        token: "github_pat_test_token_1234567890"
-      },
-      headers: {
-        cookie: await authCookieFor("user_1")
-      },
-      method: "POST",
-      url: "/providers/github/connect/start"
-    });
+  assert.equal((await call("POST", "/providers/github/accounts", { token })).statusCode, 201);
+  login = "second-user";
+  await call("POST", "/providers/github/accounts", { token });
 
-    assert.equal(response.statusCode, 200);
-    assert.equal(response.json().provider.provider, "GITHUB");
-    assert.equal(response.json().provider.status, "CONNECTED");
-    assert.equal(response.json().provider.authMode, "API_KEY");
-    assert.equal(response.json().provider.displayName, "sandpilot-user");
-    assert.equal(response.json().provider.hasCredential, true);
-    assert.equal(memory.providerAccounts[0]?.hasCredential, true);
-    assert.deepEqual(memory.auditEvents, [
-      {
-        userId: "user_1",
-        workspaceId: null,
-        action: "provider.connected",
-        subjectType: "provider",
-        subjectId: "GITHUB",
-        metadata: {
-          authMode: "API_KEY",
-          provider: "GITHUB"
-        }
-      }
-    ]);
-    assert.equal(JSON.stringify(memory.auditEvents).includes("github_pat_test_token"), false);
-  } finally {
-    globalThis.fetch = originalFetch;
-    await server.close();
-  }
-});
-
-test("github connect rejects invalid tokens without creating credentials", async () => {
-  const memory = createMemoryStores();
-  const originalFetch = globalThis.fetch;
-  globalThis.fetch = (async () =>
-    new Response(JSON.stringify({ message: "Bad credentials" }), {
-      status: 401
-    })) as typeof fetch;
-  const server = await createApiServer({
-    auditEventStore: memory.auditEventStore,
-    config,
-    providerStore: memory.providerStore,
-    userStore: memory.userStore
-  });
-
-  try {
-    const response = await server.inject({
-      body: {
-        token: "github_pat_test_token_1234567890"
-      },
-      headers: {
-        cookie: await authCookieFor("user_1")
-      },
-      method: "POST",
-      url: "/providers/github/connect/start"
-    });
-
-    assert.equal(response.statusCode, 400);
-    assert.equal(response.json().error.code, "GITHUB_TOKEN_INVALID");
-    assert.equal(memory.providerAccounts.length, 0);
-  } finally {
-    globalThis.fetch = originalFetch;
-    await server.close();
-  }
-});
-
-test("codex connect returns a friendly typed error when the runner cannot find Codex CLI", async () => {
-  const memory = createMemoryStores();
-  const runnerClient: RunnerClient = {
-    async getHealth() {
-      return {
-        codexCli: {
-          available: false
-        },
-        secretsDir: "C:/sandpilot-test-secrets",
-        service: "runner",
-        status: "ok",
-        version: "test"
-      };
-    },
-    async startCodexAuth() {
-      return {
-        error: {
-          code: "CODEX_CLI_NOT_FOUND",
-          message: "Codex CLI is not installed or not available to the runner."
-        }
-      };
-    }
-  };
-  const server = await createApiServer({
-    config,
-    providerStore: memory.providerStore,
-    runnerClient,
-    userStore: memory.userStore
-  });
-
-  const response = await server.inject({
-    method: "POST",
-    url: "/providers/codex/connect/start",
-    headers: {
-      cookie: await authCookieFor("user_1")
-    }
-  });
-
-  assert.equal(response.statusCode, 502);
-  assert.deepEqual(response.json(), {
-    error: {
-      code: "CODEX_CLI_NOT_FOUND",
-      message: "Codex CLI is not installed or not available to the runner."
-    }
-  });
-  assert.equal(memory.providerAccounts.length, 0);
-
-  await server.close();
-});
-
-test("codex connect returns RUNNER_UNREACHABLE and does not change provider state when runner health fails", async () => {
-  const memory = createMemoryStores();
-  const runnerClient: RunnerClient = {
-    async getHealth() {
-      return {
-        error: {
-          code: "RUNNER_UNAVAILABLE",
-          message: "connect ECONNREFUSED 127.0.0.1:4001"
-        }
-      };
-    },
-    async startCodexAuth() {
-      throw new Error("startCodexAuth should not be called");
-    }
-  };
-  const server = await createApiServer({
-    config,
-    providerStore: memory.providerStore,
-    runnerClient,
-    userStore: memory.userStore
-  });
-
-  const response = await server.inject({
-    method: "POST",
-    url: "/providers/codex/connect/start",
-    headers: {
-      cookie: await authCookieFor("user_1")
-    }
-  });
-
-  assert.equal(response.statusCode, 502);
-  assert.deepEqual(response.json(), {
-    error: {
-      code: "RUNNER_UNREACHABLE",
-      message:
-        "Sandpilot runner is not reachable. Make sure the runner service is running and RUNNER_URL is correct."
-    }
-  });
-  assert.equal(memory.providerAccounts.length, 0);
-
-  await server.close();
-});
-
-test("disconnect sets status to disconnected and removes an existing credential", async () => {
-  const memory = createMemoryStores();
-  memory.providerAccounts.push({
-    id: "provider_1",
+  assert.deepEqual(
+    (await accountsOf("GITHUB")).map(({ detail, label }: ProviderAccount) => [label, detail]),
+    [["second-user", "second-user"]]
+  );
+  assert.deepEqual(memory.auditEvents[0], {
+    action: "provider.connected",
+    metadata: { accountId: "account_1", authMode: "API_KEY", provider: "GITHUB" },
+    subjectId: "GITHUB",
+    subjectType: "provider",
     userId: "user_1",
-    provider: "GITHUB",
-    status: "CONNECTED",
-    authMode: "API_KEY",
-    displayName: "GitHub",
-    lastVerifiedAt: null,
-    hasCredential: true,
-    createdAt: new Date(),
-    updatedAt: new Date()
+    workspaceId: null
   });
+  assert.equal(JSON.stringify(memory.auditEvents).includes("github_pat"), false);
+  await server.close();
 
-  const server = await createApiServer({
-    auditEventStore: memory.auditEventStore,
-    config,
-    providerStore: memory.providerStore,
-    userStore: memory.userStore
+  const refused = await startServer(undefined, () => json({ message: "Bad credentials" }, 401));
+  const response = await refused.call("POST", "/providers/github/accounts", { token });
+  assert.equal(response.statusCode, 400);
+  assert.equal(response.json().error.code, "GITHUB_TOKEN_INVALID");
+  assert.equal(refused.memory.providerAccounts.length, 0);
+  await refused.server.close();
+});
+
+test("only the first ChatGPT login may come from the server itself", async () => {
+  const runner = createRunner();
+  const { call, memory, server } = await startServer(runner.client);
+  const first = await call("POST", "/providers/codex/accounts", { kind: "LOGIN" });
+
+  assert.equal(first.statusCode, 201);
+  assert.deepEqual(first.json().account, {
+    detail: null,
+    id: "account_1",
+    kind: "LOGIN",
+    label: "ChatGPT login",
+    status: "CONNECTING"
   });
+  await call("POST", "/providers/codex/accounts", { kind: "LOGIN" });
+  // A login from before accounts had their own directory keeps the old one.
+  Object.assign(memory.providerAccounts[0] ?? {}, { loginId: null });
+  await call("POST", "/providers/accounts/account_1/connect");
+  await call("DELETE", "/providers/accounts/account_1");
 
-  const response = await server.inject({
-    method: "POST",
-    url: "/providers/GITHUB/disconnect",
-    headers: {
-      cookie: await authCookieFor("user_1")
-    }
-  });
-
-  assert.equal(response.statusCode, 200);
-  assert.equal(response.json().provider.status, "DISCONNECTED");
-  assert.deepEqual(memory.credentialDeletes, ["provider_1"]);
-  assert.deepEqual(memory.auditEvents, [
+  assert.deepEqual(runner.calls, [
     {
-      userId: "user_1",
-      workspaceId: null,
-      action: "provider.disconnected",
-      subjectType: "provider",
-      subjectId: "GITHUB",
-      metadata: {
-        provider: "GITHUB"
-      }
-    }
+      name: "start",
+      request: { accountId: "account_1", importLocal: true, userId: "user_1" }
+    },
+    {
+      name: "start",
+      request: { accountId: "account_2", importLocal: false, userId: "user_1" }
+    },
+    { name: "start", request: { accountId: null, importLocal: false, userId: "user_1" } },
+    { name: "disconnect", request: { accountId: null, userId: "user_1" } }
   ]);
 
   await server.close();
 });
 
-test("provider actions reject unsupported providers", async () => {
-  const memory = createMemoryStores();
-  const server = await createApiServer({
-    config,
-    providerStore: memory.providerStore,
-    userStore: memory.userStore
-  });
+test("signing in again never takes the login of the server", async () => {
+  const runner = createRunner();
+  const { call, server } = await startServer(runner.client);
+  await call("POST", "/providers/codex/accounts", { kind: "LOGIN" });
+  await call("POST", "/providers/accounts/account_1/connect");
 
-  const response = await server.inject({
-    method: "POST",
-    url: "/providers/NOTREAL/connect/start",
-    headers: {
-      cookie: await authCookieFor("user_1")
-    }
-  });
+  assert.deepEqual(
+    runner.calls.map(({ request }) => (request as { importLocal: boolean }).importLocal),
+    [true, false]
+  );
+  await server.close();
+});
+
+test("a Codex login that is already finished connects the account", async () => {
+  const connected = async () => ({ message: "done", status: "CONNECTED" as const });
+  const imported = await startServer(createRunner({ startCodexAuth: connected }).client);
+  const response = await imported.call("POST", "/providers/codex/accounts", { kind: "LOGIN" });
+  assert.equal(response.json().account.status, "CONNECTED");
+  assert.equal(imported.memory.providerAccounts[0]?.hasCredential, true);
+  await imported.server.close();
+
+  // Nobody followed this sign-in, so the list finds out.
+  const later = await startServer(createRunner({ getCodexAuthStatus: connected }).client);
+  await later.call("POST", "/providers/codex/accounts", { kind: "LOGIN" });
+  assert.equal(later.memory.providerAccounts[0]?.status, "CONNECTING");
+  assert.equal((await later.accountsOf("CODEX"))[0].status, "CONNECTED");
+  assert.equal(later.memory.providerAccounts[0]?.hasCredential, true);
+  await later.server.close();
+});
+
+test("a Codex login that cannot start leaves no account behind", async () => {
+  const health = await createRunner().client.getHealth();
+  const attempts: Array<[Partial<RunnerClient>, string]> = [
+    [
+      {
+        async getHealth() {
+          return { ...health, codexCli: { available: false } } as never;
+        }
+      },
+      "CODEX_CLI_NOT_FOUND"
+    ],
+    [
+      {
+        async getHealth() {
+          return { error: { code: "RUNNER_UNAVAILABLE", message: "fetch failed" } };
+        }
+      },
+      "RUNNER_UNREACHABLE"
+    ],
+    [
+      {
+        async startCodexAuth() {
+          return { error: { code: "RUNNER_BAD_RESPONSE", message: "broken" } };
+        }
+      },
+      "RUNNER_BAD_RESPONSE"
+    ]
+  ];
+
+  for (const [overrides, code] of attempts) {
+    const { call, memory, server } = await startServer(createRunner(overrides).client);
+    const response = await call("POST", "/providers/codex/accounts", { kind: "LOGIN" });
+
+    assert.equal(response.statusCode, 502);
+    assert.equal(response.json().error.code, code);
+    assert.equal(memory.providerAccounts.length, 0);
+    await server.close();
+  }
+});
+
+test("a login that the runner cannot delete keeps its account", async () => {
+  const { call, memory, server } = await startServer(
+    createRunner({
+      async disconnectCodexAuth() {
+        return { error: { code: "RUNNER_UNAVAILABLE", message: "fetch failed" } };
+      }
+    }).client
+  );
+  await call("POST", "/providers/codex/accounts", { kind: "LOGIN" });
+
+  assert.equal((await call("DELETE", "/providers/accounts/account_1")).statusCode, 502);
+  assert.equal(memory.providerAccounts.length, 1);
+  await server.close();
+});
+
+test("unsupported providers are refused", async () => {
+  const { call, server } = await startServer();
+  const response = await call("POST", "/providers/unknown/accounts", { token: key });
 
   assert.equal(response.statusCode, 400);
   assert.equal(response.json().error, "Unsupported provider");
-
   await server.close();
 });
 
 test("codex auth events can be read by the dashboard origin", async () => {
-  // No provider account exists, so storing the status fails. The stream must still end.
   const stores = createMemoryStores();
+  const account = await stores.providerStore.create("user_1", {
+    authMode: "DEVICE_AUTH",
+    provider: "CODEX",
+    status: "CONNECTING"
+  });
   const server = await createApiServer({
     config,
-    providerStore: stores.providerStore,
+    providerStore: {
+      ...stores.providerStore,
+      // Storing the status fails. The stream must still end.
+      async update() {
+        throw new Error("The database is gone");
+      }
+    },
     runnerClient: {
       async getHealth() {
         throw new Error("not used");
       },
-      async streamCodexAuthEvents(_userId, onEvent, signal) {
+      async streamCodexAuthEvents(login, onEvent, signal) {
+        assert.deepEqual(login, { accountId: account.id, userId: "user_1" });
         // Long enough to notice a stream that is aborted while the browser listens.
         await new Promise((resolve) => setTimeout(resolve, 50));
         assert.equal(signal?.aborted, false);
@@ -879,7 +645,7 @@ test("codex auth events can be read by the dashboard origin", async () => {
   }
 
   const response = await fetch(
-    `http://127.0.0.1:${address.port}/providers/codex/connect/events`,
+    `http://127.0.0.1:${address.port}/providers/accounts/${account.id}/login/events`,
     {
       headers: {
         cookie: `${sessionCookieName}=${await createSessionToken("user_1", config.authSecret)}`,
@@ -904,6 +670,9 @@ test("a stored GitHub token from another AUTH_SECRET counts as not connected", a
       {
         authSecret,
         providerStore: {
+          async listForUser() {
+            return [{ id: "account_1", provider: "GITHUB", status: "CONNECTED" }];
+          },
           async getCredential() {
             return { encryptedBlob, storageMode: "DB_ENCRYPTED" };
           }

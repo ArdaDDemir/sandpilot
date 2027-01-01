@@ -6,7 +6,8 @@ and can limit which hosts it reaches.
 
 ## Keys stay outside
 
-For Claude Code, OpenCode and GitHub, the key never enters the container:
+API keys for Codex, Claude Code and OpenCode, and the GitHub token, never enter the
+container:
 
 1. The runner opens a tunnel into the container. It ends at `127.0.0.1:47800` there.
 2. The agent or Git gets an address on that port with a random code in it, and no key.
@@ -21,8 +22,9 @@ on your key during a session. It cannot copy the key. Use a key with a spending 
 
 This does not cover:
 
-- **Codex.** Its login is a file that Codex needs itself, and it is mounted in the
-  workspace. Code there can read it.
+- **A ChatGPT login for Codex.** Codex needs the file itself, so a session that uses one gets
+  a copy. Code in the workspace can read it, also after the session ends. An OpenAI API key
+  does not have this problem.
 - A login or a key that you enter inside the workspace, such as a Claude subscription.
 
 There is nothing to set up, and existing workspaces get it too. A custom workspace image

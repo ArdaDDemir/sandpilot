@@ -11,8 +11,11 @@ export type ProviderAccountRecord = {
   status: ProviderConnectionStatus;
   authMode: ProviderAuthMode;
   displayName: string | null;
-  lastVerifiedAt: Date | null;
   hasCredential: boolean;
+  label: string | null;
+  lastVerifiedAt: Date | null;
+  /** Names the directory of a Codex login. Null for one from before there could be several. */
+  loginId: string | null;
   createdAt: Date;
   updatedAt: Date;
 };
@@ -22,34 +25,33 @@ export type ProviderCredentialRecord = {
   storageMode: "DB_ENCRYPTED" | "LOCAL_SECRET_DIR";
 };
 
+export type ProviderAccountChanges = {
+  credential?: ProviderCredentialRecord;
+  displayName?: string | null;
+  label?: string | null;
+  status?: ProviderConnectionStatus;
+};
+
 export type ProviderAccountStore = {
+  /** Oldest first, so that the first account of an agent stays its default. */
   listForUser(userId: string): Promise<ProviderAccountRecord[]>;
-  startConnect(
+  create(
     userId: string,
-    provider: AiProvider,
-    authMode: ProviderAuthMode
-  ): Promise<ProviderAccountRecord>;
-  disconnect(
-    userId: string,
-    provider: AiProvider
-  ): Promise<ProviderAccountRecord>;
-  getCredential?(
-    userId: string,
-    provider: AiProvider
-  ): Promise<ProviderCredentialRecord | null>;
-  connectWithCredential?(
-    userId: string,
-    provider: AiProvider,
-    authMode: ProviderAuthMode,
-    credential: {
-      encryptedBlob: string;
-      displayName: string | null;
-      storageMode: "DB_ENCRYPTED" | "LOCAL_SECRET_DIR";
+    account: ProviderAccountChanges & {
+      authMode: ProviderAuthMode;
+      provider: AiProvider;
+      status: ProviderConnectionStatus;
     }
   ): Promise<ProviderAccountRecord>;
-  updateStatus(
+  /** Returns null when the user has no such account. */
+  update(
     userId: string,
-    provider: AiProvider,
-    status: ProviderConnectionStatus
-  ): Promise<ProviderAccountRecord>;
+    accountId: string,
+    changes: ProviderAccountChanges
+  ): Promise<ProviderAccountRecord | null>;
+  remove(userId: string, accountId: string): Promise<void>;
+  getCredential(
+    userId: string,
+    accountId: string
+  ): Promise<ProviderCredentialRecord | null>;
 };

@@ -1,35 +1,34 @@
 import Docker from "dockerode";
 import { randomUUID } from "node:crypto";
 import { StringDecoder } from "node:string_decoder";
-import { access } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import path from "node:path";
 import {
   agentNames,
   agentSessionNotRunningMessage,
+  type AgentCredential,
   type AgentProvider,
   type AgentSessionNotice,
   type AgentSessionServerMessage,
+  type CodexLogin,
   type DiagnosticCheck,
   type RpcResult,
   type RunnerAgentSessionStartRequest,
   type RunnerAgentSessionStartResponse,
   type RunnerAgentSessionStopResponse,
+  type RunnerCodexSessionStartRequest,
   type RunnerCodexWorkspaceDiagnosticsResponse
 } from "@sandpilot/shared";
 import { createSecretPathResolver } from "../secrets/secret-paths.js";
 import type { ModelAccess, OpenModelAccess } from "../workspace-network/workspace-network.js";
 import { createExecResizer } from "../terminal/exec-resizer.js";
-import { agentLaunchFor } from "./agent-commands.js";
+import { agentLaunchFor, codexLaunchFor } from "./agent-commands.js";
 import { createAttentionDetector } from "./attention-detector.js";
 
-const legacyCredentialMountTarget = "/home/agent/.codex";
-const credentialMountTarget = "/home/agent/.sandpilot/provider-auth/codex";
 const writableCodexHomeRoot = "/home/agent/.sandpilot/codex-home";
 const pidFilePattern =
   /^(?:\/home\/agent\/\.sandpilot\/codex-home\/[A-Za-z0-9_-]+|\/tmp)\/sandpilot-[0-9a-f-]{36}\.pid$/;
 const safeSessionSegmentPattern = /^[A-Za-z0-9_-]+$/;
-const dockerDesktopWindowsMountPattern =
-  /^\/(?:run\/desktop\/mnt\/host|host_mnt)\/([a-z])\/(.+)$/iu;
 const maxBufferedSessionMessages = 200;
 const escapeCharacter = String.fromCharCode(27);
 const bellCharacter = String.fromCharCode(7);
@@ -40,25 +39,6 @@ const credentialPatterns = [
   /(\b)eyJ[\w-]{8,}\.[\w-]{8,}\.[\w-]+/g,
   /(\b)(?:sk-[\w-]{20,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_\w{20,}|AIza[\w-]{30,})/g
 ];
-
-export const normalizeMountPathForComparison = (value: string) => {
-  const dockerDesktopWindowsMount = dockerDesktopWindowsMountPattern.exec(
-    value.replaceAll("\\", "/")
-  );
-
-  if (dockerDesktopWindowsMount) {
-    const [, drive, rest] = dockerDesktopWindowsMount;
-    return path.win32
-      .resolve(`${drive.toUpperCase()}:\\${rest.replaceAll("/", "\\")}`)
-      .toLowerCase();
-  }
-
-  if (/^[a-z]:[\\/]/iu.test(value)) {
-    return path.win32.resolve(value).toLowerCase();
-  }
-
-  return path.resolve(value);
-};
 
 const stripOscCodes = (value: string) => {
   let output = "";
@@ -109,10 +89,6 @@ export type AgentSessionProcess = {
 
 export type DockerAgentSessionClient = {
   commandExists(containerId: string, command: string): Promise<boolean>;
-  getCodexCredentialMount(
-    containerId: string,
-    target: string
-  ): Promise<{ source: string; readOnly: boolean } | null>;
   isContainerRunning(containerId: string): Promise<boolean>;
   openAgent(input: {
     /** Set for Codex only. */
@@ -127,9 +103,8 @@ export type DockerAgentSessionClient = {
   }): Promise<AgentSessionProcess>;
   prepareCodexHome?(input: {
     containerId: string;
-    resume: boolean;
-    sourceCodexHome: string;
-    user: string;
+    /** The content of auth.json, or null for a session with an API key. */
+    login: string | null;
     writableCodexHome: string;
   }): Promise<void>;
 };
@@ -139,14 +114,6 @@ type AgentSessionManagerOptions = {
   dockerClient: DockerAgentSessionClient;
   openModelAccess?: OpenModelAccess;
   secretsRoot?: string;
-};
-
-type StartCodexInput = {
-  agentSessionId: string;
-  containerId: string;
-  resumeProviderSessionId?: string | null;
-  userId: string;
-  workspaceId: string;
 };
 
 type LaunchInput = {
@@ -216,23 +183,26 @@ export class AgentSessionManager {
     }
   }
 
-  /** Starts Codex, which signs in with the files mounted into the workspace. */
+  /** Starts Codex with the login of an account, or with an API key that stays here. */
   async startCodex({
+    accountId,
     agentSessionId,
     containerId,
-    resumeProviderSessionId,
+    credential,
+    resumeProviderSessionId = null,
     userId,
     workspaceId
-  }: StartCodexInput): Promise<RpcResult<RunnerAgentSessionStartResponse>> {
+  }: RunnerCodexSessionStartRequest): Promise<RpcResult<RunnerAgentSessionStartResponse>> {
     return this.reserve(workspaceId, async () => {
-      const readiness = await this.checkReadiness({ containerId, userId });
-
-      if ("error" in readiness) {
-        return readiness;
+      if (
+        !safeSessionSegmentPattern.test(agentSessionId) ||
+        (credential && credential.modelProvider !== "openai")
+      ) {
+        return startFailed("CODEX");
       }
 
-      if (!safeSessionSegmentPattern.test(agentSessionId)) {
-        return startFailed("CODEX");
+      if (!(await this.safeBoolean(() => this.dockerClient.isContainerRunning(containerId)))) {
+        return notRunningError;
       }
 
       if (
@@ -248,30 +218,44 @@ export class AgentSessionManager {
         };
       }
 
+      const login = credential ? null : await this.readCodexLogin({ accountId, userId });
+
+      if (!credential && !login) {
+        return {
+          error: {
+            code: "CODEX_CREDENTIALS_NOT_FOUND",
+            message: "The login of this Codex account was not found. Sign in again under Accounts."
+          }
+        };
+      }
+
       const codexHome = `${writableCodexHomeRoot}/${agentSessionId}`;
 
-      return this.launch({
-        agentSessionId,
-        open: async (handlers) => {
-          await this.dockerClient.prepareCodexHome?.({
-            containerId,
-            resume: Boolean(resumeProviderSessionId),
-            sourceCodexHome: readiness.ok.credentialMountTarget,
-            user: "agent",
-            writableCodexHome: codexHome
-          });
+      return this.launchWithAccess("CODEX", containerId, credential, (access) => {
+        const { command, env } = codexLaunchFor(
+          resumeProviderSessionId,
+          access?.baseUrl ?? null
+        );
 
-          return this.dockerClient.openAgent({
-            ...handlers,
-            codexHome,
-            command: resumeProviderSessionId
-              ? ["codex", "resume", resumeProviderSessionId, "--no-alt-screen"]
-              : ["codex", "--no-alt-screen"],
-            containerId
-          });
-        },
-        provider: "CODEX",
-        workspaceId
+        return {
+          agentSessionId,
+          open: async (handlers) => {
+            await this.dockerClient.prepareCodexHome?.({
+              containerId,
+              login,
+              writableCodexHome: codexHome
+            });
+
+            return this.dockerClient.openAgent({
+              ...handlers,
+              codexHome,
+              command,
+              containerId,
+              env
+            });
+          },
+          workspaceId
+        };
       });
     });
   }
@@ -281,6 +265,7 @@ export class AgentSessionManager {
     agentSessionId,
     containerId,
     credential,
+    loginProfile = null,
     provider,
     providerSessionId,
     workspaceId
@@ -289,22 +274,16 @@ export class AgentSessionManager {
       const agentLaunch = agentLaunchFor(
         provider,
         providerSessionId,
-        credential?.modelProvider ?? null
+        credential?.modelProvider ?? null,
+        loginProfile
       );
 
       if (!agentLaunch) {
         return startFailed(provider);
       }
 
-      if (
-        !(await this.safeBoolean(() => this.dockerClient.isContainerRunning(containerId)))
-      ) {
-        return {
-          error: {
-            code: "WORKSPACE_NOT_RUNNING",
-            message: "Workspace container is not running."
-          }
-        };
+      if (!(await this.safeBoolean(() => this.dockerClient.isContainerRunning(containerId)))) {
+        return notRunningError;
       }
 
       if (
@@ -320,30 +299,8 @@ export class AgentSessionManager {
         };
       }
 
-      let access: ModelAccess | null = null;
-
-      if (credential) {
-        try {
-          if (!this.openModelAccess) {
-            throw new Error("Access to models is not configured.");
-          }
-
-          access = await this.openModelAccess(containerId, credential);
-        } catch (error) {
-          const failure = startFailed(provider);
-
-          return {
-            error: {
-              ...failure.error,
-              message: `${failure.error.message} ${error instanceof Error ? error.message : ""}`.trim()
-            }
-          };
-        }
-      }
-
-      return this.launch({
+      return this.launchWithAccess(provider, containerId, credential, (access) => ({
         agentSessionId,
-        apiKey: credential?.apiKey,
         open: (handlers) =>
           this.dockerClient.openAgent({
             ...handlers,
@@ -351,10 +308,46 @@ export class AgentSessionManager {
             containerId,
             env: agentLaunch.env(access?.baseUrl ?? null)
           }),
-        provider,
-        release: access?.release,
         workspaceId
-      });
+      }));
+    });
+  }
+
+  /** Opens access to the model first, and ends it with the session. */
+  private async launchWithAccess(
+    provider: AgentProvider,
+    containerId: string,
+    credential: AgentCredential | null,
+    describe: (
+      access: ModelAccess | null
+    ) => Pick<LaunchInput, "agentSessionId" | "open" | "workspaceId">
+  ): Promise<RpcResult<RunnerAgentSessionStartResponse>> {
+    let access: ModelAccess | null = null;
+
+    if (credential) {
+      try {
+        if (!this.openModelAccess) {
+          throw new Error("Access to models is not configured.");
+        }
+
+        access = await this.openModelAccess(containerId, credential);
+      } catch (error) {
+        const failure = startFailed(provider);
+
+        return {
+          error: {
+            ...failure.error,
+            message: `${failure.error.message} ${error instanceof Error ? error.message : ""}`.trim()
+          }
+        };
+      }
+    }
+
+    return this.launch({
+      ...describe(access),
+      apiKey: credential?.apiKey,
+      provider,
+      release: access?.release
     });
   }
 
@@ -535,11 +528,9 @@ export class AgentSessionManager {
   }
 
   async diagnostics({
-    containerId,
-    userId
+    containerId
   }: {
     containerId: string;
-    userId: string;
   }): Promise<RunnerCodexWorkspaceDiagnosticsResponse> {
     const checks: DiagnosticCheck[] = [];
 
@@ -575,85 +566,7 @@ export class AgentSessionManager {
           )
     );
 
-    const mount = containerRunning
-      ? await this.safeMount(containerId, userId)
-      : null;
-    checks.push(
-      mount
-        ? ok(
-            "codex-credential-mount",
-            "Codex credential mount",
-            "This user's Codex credential directory is mounted read-only."
-          )
-        : error(
-            "codex-credential-mount",
-            "Codex credential mount",
-            "This user's Codex credential directory is not mounted in the workspace.",
-            "Connect Codex, then recreate this workspace so the read-only credential mount is present."
-          )
-    );
-
-    const credentials = await this.userCredentialFileExists(userId);
-    checks.push(
-      credentials
-        ? ok(
-            "codex-credentials",
-            "Codex credentials",
-            "Codex auth files exist for this user."
-          )
-        : error(
-            "codex-credentials",
-            "Codex credentials",
-            "Codex auth files were not found for this user.",
-            "Open Providers and connect Codex."
-          )
-    );
-
     return { checks };
-  }
-
-  private async checkReadiness({
-    containerId,
-    userId
-  }: {
-    containerId: string;
-    userId: string;
-  }): Promise<RpcResult<{ ok: { credentialMountTarget: string } }>> {
-    if (!(await this.dockerClient.isContainerRunning(containerId))) {
-      return {
-        error: {
-          code: "WORKSPACE_NOT_RUNNING",
-          message: "Workspace container is not running."
-        }
-      };
-    }
-
-    const credentialMount = await this.safeMount(containerId, userId);
-
-    if (!credentialMount) {
-      return {
-        error: {
-          code: "CODEX_CREDENTIAL_MOUNT_MISSING",
-          message:
-            "Codex credentials are not mounted in this workspace. Recreate the workspace after connecting Codex."
-        }
-      };
-    }
-
-    if (!(await this.userCredentialFileExists(userId))) {
-      return {
-        error: {
-          code: "CODEX_CREDENTIALS_NOT_FOUND",
-          message: "Codex credentials were not found for this user."
-        }
-      };
-    }
-
-    return {
-      ok: {
-        credentialMountTarget: credentialMount.target
-      }
-    };
   }
 
   private async safeBoolean(check: () => Promise<boolean>) {
@@ -664,48 +577,26 @@ export class AgentSessionManager {
     }
   }
 
-  private async safeMount(containerId: string, userId: string) {
+  private async readCodexLogin({ accountId, userId }: CodexLogin) {
     try {
-      const mounts = await Promise.all(
-        [credentialMountTarget, legacyCredentialMountTarget].map(async (target) => ({
-          mount: await this.dockerClient.getCodexCredentialMount(containerId, target),
-          target
-        }))
+      const login = await readFile(
+        path.join(this.secretPaths.codexDir(userId, accountId), "auth.json"),
+        "utf8"
       );
-      const mountedCredential = mounts.find(({ mount }) => mount?.readOnly);
 
-      if (!mountedCredential?.mount) {
-        return null;
-      }
-
-      const expectedSource = this.expectedCodexHostDir(userId);
-      const expected = normalizeMountPathForComparison(expectedSource);
-      const actual = normalizeMountPathForComparison(mountedCredential.mount.source);
-
-      return expected === actual
-        ? {
-            ...mountedCredential.mount,
-            target: mountedCredential.target
-          }
-        : null;
+      return login.trim() || null;
     } catch {
       return null;
     }
   }
-
-  private async userCredentialFileExists(userId: string) {
-    try {
-      await access(path.join(this.expectedCodexHostDir(userId), "auth.json"));
-      return true;
-    } catch {
-      return false;
-    }
-  }
-
-  private expectedCodexHostDir(userId: string) {
-    return this.secretPaths.providerDir(userId, "codex");
-  }
 }
+
+const notRunningError = {
+  error: {
+    code: "WORKSPACE_NOT_RUNNING" as const,
+    message: "Workspace container is not running."
+  }
+};
 
 const startFailed = (provider: AgentProvider) => ({
   error: {
@@ -734,21 +625,34 @@ const error = (
   status: "ERROR"
 });
 
+/** Runs as root, because the parent directory belongs to root in older workspaces. */
+const codexHomeDirectoryScript = [
+  "set -eu",
+  'mkdir -p "$SANDPILOT_CODEX_HOME"',
+  // Without -h, a link in the place of the directory would be followed.
+  'chown -h agent:agent "$SANDPILOT_CODEX_HOME"'
+].join("\n");
+
+/** Runs as the agent user, which can also change everything in the directory. */
 export const createCodexHomePreparationScript = () =>
   [
     "set -eu",
-    // Resuming needs the conversation that Codex stored here. Its own auth file may
-    // also be newer than the mounted one, because Codex refreshes tokens.
-    'if [ "${SANDPILOT_CODEX_RESUME:-0}" = 1 ]; then copy=-au; else copy=-a; rm -rf "$SANDPILOT_CODEX_HOME"; fi',
-    'mkdir -p "$SANDPILOT_CODEX_HOME"',
-    'cp "$copy" "$SANDPILOT_CODEX_SOURCE"/. "$SANDPILOT_CODEX_HOME"/',
-    'config_file="$SANDPILOT_CODEX_HOME/config.toml"',
-    'touch "$config_file"',
-    'if ! grep -Eq \'^\\[projects\\."/workspace"\\]\' "$config_file"; then',
-    '  printf \'\\n[projects."/workspace"]\\ntrust_level = "trusted"\\n\' >> "$config_file"',
+    "umask 077",
+    'cd "$SANDPILOT_CODEX_HOME"',
+    'if [ -z "$SANDPILOT_CODEX_LOGIN" ]; then',
+    "  rm -f auth.json .sandpilot-login",
+    "else",
+    // Codex refreshes its login here. Only a login of another account replaces it.
+    '  login="$(printf %s "$SANDPILOT_CODEX_LOGIN" | sha256sum | cut -d " " -f 1)"',
+    '  if [ ! -f auth.json ] || [ "$(cat .sandpilot-login 2>/dev/null || true)" != "$login" ]; then',
+    '    printf %s "$SANDPILOT_CODEX_LOGIN" > auth.json',
+    '    printf %s "$login" > .sandpilot-login',
+    "  fi",
     "fi",
-    'chown -R "$SANDPILOT_CODEX_USER:$SANDPILOT_CODEX_USER" "$SANDPILOT_CODEX_HOME"',
-    'chmod -R go-rwx "$SANDPILOT_CODEX_HOME"'
+    "touch config.toml",
+    'if ! grep -Eq \'^\\[projects\\."/workspace"\\]\' config.toml; then',
+    '  printf \'\\n[projects."/workspace"]\\ntrust_level = "trusted"\\n\' >> config.toml',
+    "fi"
   ].join("\n");
 
 export const createDockerAgentSessionClient = (
@@ -823,68 +727,37 @@ export const createDockerAgentSessionClient = (
 
   return {
     commandExists,
-    async getCodexCredentialMount(containerId, target) {
-      const inspect = await docker.getContainer(containerId).inspect();
-      const mount = inspect.Mounts.find((item) => item.Destination === target);
-
-      return mount
-        ? {
-            readOnly: mount.RW === false,
-            source: mount.Source
-          }
-        : null;
-    },
     async isContainerRunning(containerId) {
       const inspect = await docker.getContainer(containerId).inspect();
       return Boolean(inspect.State?.Running);
     },
-    async prepareCodexHome({
-      containerId,
-      resume,
-      sourceCodexHome,
-      user,
-      writableCodexHome
-    }) {
-      if (
-        ![credentialMountTarget, legacyCredentialMountTarget].includes(
-          sourceCodexHome
-        ) ||
-        !isSafeWritableCodexHome(writableCodexHome)
-      ) {
-        throw new Error("Unsafe Codex credential path");
+    async prepareCodexHome({ containerId, login, writableCodexHome }) {
+      if (!isSafeWritableCodexHome(writableCodexHome)) {
+        throw new Error("Unsafe Codex home path");
       }
 
-      const container = docker.getContainer(containerId);
-      const exec = await container.exec({
-        AttachStderr: true,
-        AttachStdout: true,
-        Cmd: [
-          "sh",
-          "-c",
-          createCodexHomePreparationScript()
-        ],
-        Env: [
-          `SANDPILOT_CODEX_HOME=${writableCodexHome}`,
-          `SANDPILOT_CODEX_RESUME=${resume ? 1 : 0}`,
-          `SANDPILOT_CODEX_SOURCE=${sourceCodexHome}`,
-          `SANDPILOT_CODEX_USER=${user}`
-        ],
-        Tty: false,
-        User: "root",
-        WorkingDir: "/workspace"
-      });
-      const stream = await exec.start({
-        Detach: false,
-        Tty: false
-      });
+      const run = async (user: string, script: string, env: string[]) => {
+        const exec = await docker.getContainer(containerId).exec({
+          AttachStderr: true,
+          AttachStdout: true,
+          Cmd: ["sh", "-c", script],
+          Env: [`SANDPILOT_CODEX_HOME=${writableCodexHome}`, ...env],
+          Tty: false,
+          User: user,
+          WorkingDir: "/"
+        });
 
-      await waitForExecStream(stream);
+        await waitForExecStream(await exec.start({ Detach: false, Tty: false }));
 
-      const inspect = await exec.inspect();
+        if ((await exec.inspect()).ExitCode !== 0) {
+          throw new Error("Failed to prepare writable Codex home");
+        }
+      };
 
-      if (inspect.ExitCode !== 0) {
-        throw new Error("Failed to prepare writable Codex home");
-      }
+      await run("root", codexHomeDirectoryScript, []);
+      await run("agent", createCodexHomePreparationScript(), [
+        `SANDPILOT_CODEX_LOGIN=${login ?? ""}`
+      ]);
     },
     async openAgent({
       codexHome,
