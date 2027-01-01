@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.0-alpha.7 - 2027-01-01
 
 ### Upgrading
 
@@ -25,6 +25,10 @@
 
 - Prompts with several lines reach the agent as one prompt.
 - On phones, the Git and Agent tabs show the diff and the terminal before the forms.
+
+### Fixed
+
+- An agent session that ends while no browser is open is marked as stopped.
 
 ## 0.1.0-alpha.6 - 2027-01-01
 
