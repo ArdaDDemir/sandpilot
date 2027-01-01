@@ -1,3 +1,4 @@
+import type { SessionCookieOptions } from "../auth/session.js";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type {
   WorkspaceFileReadResponse,
@@ -14,11 +15,15 @@ import type { WorkspaceStore } from "../workspaces/types.js";
 type WorkspaceFileRouteOptions = {
   auditEventStore?: AuditEventStore;
   authSecret: string;
-  isProduction: boolean;
+  sessionCookie: SessionCookieOptions;
   runnerClient: RunnerClient;
   userStore: AuthUserStore;
   workspaceStore: WorkspaceStore;
 };
+
+// A 1 MiB file can grow several times over once it is JSON-escaped. The runner
+// still enforces the real file size limit.
+const maxFileWriteBodyBytes = 8 * 1_048_576;
 
 const currentUserId = (request: FastifyRequest, reply: FastifyReply) => {
   if (!request.currentUser) {
@@ -219,6 +224,7 @@ export const registerWorkspaceFileRoutes = async (
   server.put<{ Params: { id: string } }>(
     "/workspaces/:id/files/write",
     {
+      bodyLimit: maxFileWriteBodyBytes,
       preHandler: authenticate
     },
     async (request, reply): Promise<WorkspaceFileWriteResponse | undefined> => {

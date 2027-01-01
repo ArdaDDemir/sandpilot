@@ -9,6 +9,25 @@ type CommandResult = {
   stderr: string;
 };
 
+// A repository can contain links that point anywhere in the container.
+const assertInsideWorkspace = String.raw`
+const assertInsideWorkspace = async (target) => {
+  const fs = require("node:fs/promises");
+  const path = require("node:path/posix");
+  for (let current = target; ; current = path.dirname(current)) {
+    const real = await fs.realpath(current).catch((error) => {
+      if (error.code !== "ENOENT") throw error;
+      return null;
+    });
+    if (real === null && !(await fs.lstat(current).catch(() => null))) continue;
+    if (real !== "/workspace" && !real?.startsWith("/workspace/")) {
+      throw new Error("The path is a link that leads outside /workspace or nowhere");
+    }
+    return;
+  }
+};
+`;
+
 const listScript = String.raw`
 const fs = require("node:fs/promises");
 const path = require("node:path/posix");
@@ -16,20 +35,22 @@ const target = process.argv[1];
 const workspaceRoot = "/workspace";
 
 (async () => {
+  await assertInsideWorkspace(target);
   const entries = await fs.readdir(target, { withFileTypes: true });
   const output = [];
 
   for (const entry of entries) {
     if (entry.name === ".git") continue;
     const fullPath = path.join(target, entry.name);
-    const stat = await fs.stat(fullPath);
+    // Broken symlinks cannot be followed but must not hide the rest of the folder.
+    const stat = await fs.stat(fullPath).catch(() => fs.lstat(fullPath));
     const relative = path.relative(workspaceRoot, fullPath);
 
     output.push({
       name: entry.name,
       path: relative,
-      size: entry.isDirectory() ? null : stat.size,
-      type: entry.isDirectory() ? "directory" : "file"
+      size: stat.isDirectory() ? null : stat.size,
+      type: stat.isDirectory() ? "directory" : "file"
     });
   }
 
@@ -51,6 +72,7 @@ const target = process.argv[1];
 const maxBytes = Number(process.argv[2]);
 
 (async () => {
+  await assertInsideWorkspace(target);
   const stat = await fs.stat(target);
   if (!stat.isFile()) {
     console.log(JSON.stringify({ error: { code: "FILE_OPERATION_FAILED", message: "Path is not a file" } }));
@@ -82,10 +104,26 @@ const fs = require("node:fs/promises");
 const path = require("node:path/posix");
 const target = process.argv[1];
 const maxBytes = Number(process.argv[2]);
-const encoded = process.argv[3] || "";
+const expectedBytes = Number(process.argv[3]);
+
+// Content arrives on stdin because Linux caps a single argument at 128 KiB. The
+// length is explicit so the script does not depend on the stream being closed.
+const readContent = async () => {
+  const chunks = [];
+  let received = 0;
+  if (expectedBytes === 0) return Buffer.alloc(0);
+  for await (const chunk of process.stdin) {
+    chunks.push(chunk);
+    received += chunk.length;
+    if (received >= expectedBytes) break;
+  }
+  if (received !== expectedBytes) throw new Error("File content was truncated");
+  return Buffer.concat(chunks);
+};
 
 (async () => {
-  const buffer = Buffer.from(encoded, "base64");
+  await assertInsideWorkspace(target);
+  const buffer = await readContent();
   if (buffer.length > maxBytes) {
     console.log(JSON.stringify({ error: { code: "FILE_TOO_LARGE", message: "File is too large for the editor" } }));
     return;
@@ -99,6 +137,8 @@ const encoded = process.argv[3] || "";
   await fs.mkdir(path.dirname(target), { recursive: true });
   await fs.writeFile(target, buffer);
   console.log(JSON.stringify({ size: buffer.length }));
+  process.exitCode = 0;
+  process.stdin.destroy();
 })().catch((error) => {
   console.error(error.message);
   process.exit(1);
@@ -127,22 +167,23 @@ export const createDockerWorkspaceFileClient = (
   const runNode = async (
     containerId: string,
     script: string,
-    args: string[]
+    args: string[],
+    input?: Buffer
   ): Promise<CommandResult> => {
     const container = docker.getContainer(containerId);
     const exec = await container.exec({
       AttachStderr: true,
-      AttachStdin: false,
+      AttachStdin: Boolean(input),
       AttachStdout: true,
-      Cmd: ["node", "-e", script, ...args],
+      Cmd: ["node", "-e", assertInsideWorkspace + script, "--", ...args],
       Tty: false,
       User: "agent",
       WorkingDir: "/workspace"
     });
     const stream = await exec.start({
       Detach: false,
-      hijack: false,
-      stdin: false,
+      hijack: Boolean(input),
+      stdin: Boolean(input),
       Tty: false
     });
     const stdout = new PassThrough();
@@ -154,11 +195,17 @@ export const createDockerWorkspaceFileClient = (
     stderr.on("data", (chunk: Buffer) => stderrChunks.push(chunk));
     docker.modem.demuxStream(stream, stdout, stderr);
 
-    await new Promise<void>((resolve, reject) => {
+    const finished = new Promise<void>((resolve, reject) => {
       stream.on("end", resolve);
       stream.on("close", resolve);
       stream.on("error", reject);
     });
+
+    if (input) {
+      stream.write(input);
+    }
+
+    await finished;
 
     return {
       exitCode: await waitForExitCode(exec),
@@ -196,14 +243,15 @@ export const createDockerWorkspaceFileClient = (
       );
     },
     async writeTextFile({ containerId, content, maxBytes, path }) {
-      const encodedContent = Buffer.from(content, "utf8").toString("base64");
+      const input = Buffer.from(content, "utf8");
 
       return parseJsonResult<{ size: number }>(
-        await runNode(containerId, writeScript, [
-          path,
-          String(maxBytes),
-          encodedContent
-        ])
+        await runNode(
+          containerId,
+          writeScript,
+          [path, String(maxBytes), String(input.length)],
+          input
+        )
       );
     }
   };

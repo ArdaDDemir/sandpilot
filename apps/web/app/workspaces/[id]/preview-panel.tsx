@@ -6,25 +6,10 @@ import type {
   PreviewPortResponse,
   PreviewPortsResponse
 } from "@sandpilot/shared";
+import { apiUrl, errorMessageFrom } from "../../api";
 
 type PreviewPanelProps = {
   workspaceId: string;
-};
-
-const apiUrl = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:4000";
-
-const errorMessageFrom = (body: unknown, fallback: string) => {
-  if (!body || typeof body !== "object") {
-    return fallback;
-  }
-
-  const error = (body as { error?: string | { message?: string } }).error;
-
-  if (typeof error === "string") {
-    return error;
-  }
-
-  return error?.message ?? fallback;
 };
 
 export function PreviewPanel({ workspaceId }: PreviewPanelProps) {
@@ -150,7 +135,7 @@ export function PreviewPanel({ workspaceId }: PreviewPanelProps) {
         <div className="files-toolbar">
           <div>
             <h2>Preview</h2>
-            <p>Expose a server already running inside this workspace.</p>
+            <p>View a server running in this workspace.</p>
           </div>
           <button
             className="secondary-button"
@@ -163,7 +148,7 @@ export function PreviewPanel({ workspaceId }: PreviewPanelProps) {
         </div>
 
         <label className="preview-port-field">
-          Internal port
+          Port
           <input
             inputMode="numeric"
             max={65535}
@@ -176,7 +161,7 @@ export function PreviewPanel({ workspaceId }: PreviewPanelProps) {
         </label>
 
         <button disabled={submitting} onClick={exposePort} type="button">
-          {submitting ? "Exposing" : "Expose Port"}
+          {submitting ? "Exposing..." : "Expose port"}
         </button>
 
         {error ? <p className="form-error">{error}</p> : null}
@@ -236,6 +221,7 @@ export function PreviewPanel({ workspaceId }: PreviewPanelProps) {
             {selectedPreview.status === "RUNNING" ? (
               <iframe
                 className="preview-frame"
+                sandbox="allow-downloads allow-forms allow-modals allow-popups allow-same-origin allow-scripts"
                 src={selectedPreview.previewUrl}
                 title={`Workspace preview port ${selectedPreview.internalPort}`}
               />
@@ -249,7 +235,7 @@ export function PreviewPanel({ workspaceId }: PreviewPanelProps) {
         ) : (
           <div className="file-placeholder">
             <h2>No preview selected</h2>
-            <p>Run a dev server with host 0.0.0.0, then expose its port.</p>
+            <p>Start a dev server in the terminal, then expose its port.</p>
           </div>
         )}
       </div>

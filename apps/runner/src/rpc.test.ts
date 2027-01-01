@@ -69,6 +69,33 @@ test("runner health treats Codex availability probe errors as unavailable", asyn
   await server.close();
 });
 
+test("runner RPC requires the shared token while health stays open", async () => {
+  const server = await createRunnerServer({
+    authToken: "runner-token",
+    codexCliAvailable: async () => true,
+    diagnosticsService: {
+      async getDiagnostics() {
+        return { checkedAt: new Date(0).toISOString(), checks: [], service: "runner" };
+      }
+    }
+  });
+  const status = async (url: string, authorization?: string) =>
+    (
+      await server.inject({
+        headers: authorization ? { authorization } : {},
+        url
+      })
+    ).statusCode;
+
+  assert.equal(await status("/health"), 200);
+  assert.equal(await status("/rpc/diagnostics"), 401);
+  assert.equal(await status("/rpc/diagnostics", "Bearer wrong"), 401);
+  assert.equal(await status("/rpc/diagnostics", "Bearer runner-token"), 200);
+  assert.equal(await status("/rpc/workspaces/terminal?containerId=x"), 401);
+
+  await server.close();
+});
+
 test("runner exposes diagnostics", async () => {
   const server = await createRunnerServer({
     diagnosticsService: {

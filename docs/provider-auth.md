@@ -1,6 +1,6 @@
 # Provider Auth
 
-Provider auth lets users connect external coding-agent providers such as Codex, Claude Code, OpenCode, and GitHub.
+Provider auth lets users connect external accounts. Codex and GitHub work today; Claude Code and OpenCode are placeholders.
 
 ## Codex Device Auth
 
@@ -35,7 +35,7 @@ Local Codex auth files are stored under the configured secrets root:
 ${SANDPILOT_SECRETS_DIR}/users/<sha256(userId)>/codex
 ```
 
-`SANDPILOT_SECRETS_DIR` defaults to `.sandpilot/secrets`. The user directory segment is a SHA-256 hash of the Sandpilot user id, so arbitrary user id text cannot escape the secrets root. Disconnecting Codex removes only that user's Codex directory.
+`SANDPILOT_SECRETS_DIR` defaults to `.sandpilot/secrets`, relative to `apps/runner`. The user directory segment is a SHA-256 hash of the Sandpilot user id, so arbitrary user id text cannot escape the secrets root. Disconnecting Codex removes only that user's Codex directory.
 
 ## Workspace Access
 
@@ -76,26 +76,26 @@ The protected API route `GET /system/runner-health` proxies that runner health d
 
 1. Install the Codex CLI.
 2. Confirm `codex --version` works for the same shell/user that starts the runner.
-3. Start Postgres and Redis:
+3. Start Postgres:
 
 ```bash
-docker compose -f infra/docker-compose.yml up -d
+docker compose -f infra/docker-compose.yml up -d --wait
 ```
 
 4. Run migrations:
 
 ```bash
-pnpm db:migrate
+pnpm db:migrate:deploy
 ```
 
 5. Start Sandpilot:
 
 ```bash
-pnpm dev
+pnpm dev:safe
 ```
 
 6. Register or log in through the web app.
-7. Open `Settings -> Providers`.
+7. Open `Providers`.
 8. Click `Connect` on Codex.
 9. If the host user is already logged in, Sandpilot should mark Codex
    `connected` immediately.
@@ -104,9 +104,14 @@ pnpm dev
 
 ## GitHub
 
-GitHub supports a v0 personal access token flow. Sandpilot verifies the token
-with GitHub, stores the credential encrypted in the database, and never returns
-the token to the browser.
+GitHub uses a personal access token. Sandpilot verifies the token with GitHub,
+stores it encrypted in the database, and never returns it to the browser. It is
+used when Sandpilot clones from or pushes to `https://github.com`, and is not sent
+to other hosts.
+
+Create a fine-grained token limited to the repositories you need, with `Contents`
+set to read and write. Code running in the workspace can read the token while a
+clone or push is in progress.
 
 OAuth app/device flows and SSH key management are future work.
 

@@ -558,7 +558,11 @@ export type RunnerAgentSessionStatusResponse = {
 };
 
 export type AgentSessionClientMessage = TerminalClientMessage;
-export type AgentSessionServerMessage = TerminalServerMessage;
+/**
+ * `seq` increases for every output message, also across resumed sessions. Buffered
+ * output is sent again on reconnect, and the number identifies what was stored.
+ */
+export type AgentSessionServerMessage = TerminalServerMessage & { seq?: number };
 
 export type WorkspaceFileEntry = {
   name: string;
@@ -600,6 +604,8 @@ export type WorkspaceFileWriteResponse = {
 };
 
 export type GitChangedFile = {
+  /** Set for renames and copies. */
+  originalPath?: string;
   path: string;
   status: string;
   staged: boolean;
@@ -653,6 +659,7 @@ export type WorkspaceGitCommitResponse = WorkspaceGitCommandResult;
 
 export type WorkspaceGitPushRequest = {
   containerId: string;
+  gitAuthHeader?: string | null;
   remote?: string | null;
   branch?: string | null;
 };
@@ -810,7 +817,7 @@ export type WorkspacePreviewProxyRequest = {
 
 export type WorkspacePreviewProxyResponse = {
   statusCode: number;
-  headers: Record<string, string>;
+  headers: Record<string, string | string[]>;
   bodyBase64: string;
 };
 
@@ -837,26 +844,26 @@ export const providerCatalog = [
   {
     provider: "CODEX",
     name: "Codex",
-    description: "Connect Codex auth to run Codex sessions inside Sandpilot workspaces.",
-    helperText: "Used for future Codex-powered coding sessions."
+    description: "Run Codex sessions in your workspaces with your own login.",
+    helperText: "Workspaces created after you connect can use this login."
   },
   {
     provider: "CLAUDE",
     name: "Claude Code",
-    description: "Connect Claude Code or API credentials for Claude-powered coding sessions.",
-    helperText: "Used for future Claude Code sessions inside workspaces."
+    description: "Run Claude Code sessions in your workspaces.",
+    helperText: "Planned. You can install and run it yourself in a workspace terminal."
   },
   {
     provider: "OPENCODE",
     name: "OpenCode",
-    description: "Connect OpenCode-compatible provider credentials.",
-    helperText: "Used for future OpenCode-compatible coding sessions."
+    description: "Run OpenCode sessions in your workspaces.",
+    helperText: "Planned. You can install and run it yourself in a workspace terminal."
   },
   {
     provider: "GITHUB",
     name: "GitHub",
-    description: "Connect GitHub credentials for clone, push, and pull request workflows.",
-    helperText: "Used for repository clone, push, and pull request workflows."
+    description: "Clone private repositories and push over HTTPS.",
+    helperText: "Uses a personal access token, stored encrypted on this server."
   }
 ] as const satisfies ReadonlyArray<{
   provider: ProviderKind;

@@ -1,6 +1,6 @@
 # Workspaces
 
-Sandpilot workspaces run inside isolated Docker containers created by the runner. The initial workspace image is a base developer environment only; it does not start agents, clone repositories automatically, or expose preview ports yet.
+Sandpilot workspaces run inside isolated Docker containers created by the runner. The image is a general development environment with Git, Node.js, Python and the Codex CLI.
 
 ## Image
 
@@ -16,10 +16,12 @@ It is based on Debian via the upstream Node.js LTS image and includes common dev
 - Git and OpenSSH client.
 - Build tools.
 - Python 3 and pip.
-- Node.js LTS and pnpm via Corepack.
-- Utilities such as jq, unzip, ripgrep, procps, lsof, net-tools, and iproute2.
+- Node.js LTS and pnpm.
+- Utilities such as less, nano, jq, unzip, ripgrep, procps, lsof, net-tools, and iproute2.
 
-The image installs the Codex CLI from the pinned `@openai/codex@0.128.0` npm package so v0 Codex sessions can run inside containers. The package can be overridden at build time with `--build-arg CODEX_CLI_PACKAGE=...` if a self-hosted operator wants to test another Codex CLI version. Claude Code is not installed in this base image yet.
+The image installs the Codex CLI from the pinned `@openai/codex@0.180.0` npm package so Codex sessions can run inside containers. The package can be overridden at build time with `--build-arg CODEX_CLI_PACKAGE=...` if a self-hosted operator wants to test another Codex CLI version. Claude Code is not installed.
+
+Existing workspaces keep the image they were created with. After rebuilding, create a new workspace to use the new image.
 
 ## User Model
 
@@ -46,6 +48,10 @@ docker compose -f infra/docker-compose.yml --profile workspace build workspace-i
 ```
 
 The compose service is for local image verification only. It does not mount the host Docker socket into the workspace container.
+
+## Resource Limits
+
+New containers can use at most 2048 processes. Set `SANDPILOT_WORKSPACE_MEMORY_MB` and `SANDPILOT_WORKSPACE_CPUS` in `.env` to also limit memory and CPU, for example `4096` and `2`.
 
 ## Lifecycle
 
@@ -132,7 +138,7 @@ The API verifies the user session and workspace ownership before proxying to the
 Status uses:
 
 ```bash
-git status --porcelain=v1 --untracked-files=all
+git status --porcelain=v1 -z --untracked-files=all
 ```
 
 Diff uses argv-based Git commands for unstaged and staged tracked changes:
@@ -164,7 +170,7 @@ git config user.email agent@sandpilot.local
 git config user.name Agent
 ```
 
-Push defaults to `origin` and the current branch. Remote credentials are not managed by Sandpilot yet, so they must already be available inside the workspace.
+Push defaults to `origin` and the current branch. For `https://github.com` remotes, Sandpilot uses the connected GitHub token. For other remotes, set up credentials inside the workspace.
 
 ## Preview Ports
 
@@ -182,7 +188,7 @@ Local preview URLs use the API path proxy:
 /previews/<previewPortId>/
 ```
 
-For production, configure `PREVIEW_BASE_DOMAIN` and put a wildcard-capable reverse proxy such as Caddy in front of Sandpilot. See `docs/preview.md`.
+See [Preview ports](preview.md).
 
 ## Activity And Audit Events
 
@@ -239,7 +245,3 @@ docker run --rm sandpilot-workspace:local bash -lc "touch /workspace/smoke-test 
 ```
 
 Expected user output is `agent`.
-
-## Future Work
-
-Future runner work will add stronger production preview routing, richer session metadata, and first-class Git credential management.

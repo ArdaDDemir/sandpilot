@@ -1,49 +1,33 @@
 "use client";
 
-import type { FormEvent } from "react";
-import { useState } from "react";
 import Link from "next/link";
+import { useState, type FormEvent } from "react";
 import type { WorkspaceCard, WorkspaceResponse } from "@sandpilot/shared";
+import { apiUrl, errorMessageFrom } from "../api";
+import { canStart, runLifecycleAction } from "./lifecycle";
+import { WorkspaceStatusLabel } from "./status";
 
 type WorkspaceListProps = {
   initialWorkspaces: WorkspaceCard[];
+  showCreateForm?: boolean;
 };
 
-const apiUrl = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:4000";
+const repoLabel = (repoUrl: string | null) =>
+  repoUrl?.replace(/^https:\/\//, "").replace(/\.git$/, "") ?? "No repository";
 
-const actionErrorMessage = async (response: Response) => {
-  const body = (await response.json().catch(() => null)) as {
-    error?: string | { message?: string };
-  } | null;
+const formatUpdated = (updatedAt: string) =>
+  new Intl.DateTimeFormat("en", { dateStyle: "medium" }).format(new Date(updatedAt));
 
-  if (typeof body?.error === "string") {
-    return body.error;
-  }
-
-  return body?.error?.message ?? "Workspace action failed";
-};
-
-export function WorkspaceList({ initialWorkspaces }: WorkspaceListProps) {
+export function WorkspaceList({
+  initialWorkspaces,
+  showCreateForm = false
+}: WorkspaceListProps) {
   const [workspaces, setWorkspaces] = useState(initialWorkspaces);
   const [name, setName] = useState("");
   const [repoUrl, setRepoUrl] = useState("");
   const [pendingId, setPendingId] = useState<string | null>(null);
   const [isCreating, setIsCreating] = useState(false);
   const [error, setError] = useState<string | null>(null);
-
-  const upsertWorkspace = (nextWorkspace: WorkspaceCard) => {
-    setWorkspaces((current) => {
-      const existing = current.some((workspace) => workspace.id === nextWorkspace.id);
-
-      if (!existing) {
-        return [nextWorkspace, ...current];
-      }
-
-      return current.map((workspace) =>
-        workspace.id === nextWorkspace.id ? nextWorkspace : workspace
-      );
-    });
-  };
 
   const createWorkspace = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -52,146 +36,139 @@ export function WorkspaceList({ initialWorkspaces }: WorkspaceListProps) {
 
     try {
       const response = await fetch(`${apiUrl}/workspaces`, {
-        body: JSON.stringify({
-          name,
-          repoUrl
-        }),
+        body: JSON.stringify({ name, repoUrl }),
         credentials: "include",
-        headers: {
-          "Content-Type": "application/json"
-        },
+        headers: { "Content-Type": "application/json" },
         method: "POST"
       });
+      const body: unknown = await response.json().catch(() => null);
 
       if (!response.ok) {
-        setError(await actionErrorMessage(response));
+        setError(errorMessageFrom(body, "Failed to create the workspace"));
         return;
       }
 
-      const body = (await response.json()) as WorkspaceResponse;
-      upsertWorkspace(body.workspace);
+      const { workspace } = body as WorkspaceResponse;
+      setWorkspaces((current) => [workspace, ...current]);
       setName("");
       setRepoUrl("");
+    } catch {
+      setError("Failed to create the workspace. The API did not respond.");
     } finally {
       setIsCreating(false);
     }
   };
 
-  const runLifecycleAction = async (
-    workspace: WorkspaceCard,
-    action: "start" | "stop"
-  ) => {
+  const runAction = async (workspaceId: string, action: "start" | "stop") => {
     setError(null);
-    setPendingId(workspace.id);
+    setPendingId(workspaceId);
+    const result = await runLifecycleAction(workspaceId, action);
+    setPendingId(null);
 
-    try {
-      const response = await fetch(
-        `${apiUrl}/workspaces/${workspace.id}/${action}`,
-        {
-          credentials: "include",
-          method: "POST"
-        }
-      );
-
-      if (!response.ok) {
-        setError(await actionErrorMessage(response));
-        return;
-      }
-
-      const body = (await response.json()) as WorkspaceResponse;
-      upsertWorkspace(body.workspace);
-    } finally {
-      setPendingId(null);
+    if ("error" in result) {
+      setError(result.error);
+      return;
     }
+
+    setWorkspaces((current) =>
+      current.map((item) => (item.id === workspaceId ? result.workspace : item))
+    );
   };
 
   return (
-    <section className="workspace-manager" aria-label="Workspace manager">
-      <form className="workspace-form" onSubmit={createWorkspace}>
-        <h2>Create Workspace</h2>
-        <label>
-          Name
-          <input
-            maxLength={120}
-            onChange={(event) => setName(event.target.value)}
-            required
-            type="text"
-            value={name}
-          />
-        </label>
-        <label>
-          Repository URL
-          <input
-            onChange={(event) => setRepoUrl(event.target.value)}
-            placeholder="https://github.com/org/repo.git or git@github.com:org/repo.git"
-            type="text"
-            value={repoUrl}
-          />
-        </label>
-        {error ? <p className="form-error">{error}</p> : null}
-        <button disabled={isCreating} type="submit">
-          Create Workspace
-        </button>
-      </form>
+    <>
+      {showCreateForm ? (
+        <form className="create-form" onSubmit={createWorkspace}>
+          <label>
+            Name
+            <input
+              maxLength={120}
+              name="name"
+              onChange={(event) => setName(event.target.value)}
+              required
+              type="text"
+              value={name}
+            />
+          </label>
+          <label>
+            Git repository (optional)
+            <input
+              name="repoUrl"
+              onChange={(event) => setRepoUrl(event.target.value)}
+              placeholder="https://github.com/org/repo.git"
+              type="text"
+              value={repoUrl}
+            />
+          </label>
+          <button disabled={isCreating} type="submit">
+            {isCreating ? "Creating..." : "Create workspace"}
+          </button>
+        </form>
+      ) : null}
 
-      <div className="workspace-card-grid">
-        {workspaces.length === 0 ? (
-          <article className="workspace-empty">
-            <h2>No workspaces yet</h2>
-            <p>Create a workspace to start a Docker-backed coding environment.</p>
-          </article>
-        ) : (
-          workspaces.map((workspace) => {
-            const isPending = pendingId === workspace.id;
-            const canStart =
-              workspace.status === "STOPPED" || workspace.status === "ERROR";
-            const canStop = workspace.status === "RUNNING";
+      {error ? (
+        <p className="form-error" role="alert">
+          {error}
+        </p>
+      ) : null}
 
-            return (
-              <article className="workspace-card" key={workspace.id}>
-                <div className="workspace-card-header">
-                  <div>
-                    <h2>{workspace.name}</h2>
-                    <p>{workspace.repoUrl ?? "No repository configured"}</p>
-                  </div>
-                  <span className={`status-pill status-${workspace.status.toLowerCase()}`}>
-                    {workspace.status.toLowerCase()}
-                  </span>
-                </div>
-                <div className="workspace-meta">
-                  <span>{workspace.defaultBranch ?? "Branch not detected"}</span>
-                  <span>{workspace.containerId ?? "Container pending"}</span>
-                  <span>{workspace.volumeName ?? "Volume pending"}</span>
-                </div>
-                <div className="provider-actions">
-                  <Link className="text-button" href={`/workspaces/${workspace.id}`}>
-                    Details
-                  </Link>
-                  {canStart ? (
-                    <button
-                      disabled={isPending}
-                      onClick={() => runLifecycleAction(workspace, "start")}
-                      type="button"
-                    >
-                      Start
-                    </button>
-                  ) : null}
-                  {canStop ? (
-                    <button
-                      className="secondary-button"
-                      disabled={isPending}
-                      onClick={() => runLifecycleAction(workspace, "stop")}
-                      type="button"
-                    >
-                      Stop
-                    </button>
-                  ) : null}
-                </div>
-              </article>
-            );
-          })
-        )}
-      </div>
-    </section>
+      {workspaces.length === 0 ? (
+        <div className="empty">
+          <h2>No workspaces yet</h2>
+          <p>
+            A workspace is a container with its own files, terminal and Git checkout.{" "}
+            {showCreateForm ? (
+              "Name one above to start."
+            ) : (
+              <Link href="/workspaces">Create your first workspace</Link>
+            )}
+          </p>
+        </div>
+      ) : (
+        <ul className="strips">
+          {workspaces.map((workspace) => (
+            <li
+              className={`strip strip-${workspace.status.toLowerCase()}`}
+              key={workspace.id}
+            >
+              <Link className="strip-name" href={`/workspaces/${workspace.id}`}>
+                {workspace.name}
+              </Link>
+              <span className="strip-repo" title={workspace.repoUrl ?? undefined}>
+                {repoLabel(workspace.repoUrl)}
+              </span>
+              <span>{workspace.defaultBranch ?? "No branch"}</span>
+              <span>
+                <WorkspaceStatusLabel status={workspace.status} />
+              </span>
+              <time dateTime={workspace.updatedAt}>
+                {formatUpdated(workspace.updatedAt)}
+              </time>
+              <span className="strip-action">
+                {workspace.status === "RUNNING" ? (
+                  <button
+                    className="secondary-button"
+                    disabled={pendingId === workspace.id}
+                    onClick={() => runAction(workspace.id, "stop")}
+                    type="button"
+                  >
+                    {pendingId === workspace.id ? "Stopping..." : "Stop"}
+                  </button>
+                ) : canStart(workspace) ? (
+                  <button
+                    className="secondary-button"
+                    disabled={pendingId === workspace.id}
+                    onClick={() => runAction(workspace.id, "start")}
+                    type="button"
+                  >
+                    {pendingId === workspace.id ? "Starting..." : "Start"}
+                  </button>
+                ) : null}
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </>
   );
 }

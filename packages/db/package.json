@@ -11,6 +11,7 @@
     }
   },
   "scripts": {
+    "postinstall": "prisma generate --schema=./prisma/schema.prisma",
     "build": "dotenv -e ../../.env -- prisma generate --schema=./prisma/schema.prisma && tsc -p tsconfig.json",
     "db:migrate": "dotenv -e ../../.env -- prisma migrate dev --schema=./prisma/schema.prisma",
     "db:migrate:deploy": "dotenv -e ../../.env -- prisma migrate deploy --schema=./prisma/schema.prisma",
@@ -27,9 +28,9 @@
   "devDependencies": {
     "@types/bcrypt": "6.0.0",
     "@types/node": "24.12.2",
-    "dotenv-cli": "11.0.0",
+    "dotenv-cli": "11.1.0",
     "prisma": "6.19.3",
-    "tsx": "4.21.0",
+    "tsx": "4.23.18",
     "typescript": "5.9.3"
   }
 }

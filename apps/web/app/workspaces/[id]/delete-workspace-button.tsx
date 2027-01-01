@@ -2,26 +2,11 @@
 
 import { useRouter } from "next/navigation";
 import { useState } from "react";
+import { apiUrl, errorMessageFrom } from "../../api";
 
 type DeleteWorkspaceButtonProps = {
   workspaceId: string;
   workspaceName: string;
-};
-
-const apiUrl = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:4000";
-
-const errorMessageFrom = (body: unknown) => {
-  if (!body || typeof body !== "object") {
-    return "Failed to delete workspace";
-  }
-
-  const error = (body as { error?: string | { message?: string } }).error;
-
-  if (typeof error === "string") {
-    return error;
-  }
-
-  return error?.message ?? "Failed to delete workspace";
 };
 
 export function DeleteWorkspaceButton({
@@ -51,7 +36,7 @@ export function DeleteWorkspaceButton({
       });
 
       if (!response.ok) {
-        setError(errorMessageFrom(await response.json()));
+        setError(errorMessageFrom(await response.json(), "Failed to delete workspace"));
         return;
       }
 

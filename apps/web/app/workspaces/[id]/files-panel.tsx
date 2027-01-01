@@ -1,7 +1,7 @@
 "use client";
 
 import dynamic from "next/dynamic";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, useRef } from "react";
 import { javascript } from "@codemirror/lang-javascript";
 import type {
   WorkspaceFileEntry,
@@ -9,16 +9,16 @@ import type {
   WorkspaceFilesListResponse,
   WorkspaceFileWriteResponse
 } from "@sandpilot/shared";
+import { apiUrl } from "../../api";
 
 const CodeMirror = dynamic(() => import("@uiw/react-codemirror"), {
   ssr: false
 });
 
 type FilesPanelProps = {
+  active: boolean;
   workspaceId: string;
 };
-
-const apiUrl = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:4000";
 
 const parentPathOf = (path: string) => {
   const parts = path.split("/").filter(Boolean);
@@ -27,8 +27,15 @@ const parentPathOf = (path: string) => {
 };
 
 const displayPath = (path: string) => {
-  return path ? `/${path}` : "/workspace";
+  return path ? `/workspace/${path}` : "/workspace";
 };
+
+const formatBytes = (bytes: number) =>
+  bytes < 1024
+    ? `${bytes} B`
+    : bytes < 1_048_576
+      ? `${(bytes / 1024).toFixed(1)} KB`
+      : `${(bytes / 1_048_576).toFixed(1)} MB`;
 
 const fileLanguageExtensions = (path: string) => {
   if (/\.(js|jsx|ts|tsx|json|mjs|cjs)$/i.test(path)) {
@@ -38,7 +45,7 @@ const fileLanguageExtensions = (path: string) => {
   return [];
 };
 
-export function FilesPanel({ workspaceId }: FilesPanelProps) {
+export function FilesPanel({ active, workspaceId }: FilesPanelProps) {
   const [content, setContent] = useState("");
   const [currentPath, setCurrentPath] = useState("");
   const [dirty, setDirty] = useState(false);
@@ -49,10 +56,16 @@ export function FilesPanel({ workspaceId }: FilesPanelProps) {
   const [saving, setSaving] = useState(false);
   const [status, setStatus] = useState("Select a file to preview or edit.");
 
+  // Always current, unlike the value captured by a running save.
+  const contentRef = useRef("");
+  const [prefersDark, setPrefersDark] = useState(false);
+
   const extensions = useMemo(
     () => (openFile ? fileLanguageExtensions(openFile) : []),
     [openFile]
   );
+
+  const discardMessage = `Discard unsaved changes to ${openFile ?? "this file"}?`;
 
   const loadDirectory = async (path: string) => {
     setError(null);
@@ -82,12 +95,18 @@ export function FilesPanel({ workspaceId }: FilesPanelProps) {
       const next = body as WorkspaceFilesListResponse;
       setCurrentPath(next.path);
       setEntries(next.entries);
+    } catch {
+      setError("Failed to load files");
     } finally {
       setLoading(false);
     }
   };
 
   const openTextFile = async (path: string) => {
+    if (dirty && !window.confirm(discardMessage)) {
+      return;
+    }
+
     setError(null);
     setStatus("Opening file...");
 
@@ -114,10 +133,11 @@ export function FilesPanel({ workspaceId }: FilesPanelProps) {
       }
 
       const next = body as WorkspaceFileReadResponse;
+      contentRef.current = next.content;
       setContent(next.content);
       setDirty(false);
       setOpenFile(next.path);
-      setStatus(`${next.size} bytes`);
+      setStatus(formatBytes(next.size));
     } catch {
       setError("Failed to open file");
       setStatus("Open failed");
@@ -129,6 +149,7 @@ export function FilesPanel({ workspaceId }: FilesPanelProps) {
       return;
     }
 
+    const savedContent = contentRef.current;
     setSaving(true);
     setError(null);
 
@@ -137,7 +158,7 @@ export function FilesPanel({ workspaceId }: FilesPanelProps) {
         `${apiUrl}/workspaces/${workspaceId}/files/write`,
         {
           body: JSON.stringify({
-            content,
+            content: savedContent,
             path: openFile
           }),
           credentials: "include",
@@ -162,17 +183,63 @@ export function FilesPanel({ workspaceId }: FilesPanelProps) {
       }
 
       const saved = body as WorkspaceFileWriteResponse;
-      setDirty(false);
-      setStatus(`Saved ${saved.size} bytes`);
+      // Typing continues while the request runs.
+      setDirty(contentRef.current !== savedContent);
+      setStatus(`Saved ${formatBytes(saved.size)}`);
       await loadDirectory(currentPath);
+    } catch {
+      setError("Failed to save file");
     } finally {
       setSaving(false);
     }
   };
 
   useEffect(() => {
-    void loadDirectory("");
-  }, [workspaceId]);
+    const query = window.matchMedia("(prefers-color-scheme: dark)");
+    const update = () => setPrefersDark(query.matches);
+
+    update();
+    query.addEventListener("change", update);
+    return () => query.removeEventListener("change", update);
+  }, []);
+
+  // Git, the terminal or an agent may have changed files while another tab was open.
+  useEffect(() => {
+    if (!active) {
+      return;
+    }
+
+    void loadDirectory(currentPath);
+
+    if (openFile && !dirty) {
+      void openTextFile(openFile);
+    }
+  }, [active, workspaceId]);
+
+  useEffect(() => {
+    if (!dirty) {
+      return;
+    }
+
+    const onBeforeUnload = (event: BeforeUnloadEvent) => event.preventDefault();
+    // Links inside the dashboard do not unload the page.
+    const onClick = (event: MouseEvent) => {
+      const link = event.target instanceof Element && event.target.closest("a[href]");
+
+      if (link && !link.hasAttribute("target") && !window.confirm(discardMessage)) {
+        event.preventDefault();
+        event.stopPropagation();
+      }
+    };
+
+    window.addEventListener("beforeunload", onBeforeUnload);
+    document.addEventListener("click", onClick, true);
+
+    return () => {
+      window.removeEventListener("beforeunload", onBeforeUnload);
+      document.removeEventListener("click", onClick, true);
+    };
+  }, [dirty, discardMessage]);
 
   return (
     <section className="files-panel" aria-label="Workspace files">
@@ -228,7 +295,7 @@ export function FilesPanel({ workspaceId }: FilesPanelProps) {
                 <small>
                   {entry.type === "directory"
                     ? "folder"
-                    : `${entry.size ?? 0} bytes`}
+                    : formatBytes(entry.size ?? 0)}
                 </small>
               </button>
             ))
@@ -243,7 +310,7 @@ export function FilesPanel({ workspaceId }: FilesPanelProps) {
             <p>{dirty ? "Unsaved changes" : status}</p>
           </div>
           <button disabled={!openFile || !dirty || saving} onClick={saveFile} type="button">
-            {saving ? "Saving" : "Save"}
+            {saving ? "Saving..." : "Save"}
           </button>
         </div>
 
@@ -254,19 +321,20 @@ export function FilesPanel({ workspaceId }: FilesPanelProps) {
             <CodeMirror
               basicSetup
               extensions={extensions}
-              height="520px"
+              height="100%"
               onChange={(value) => {
+                contentRef.current = value;
                 setContent(value);
                 setDirty(true);
               }}
-              theme="light"
+              theme={prefersDark ? "dark" : "light"}
               value={content}
             />
           </div>
         ) : (
           <div className="file-placeholder">
             <h2>No file selected</h2>
-            <p>Choose a text file from the explorer.</p>
+            <p>Choose a file to view or edit it.</p>
           </div>
         )}
       </div>

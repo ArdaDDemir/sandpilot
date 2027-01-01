@@ -7,12 +7,9 @@ assume workspace data and provider auth files are sensitive.
 
 ## Operator-Owned State
 
-Sandpilot alpha stores important state in four places:
+Sandpilot alpha stores important state in three places:
 
 - PostgreSQL data in the `sandpilot-postgres` Docker volume.
-- Redis data in the `sandpilot-redis` Docker volume. Redis is currently light
-  coordination state, but keep it with the install state unless you are doing a
-  clean reset.
 - Workspace Docker volumes created by the runner for user workspaces.
 - Provider auth files under `SANDPILOT_SECRETS_DIR`.
 
@@ -38,12 +35,12 @@ Back up provider secrets separately and restrict the archive permissions:
 
 ```bash
 mkdir -p backups
-tar -czf backups/sandpilot-secrets-$(date +%Y%m%d-%H%M%S).tgz .sandpilot/secrets
+tar -czf backups/sandpilot-secrets-$(date +%Y%m%d-%H%M%S).tgz apps/runner/.sandpilot/secrets
 chmod 600 backups/sandpilot-secrets-*.tgz
 ```
 
-If `SANDPILOT_SECRETS_DIR` points somewhere else, replace `.sandpilot/secrets`
-with that path.
+A relative `SANDPILOT_SECRETS_DIR` starts at `apps/runner`. If yours is not the
+default, replace `apps/runner/.sandpilot/secrets` with its location.
 
 Workspace volumes contain checked-out repositories, generated files, and any
 agent-written state. For alpha installs, prefer pushing important repository
@@ -56,10 +53,10 @@ backup tool while Sandpilot is stopped.
 Restore onto a fresh checkout that uses the same Sandpilot version or a version
 whose migrations you have tested.
 
-1. Start Postgres and Redis:
+1. Start Postgres:
 
 ```bash
-docker compose -f infra/docker-compose.yml up -d postgres redis
+docker compose -f infra/docker-compose.yml up -d --wait postgres
 ```
 
 2. Restore the database:
@@ -73,9 +70,8 @@ docker compose -f infra/docker-compose.yml exec -T postgres \
 3. Restore provider secrets:
 
 ```bash
-mkdir -p .sandpilot
 tar -xzf backups/sandpilot-secrets.tgz
-chmod -R go-rwx .sandpilot/secrets
+chmod -R go-rwx apps/runner/.sandpilot/secrets
 ```
 
 4. Rebuild the workspace image and run diagnostics:
@@ -99,8 +95,8 @@ to remove the Sandpilot-owned container and volume for that workspace.
 Before manual cleanup, inspect state:
 
 ```bash
-docker ps -a --filter "name=sandpilot-workspace-"
-docker volume ls --filter "name=sandpilot"
+docker ps -a --filter "name=sandpilot_ws_"
+docker volume ls --filter "name=sandpilot_vol_"
 docker image ls sandpilot-workspace
 ```
 
@@ -108,7 +104,7 @@ Remove stopped Sandpilot workspace containers only after confirming they are not
 needed:
 
 ```bash
-docker ps -a --filter "name=sandpilot-workspace-" --filter "status=exited"
+docker ps -a --filter "name=sandpilot_ws_" --filter "status=exited"
 ```
 
 Remove a specific container or volume by exact name only:
@@ -118,13 +114,9 @@ docker rm <container-name>
 docker volume rm <volume-name>
 ```
 
-Do not run broad Docker prune commands on a shared host unless you have reviewed
-what they will delete:
-
-```bash
-docker system df
-docker system prune --volumes --dry-run
-```
+Check disk usage with `docker system df`. Avoid `docker system prune` on a Sandpilot
+host: it removes every stopped container, including stopped workspaces, and has no
+dry run.
 
 Provider secret cleanup should normally happen through provider disconnect
 actions. Manual deletion of `SANDPILOT_SECRETS_DIR` signs users out of provider
@@ -140,12 +132,15 @@ For alpha deployments beyond a local laptop:
 - Keep `RUNNER_HOST=127.0.0.1` for single-host installs.
 - Set `RUNNER_HOST` to a private interface only when the API and runner run on
   separate trusted hosts.
-- Keep `API_HOST=0.0.0.0` only when a firewall or reverse proxy controls public
-  access to the API.
+- Keep `API_HOST=127.0.0.1` when the reverse proxy runs on the same host.
 - Set `RUNNER_URL` to the private runner URL that only the API can reach.
 - Set `NEXT_PUBLIC_API_URL` to the public API origin used by the browser.
 - Set `CORS_ORIGIN` to the exact web origin.
-- Use a long random `AUTH_SECRET`.
+- Set `COOKIE_DOMAIN` when the dashboard and the API use different hostnames.
+- Use a long random `AUTH_SECRET`. Changing it later logs everyone out and makes
+  stored GitHub tokens unreadable, so reconnect GitHub afterwards.
+- Set `SANDPILOT_WORKSPACE_MEMORY_MB` and `SANDPILOT_WORKSPACE_CPUS` to stop one
+  workspace from using the whole host. They apply to workspaces created later.
 - Set `SANDPILOT_SEED_EMAIL` and `SANDPILOT_SEED_PASSWORD` before seeding.
 - Restrict `SANDPILOT_SECRETS_DIR` permissions to the service user.
 - Monitor disk usage for Docker volumes, images, and database backups.
@@ -160,9 +155,8 @@ Public internet
               -> Docker daemon
 ```
 
-Preview domains need the same care. Local preview URLs are authenticated through
-the API. Wildcard preview domains should sit behind an auth-aware edge before
-they are exposed outside a trusted network.
+Previews are authenticated through the API. Leave `PREVIEW_BASE_DOMAIN` empty; see
+[Preview ports](preview.md).
 
 ## Routine Checks
 
@@ -172,9 +166,8 @@ Run these checks before publishing an alpha release or after server maintenance:
 pnpm check:requirements
 pnpm typecheck
 pnpm lint
-pnpm --filter @sandpilot/api test
-pnpm --filter @sandpilot/runner test
-pnpm --filter @sandpilot/web build
+pnpm test
+pnpm build
 pnpm smoke:local
 ```
 
@@ -185,5 +178,9 @@ test too:
 pnpm smoke:workspace
 ```
 
-Open `/system/diagnostics` and confirm API, runner, database, Redis, Docker,
-workspace image, and secrets directory readiness before relying on the install.
+Open `/system/diagnostics` and confirm API, runner, database, Docker,
+workspace image, secrets directory readiness, Docker disk usage, and
+Sandpilot-owned workspace container/volume counts before relying on the install.
+Warnings about Docker usage or workspace resources are not hard failures, but
+they are a prompt to review `docker system df`, stopped workspace containers,
+and old workspace volumes before the host runs out of disk.

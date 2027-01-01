@@ -24,6 +24,11 @@ const defaultEnv = {
   NEXT_PUBLIC_API_URL: "http://localhost:4000"
 };
 
+const publishedAuthSecrets = [
+  "change-this-to-a-long-random-secret",
+  "dev-only-change-this-secret-before-running-sandpilot"
+];
+
 const isWindows = process.platform === "win32";
 
 const parseEnvFile = (path = ".env") => {
@@ -120,6 +125,15 @@ export const validateDevConfig = (
     });
   }
 
+  if (publishedAuthSecrets.includes(env.AUTH_SECRET ?? "")) {
+    results.push({
+      details: "AUTH_SECRET still has the example value.",
+      fix: "Set AUTH_SECRET in .env to the output of: openssl rand -base64 48",
+      level: "error",
+      name: "AUTH_SECRET"
+    });
+  }
+
   if (portFromUrl(runnerUrl, runnerPort) !== runnerPort) {
     results.push({
       details: `RUNNER_URL (${runnerUrl}) does not match RUNNER_PORT (${runnerPort}).`,
@@ -182,9 +196,7 @@ type ServiceReachabilityOptions = {
 
 const endpointFromUrl = (value: string) => {
   const url = new URL(value);
-  const fallbackPort =
-    url.protocol === "postgresql:" || url.protocol === "postgres:" ? 5432 : 6379;
-  const port = Number.parseInt(url.port || `${fallbackPort}`, 10);
+  const port = Number.parseInt(url.port || "5432", 10);
 
   if (!url.hostname || !Number.isInteger(port)) {
     throw new Error("URL is missing a host or port");
@@ -218,7 +230,7 @@ export const createServiceReachabilityResult = (
   if (!options.url) {
     return {
       details: `${options.name} URL is missing.`,
-      fix: `Set ${options.name === "Database" ? "DATABASE_URL" : "REDIS_URL"} in .env.`,
+      fix: "Set DATABASE_URL in .env.",
       level: options.missingLevel,
       name: options.name
     };
@@ -227,7 +239,7 @@ export const createServiceReachabilityResult = (
   if (reachable === null) {
     return {
       details: `${options.name} URL could not be parsed.`,
-      fix: `Check ${options.name === "Database" ? "DATABASE_URL" : "REDIS_URL"} in .env.`,
+      fix: "Check DATABASE_URL in .env.",
       level: options.unavailableLevel,
       name: options.name
     };
@@ -243,10 +255,7 @@ export const createServiceReachabilityResult = (
 
   return {
     details: `${options.name} endpoint is not reachable at ${options.url}.`,
-    fix:
-      options.name === "Database"
-        ? "Start Postgres with: docker compose -f infra/docker-compose.yml up -d postgres"
-        : "Start Redis with: docker compose -f infra/docker-compose.yml up -d redis",
+    fix: "Start Postgres with: docker compose -f infra/docker-compose.yml up -d --wait",
     level: options.unavailableLevel,
     name: options.name
   };
@@ -283,7 +292,7 @@ const findWindowsPortOwner = (port: number): PortOwner | null => {
   });
   const line = output
     .split(/\r?\n/)
-    .find((item) => item.includes(`:${port}`) && item.includes("LISTENING"));
+    .find((item) => new RegExp(`^\\s*TCP\\s+\\S+:${port}\\s.*LISTENING`).test(item));
   const pid = Number.parseInt(line?.trim().split(/\s+/).at(-1) ?? "", 10);
 
   if (!Number.isInteger(pid)) {
@@ -365,7 +374,7 @@ export const runDevPreflight = async () => {
   const apiPort = parsePort(env.API_PORT, 4000);
   const runnerPort = parsePort(env.RUNNER_PORT, 4001);
   const ports = [
-    ["Web", 3000],
+    ["Web", parsePort(env.WEB_PORT, 3000)],
     ["API", apiPort],
     ["Runner", runnerPort]
   ] as const;
@@ -402,15 +411,6 @@ export const runDevPreflight = async () => {
   );
 
   results.push(
-    await checkServiceReachability({
-      missingLevel: "warning",
-      name: "Redis",
-      unavailableLevel: "warning",
-      url: env.REDIS_URL
-    })
-  );
-
-  results.push(
     commandExists(isWindows ? "codex.cmd" : "codex", ["--version"]) ||
       (isWindows && commandExists("codex.exe", ["--version"])) ||
       (isWindows && commandExists("codex", ["--version"]))
@@ -429,6 +429,7 @@ export const runDevPreflight = async () => {
         }
   );
 
+  const workspaceImage = env.SANDPILOT_WORKSPACE_IMAGE || "sandpilot-workspace:local";
   const dockerAvailable = commandExists("docker", ["version"]);
   results.push(
     dockerAvailable
@@ -446,14 +447,14 @@ export const runDevPreflight = async () => {
   );
 
   results.push(
-    dockerAvailable && commandExists("docker", ["image", "inspect", "sandpilot-workspace:local"])
+    dockerAvailable && commandExists("docker", ["image", "inspect", workspaceImage])
       ? {
-          details: "sandpilot-workspace:local exists.",
+          details: `${workspaceImage} exists.`,
           level: "ok",
           name: "Workspace image"
         }
       : {
-          details: "sandpilot-workspace:local was not found or Docker is unavailable.",
+          details: `${workspaceImage} was not found or Docker is unavailable.`,
           fix: "Run pnpm workspace:image:build after Docker is running.",
           level: "warning",
           name: "Workspace image"
@@ -473,7 +474,7 @@ export const runDevPreflight = async () => {
     return 1;
   }
 
-  console.log("\nPreflight passed. You can start Sandpilot with pnpm dev.");
+  console.log("\nPreflight passed.");
   return 0;
 };
 

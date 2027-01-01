@@ -2,27 +2,21 @@
 
 import { useEffect, useRef, useState } from "react";
 import type { TerminalServerMessage } from "@sandpilot/shared";
+import { apiSocketUrl } from "../../api";
+import { terminalOptions } from "../../terminal-theme";
 
 type TerminalPanelProps = {
   workspaceId: string;
 };
 
-const apiUrl = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:4000";
-
-const terminalUrlFor = (workspaceId: string) => {
-  const baseUrl = apiUrl
-    .replace(/^http:/, "ws:")
-    .replace(/^https:/, "wss:")
-    .replace(/\/+$/, "");
-
-  return `${baseUrl}/workspaces/${encodeURIComponent(workspaceId)}/terminal`;
-};
+const terminalUrlFor = (workspaceId: string) =>
+  apiSocketUrl(`/workspaces/${encodeURIComponent(workspaceId)}/terminal`);
 
 export function TerminalPanel({ workspaceId }: TerminalPanelProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const socketRef = useRef<WebSocket | null>(null);
   const [connectionKey, setConnectionKey] = useState(0);
-  const [status, setStatus] = useState("Connecting");
+  const [status, setStatus] = useState("Connecting...");
 
   useEffect(() => {
     let disposed = false;
@@ -38,17 +32,7 @@ export function TerminalPanel({ workspaceId }: TerminalPanelProps) {
         return;
       }
 
-      const terminal = new Terminal({
-        convertEol: true,
-        cursorBlink: true,
-        fontFamily: "SFMono-Regular, Consolas, Liberation Mono, monospace",
-        fontSize: 13,
-        rows: 24,
-        theme: {
-          background: "#17201b",
-          foreground: "#f7f4ee"
-        }
-      });
+      const terminal = new Terminal({ ...terminalOptions, convertEol: true });
       const fitAddon = new FitAddon();
       const socket = new WebSocket(terminalUrlFor(workspaceId));
       socketRef.current = socket;
@@ -68,17 +52,13 @@ export function TerminalPanel({ workspaceId }: TerminalPanelProps) {
         );
       };
 
-      socket.addEventListener("open", () => {
-        setStatus("Connected");
-        terminal.writeln("Connected to workspace shell.");
-        sendResize();
-      });
-
       socket.addEventListener("message", (message) => {
         const parsed = JSON.parse(message.data as string) as TerminalServerMessage;
 
         if (parsed.type === "connected") {
-          setStatus("Shell ready");
+          setStatus("Connected");
+          // Sizes sent before the shell exists are dropped.
+          sendResize();
           return;
         }
 
@@ -118,7 +98,12 @@ export function TerminalPanel({ workspaceId }: TerminalPanelProps) {
         }
       });
 
-      resizeObserver = new ResizeObserver(() => {
+      resizeObserver = new ResizeObserver(([entry]) => {
+        // Hidden behind another tab: keep the last real size.
+        if (!entry?.contentRect.width) {
+          return;
+        }
+
         fitAddon.fit();
 
         if (socket.readyState === WebSocket.OPEN) {
@@ -152,8 +137,7 @@ export function TerminalPanel({ workspaceId }: TerminalPanelProps) {
     <section className="terminal-panel" aria-label="Workspace terminal">
       <div className="terminal-toolbar">
         <div>
-          <h2>Terminal</h2>
-          <p>{status}</p>
+          <p role="status">{status}</p>
         </div>
         <button
           className="secondary-button"

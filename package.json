@@ -1,6 +1,6 @@
 {
   "name": "sandpilot",
-  "version": "0.1.0-alpha.4",
+  "version": "0.1.0-alpha.5",
   "private": true,
   "license": "AGPL-3.0-only",
   "description": "Self-hosted agent cloud for coding agents.",
@@ -21,15 +21,36 @@
     "smoke:local": "node scripts/smoke-local.mjs",
     "smoke:workspace": "tsx scripts/smoke-workspace.ts",
     "typecheck": "pnpm db:generate && pnpm --filter ./packages/* build && pnpm -r --if-present typecheck",
-    "workspace:image:build": "docker build -t sandpilot-workspace:local -f images/workspace/Dockerfile images/workspace"
+    "workspace:image:build": "docker build -t sandpilot-workspace:local -f images/workspace/Dockerfile images/workspace",
+    "start": "pnpm dev:preflight && pnpm --parallel --filter \"./apps/*\" start",
+    "test": "pnpm --filter \"./packages/*\" build && pnpm -r --if-present test && pnpm scripts:test"
   },
   "devDependencies": {
     "@eslint/js": "9.39.4",
-    "dotenv-cli": "11.0.0",
+    "@types/ws": "^8.18.2",
+    "dotenv-cli": "11.1.0",
     "eslint": "9.39.4",
-    "tsx": "4.21.0",
-    "turbo": "2.9.7",
+    "tsx": "4.23.18",
+    "turbo": "2.11.19",
     "typescript": "5.9.3",
-    "typescript-eslint": "8.59.1"
+    "typescript-eslint": "8.79.0",
+    "ws": "^8.23.4"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ArdaDDemir/sandpilot.git"
+  },
+  "homepage": "https://github.com/ArdaDDemir/sandpilot#readme",
+  "bugs": {
+    "url": "https://github.com/ArdaDDemir/sandpilot/issues"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "pnpm": {
+    "overrides": {
+      "deepmerge-ts": "^8.0.0",
+      "effect": "^3.22.1"
+    }
   }
 }

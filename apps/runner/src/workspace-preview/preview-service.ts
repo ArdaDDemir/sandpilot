@@ -7,7 +7,7 @@ import { validatePreviewInternalPort } from "@sandpilot/shared";
 
 export type PreviewFetchResult = {
   body: Buffer;
-  headers: Record<string, string>;
+  headers: Record<string, string | string[]>;
   statusCode: number;
 };
 

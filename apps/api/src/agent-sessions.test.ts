@@ -23,7 +23,6 @@ const config = {
   corsOrigin: "http://localhost:3000",
   databaseUrl: "postgresql://example",
   publicApiUrl: "http://localhost:4000",
-  redisUrl: "redis://localhost:6379",
   runnerPort: 4001,
   runnerUrl: "http://localhost:4001",
   sandpilotSecretsDir: ".sandpilot/test-secrets",
@@ -664,6 +663,100 @@ test("codex agent session stream persists output and captures resume id", async 
     assert.equal(
       memory.sessions[0]?.providerSessionId,
       "019decfd-a722-7570-bb9c-bd51b394663d"
+    );
+  } finally {
+    await server.close();
+    await new Promise<void>((resolve) => runnerServer.close(() => resolve()));
+  }
+});
+
+test("codex agent session stream stores replayed output once and in order", async () => {
+  const memory = createMemory();
+  memory.sessions.push({
+    id: "session_1",
+    workspaceId: "workspace_1",
+    provider: "CODEX",
+    status: "RUNNING",
+    branchName: null,
+    worktreePath: null,
+    processId: "process_1",
+    providerSessionId: null,
+    startedAt: now(),
+    endedAt: null,
+    createdAt: now(),
+    updatedAt: now()
+  });
+  const runnerServer = new WebSocketServer({ port: 0 });
+  await new Promise<void>((resolve) => {
+    runnerServer.once("listening", resolve);
+  });
+  const runnerAddress = runnerServer.address();
+
+  if (!runnerAddress || typeof runnerAddress === "string") {
+    await new Promise<void>((resolve) => runnerServer.close(() => resolve()));
+    throw new Error("Expected runner server address");
+  }
+
+  runnerServer.on("connection", (socket) => {
+    for (const seq of [1, 2, 3]) {
+      socket.send(JSON.stringify({ type: "output", data: `part ${seq}`, seq }));
+    }
+  });
+
+  const server = await createApiServer({
+    agentSessionStore: memory.agentSessionStore,
+    config: {
+      ...config,
+      runnerUrl: `http://127.0.0.1:${runnerAddress.port}`
+    },
+    providerStore: memory.providerStore,
+    runnerClient: createRunnerClient(),
+    userStore: memory.userStore,
+    workspaceStore: memory.workspaceStore
+  });
+  try {
+    await server.listen({ port: 0 });
+    const apiAddress = server.server.address();
+
+    if (!apiAddress || typeof apiAddress === "string") {
+      throw new Error("Expected API server address");
+    }
+
+    const cookie = await authCookieFor("user_1");
+    // Slow first writes reorder the transcript unless they are queued.
+    const store = memory.agentSessionStore;
+    const record = store.recordEventForSession?.bind(store);
+    let delay = 40;
+    store.recordEventForSession = async (input) => {
+      const wait = delay;
+      delay = Math.max(0, delay - 20);
+      await new Promise((resolve) => setTimeout(resolve, wait));
+      await record?.(input);
+    };
+
+    for (let connection = 0; connection < 2; connection += 1) {
+      await new Promise<void>((resolve, reject) => {
+        let received = 0;
+        const socket = new WebSocket(
+          `ws://127.0.0.1:${apiAddress.port}/workspaces/workspace_1/agent-sessions/session_1/stream`,
+          { headers: { cookie } }
+        );
+        socket.on("message", () => {
+          received += 1;
+
+          if (received === 3) {
+            socket.close();
+          }
+        });
+        socket.on("close", () => resolve());
+        socket.on("error", reject);
+      });
+    }
+
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    assert.deepEqual(
+      memory.terminalEvents.map((event) => event.data),
+      ["part 1", "part 2", "part 3"]
     );
   } finally {
     await server.close();

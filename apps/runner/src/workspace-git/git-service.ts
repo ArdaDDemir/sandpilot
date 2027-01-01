@@ -31,6 +31,7 @@ export type DockerWorkspaceGitClient = {
   push(input: {
     branch: string;
     containerId: string;
+    gitAuthHeader?: string | null;
     remote: string;
   }): Promise<WorkspaceGitCommandResult>;
   stage(input: {
@@ -58,7 +59,8 @@ export type WorkspaceGitService = {
   push(
     containerId: string,
     remote?: string | null,
-    branch?: string | null
+    branch?: string | null,
+    gitAuthHeader?: string | null
   ): Promise<RpcResult<WorkspaceGitPushResponse>>;
   stage(
     containerId: string,
@@ -92,27 +94,42 @@ const statusLabelFor = (indexStatus: string, workTreeStatus: string) => {
   }
 };
 
-const parseStatusPath = (rawPath: string) => {
-  const renamedPath = rawPath.match(/^(.+?) -> (.+)$/u);
-  return renamedPath ? renamedPath[2] : rawPath;
-};
-
+/**
+ * Parses `git status --porcelain=v1 -z`. NUL-separated output is the only format
+ * where Git reports paths verbatim; otherwise spaces and non-ASCII characters
+ * come back quoted and escaped. Renames and copies add the original path as an
+ * extra field.
+ */
 export const parseGitStatusPorcelain = (output: string): GitChangedFile[] => {
-  return output
-    .split(/\r?\n/u)
-    .filter((line) => line.length >= 3)
-    .map((line) => {
-      const indexStatus = line[0] ?? " ";
-      const workTreeStatus = line[1] ?? " ";
-      const path = parseStatusPath(line.slice(3).trim());
+  const fields = output.split("\0");
+  const files: GitChangedFile[] = [];
 
-      return {
-        path,
-        status: statusLabelFor(indexStatus, workTreeStatus),
-        staged: indexStatus !== " " && indexStatus !== "?",
-        unstaged: workTreeStatus !== " " || indexStatus === "?"
-      };
+  for (let index = 0; index < fields.length; index += 1) {
+    const field = fields[index] ?? "";
+
+    if (field.length < 4) {
+      continue;
+    }
+
+    const indexStatus = field[0] ?? " ";
+    const workTreeStatus = field[1] ?? " ";
+
+    const isRename = /[RC]/u.test(`${indexStatus}${workTreeStatus}`);
+
+    files.push({
+      ...(isRename ? { originalPath: fields[index + 1] } : {}),
+      path: field.slice(3),
+      status: statusLabelFor(indexStatus, workTreeStatus),
+      staged: indexStatus !== " " && indexStatus !== "?",
+      unstaged: workTreeStatus !== " " || indexStatus === "?"
     });
+
+    if (isRename) {
+      index += 1;
+    }
+  }
+
+  return files;
 };
 
 export const sanitizeGitOutput = (output: string) => {
@@ -132,6 +149,10 @@ const gitErrorMessage = (error: unknown) => {
     /git user\.(name|email) is not configured/iu.test(message)
   ) {
     return "Git user.name and user.email are not configured. Configure them inside the workspace before committing.";
+  }
+
+  if (/could not read Username/iu.test(message)) {
+    return "The remote requires authentication. Connect GitHub under Providers, or use an SSH remote with a key in the workspace.";
   }
 
   if (/does not appear to be a git repository/iu.test(message)) {
@@ -249,7 +270,12 @@ export const createWorkspaceGitService = ({
         return gitOperationError(error);
       }
     },
-    async push(containerId, inputRemote = null, inputBranch = null) {
+    async push(
+      containerId,
+      inputRemote = null,
+      inputBranch = null,
+      gitAuthHeader = null
+    ) {
       const remote = validateOptionalGitRef(inputRemote, "origin");
 
       if (!remote.ok) {
@@ -290,6 +316,7 @@ export const createWorkspaceGitService = ({
         const result = await dockerClient.push({
           branch,
           containerId,
+          gitAuthHeader,
           remote: remote.value
         });
 

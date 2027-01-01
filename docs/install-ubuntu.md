@@ -20,16 +20,16 @@ The script:
 - Clones Sandpilot from `https://github.com/ArdaDDemir/sandpilot.git`.
 - Creates `.env` with generated `AUTH_SECRET` and seed password.
 - Keeps `RUNNER_HOST=127.0.0.1` for single-host installs.
-- Starts Postgres and Redis with the included Compose file.
-- Runs migrations, seed, workspace image build, `pnpm check:requirements`, and
-  `pnpm smoke:local`.
+- Starts Postgres with the included Compose file.
+- Runs migrations and seed, builds the workspace image and the app, then runs
+  `pnpm check:requirements` and `pnpm smoke:local`.
 - Leaves an existing `.env` unchanged on reruns.
 - Does not install or authenticate provider CLIs such as Codex.
 
 Useful options:
 
 ```bash
-bash install-ubuntu.sh --branch v0.1.0-alpha.4 --install-dir "$HOME/sandpilot"
+bash install-ubuntu.sh --branch main --install-dir "$HOME/sandpilot"
 bash install-ubuntu.sh --admin-email you@example.com
 bash install-ubuntu.sh --skip-system-deps
 ```
@@ -93,15 +93,10 @@ npm --version
 
 ## 4. Install pnpm
 
-Use Corepack:
-
 ```bash
-sudo corepack enable
-corepack prepare pnpm@9.15.0 --activate
+sudo npm install -g pnpm@9.15.0
 pnpm --version
 ```
-
-If `corepack` is not available, install a current Node.js LTS package first.
 
 ## 5. Install Codex CLI
 
@@ -136,12 +131,11 @@ cp .env.example .env
 Edit `.env` and set at least:
 
 ```text
-AUTH_SECRET=<long-random-secret>
+AUTH_SECRET=<output of: openssl rand -base64 48>
 SANDPILOT_SEED_EMAIL=<your-admin-email>
 SANDPILOT_SEED_PASSWORD=<long-random-password>
 DATABASE_URL=postgresql://sandpilot:sandpilot@127.0.0.1:15432/sandpilot?schema=public
-REDIS_URL=redis://localhost:6379
-API_HOST=0.0.0.0
+API_HOST=127.0.0.1
 RUNNER_HOST=127.0.0.1
 RUNNER_URL=http://localhost:4001
 NEXT_PUBLIC_API_URL=http://localhost:4000
@@ -149,24 +143,24 @@ SANDPILOT_SECRETS_DIR=.sandpilot/secrets
 SANDPILOT_WORKSPACE_IMAGE=sandpilot-workspace:local
 ```
 
-For a server exposed through a domain, also configure your reverse proxy, TLS,
-`CORS_ORIGIN`, and any preview-domain settings. Keep `RUNNER_HOST` on
+To use a domain, see [Running behind a domain](#running-behind-a-domain). Keep `RUNNER_HOST` on
 `127.0.0.1` unless the API and runner are split across trusted private hosts.
 
-## 8. Start Database Services
+## 8. Start Postgres
 
-For alpha/dev mode, use the included Compose file:
+Use the included Compose file:
 
 ```bash
-docker compose -f infra/docker-compose.yml up -d
+docker compose -f infra/docker-compose.yml up -d --wait
 ```
 
-This starts Postgres and Redis. Postgres is published on host port `15432`.
+Postgres is published on `127.0.0.1:15432`. Docker publishes ports around `ufw`, so
+do not change that address to a public one.
 
 ## 9. Run Migrations And Seed
 
 ```bash
-pnpm db:migrate
+pnpm db:migrate:deploy
 pnpm db:seed
 ```
 
@@ -187,10 +181,11 @@ docker image inspect sandpilot-workspace:local
 
 The image includes common developer tooling, runs as `agent`, and does not mount the host Docker socket.
 
-## 11. Run Dev Mode
+## 11. Build And Start
 
 ```bash
-pnpm dev
+pnpm build
+pnpm start
 ```
 
 Default services:
@@ -219,19 +214,72 @@ Follow [Local smoke test](local-smoke-test.md) for workspace, terminal, preview,
 
 For the first user journey, follow [First run](first-run.md).
 
-Before keeping a server around for dogfooding, review
+Before relying on the server, review
 [Alpha operations](operations.md) for backup, restore, cleanup, disk usage, and
 private runner guidance.
 
-## Optional Production Notes
+## Running As A Service
 
-Production packaging is not complete. Before any internet-facing deployment:
+`pnpm start` runs the web app, API, and runner together and stops all three if one
+fails, so a process manager can restart them. An example systemd unit, saved as
+`/etc/systemd/system/sandpilot.service`:
 
-- Run the web, API, and runner under a process manager such as systemd.
-- Put the web/API behind a TLS reverse proxy.
-- Keep the runner on `127.0.0.1` or a private interface.
-- Use a managed or backed-up Postgres.
-- Protect `SANDPILOT_SECRETS_DIR`.
-- Restrict preview domains.
-- Monitor disk usage for Docker volumes and images.
-- Read [Security](security.md) and [Known limitations](known-limitations.md).
+```ini
+[Unit]
+Description=Sandpilot
+After=docker.service network-online.target
+Requires=docker.service
+
+[Service]
+User=sandpilot
+WorkingDirectory=/home/sandpilot/sandpilot
+ExecStart=/usr/bin/env pnpm start
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
+```
+
+The user needs access to Docker, which is equivalent to root on the host.
+
+## Running Behind A Domain
+
+Sandpilot is alpha software. Prefer a VPN or SSH forwarding over a public address.
+If you do use a domain, serve the dashboard and the API from two names under the
+same parent domain, and set `COOKIE_DOMAIN` to that parent. Logging in does not work
+otherwise.
+
+```text
+CORS_ORIGIN=https://app.example.com
+NEXT_PUBLIC_API_URL=https://api.example.com
+COOKIE_DOMAIN=example.com
+```
+
+Browsers then send the session cookie to every host under `COOKIE_DOMAIN`. If you do
+not control all of them, use a dedicated parent such as `sandpilot.example.com`, with
+`app.sandpilot.example.com` and `api.sandpilot.example.com`.
+
+Run `pnpm build` again afterwards, because `NEXT_PUBLIC_API_URL` is compiled into
+the dashboard. Then point a TLS reverse proxy with WebSocket support at the local
+ports. With Caddy:
+
+```text
+app.example.com {
+  reverse_proxy 127.0.0.1:3000
+}
+
+api.example.com {
+  reverse_proxy 127.0.0.1:4000
+}
+```
+
+With Nginx, allow request bodies of at least 8 MB, or saving large files fails.
+
+Never proxy the runner port. Session cookies are marked `Secure` when
+`NEXT_PUBLIC_API_URL` uses `https`. Behind a proxy, the login limiter sees one
+client address for everyone, so it counts attempts per email address only. Add rate
+limiting at the proxy.
+
+Read [Security](security.md) and [Known limitations](known-limitations.md) first,
+and keep an eye on Docker disk usage.

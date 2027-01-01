@@ -10,7 +10,6 @@ const config = {
   corsOrigin: "http://localhost:3000",
   databaseUrl: "postgresql://example",
   publicApiUrl: "http://localhost:4000",
-  redisUrl: "redis://localhost:6379",
   runnerPort: 4001,
   runnerUrl: "http://localhost:4001",
   sandpilotSecretsDir: ".sandpilot/test-secrets",
@@ -325,4 +324,28 @@ test("auth payloads require a valid email and password length", async () => {
   assert.equal(shortPassword.json().error, "Password must be at least 8 characters");
 
   await server.close();
+});
+
+test("the session cookie covers sibling hosts only when a domain is configured", async () => {
+  for (const cookieDomain of [null, "example.com"]) {
+    const memory = createMemoryStore();
+    const server = await createApiServer({
+      config: { ...config, cookieDomain, publicApiUrl: "https://api.example.com" },
+      userStore: memory.store
+    });
+
+    for (const url of ["/auth/register", "/auth/logout"]) {
+      const response = await server.inject({
+        method: "POST",
+        payload: { email: "first@example.com", password: "correct horse battery staple" },
+        url
+      });
+      const cookie = String(response.headers["set-cookie"]);
+
+      assert.match(cookie, /; Secure/);
+      assert.equal(/; Domain=example\.com/.test(cookie), cookieDomain !== null);
+    }
+
+    await server.close();
+  }
 });

@@ -1,53 +1,29 @@
-import { cookies } from "next/headers";
-import { redirect } from "next/navigation";
+import type { Metadata } from "next";
 import type { ProvidersResponse } from "@sandpilot/shared";
-import { AppNav } from "../../app-nav";
-import { LogoutButton } from "../../logout-button";
+import { AppShell } from "../../app-shell";
+import { PageHeader } from "../../page-header";
+import { apiGet } from "../../server-api";
 import { ProviderCards } from "./provider-cards";
 
 export const dynamic = "force-dynamic";
+export const metadata: Metadata = { title: "Providers" };
 
-const apiUrl = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:4000";
+export default async function ProviderSettingsPage() {
+  const response = await apiGet<ProvidersResponse>("/providers");
 
-const getProviders = async () => {
-  const cookieHeader = (await cookies()).toString();
-  const response = await fetch(`${apiUrl}/providers`, {
-    cache: "no-store",
-    headers: {
-      cookie: cookieHeader
-    }
-  });
-
-  if (response.status === 401) {
-    redirect("/login");
-  }
-
-  if (!response.ok) {
+  if (!response) {
     throw new Error("Failed to load providers");
   }
 
-  return (await response.json()) as ProvidersResponse;
-};
-
-export default async function ProviderSettingsPage() {
-  const { providers } = await getProviders();
-
   return (
-    <main className="shell">
-      <section className="header dashboard-header">
-        <p className="eyebrow">Settings</p>
-        <div>
-          <h1>AI Providers</h1>
-          <p>
-            Connect local provider accounts for future Sandpilot agent sessions.
-          </p>
-        </div>
-        <AppNav active="providers">
-          <LogoutButton />
-        </AppNav>
-      </section>
-
-      <ProviderCards initialProviders={providers} />
-    </main>
+    <AppShell active="providers">
+      <PageHeader title="Providers">
+        <p>
+          Connect the accounts your workspaces use. Credentials stay on this server
+          and are never sent back to the browser.
+        </p>
+      </PageHeader>
+      <ProviderCards initialProviders={response.providers} />
+    </AppShell>
   );
 }

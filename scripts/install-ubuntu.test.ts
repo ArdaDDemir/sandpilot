@@ -13,6 +13,8 @@ test("ubuntu installer uses strict shell mode and targets the public repository"
 });
 
 test("ubuntu installer keeps alpha defaults private and generates secrets", () => {
+  assert.match(script, /WEB_HOST="127\.0\.0\.1"/);
+  assert.match(script, /API_HOST="127\.0\.0\.1"/);
   assert.match(script, /RUNNER_HOST="127\.0\.0\.1"/);
   assert.match(script, /AUTH_SECRET="\$auth_secret"/);
   assert.match(script, /SANDPILOT_SEED_PASSWORD="\$ADMIN_PASSWORD"/);
@@ -23,7 +25,9 @@ test("ubuntu installer keeps alpha defaults private and generates secrets", () =
 test("ubuntu installer runs the expected bootstrap and verification commands", () => {
   assert.match(script, /pnpm install --frozen-lockfile/);
   assert.match(script, /docker compose -f infra\/docker-compose\.yml up -d/);
-  assert.match(script, /pnpm db:migrate/);
+  assert.match(script, /pnpm db:migrate:deploy/);
+  assert.match(script, /run pnpm build/);
+  assert.doesNotMatch(script, /corepack (enable|prepare)/);
   assert.match(script, /pnpm db:seed/);
   assert.match(script, /pnpm workspace:image:build/);
   assert.match(script, /pnpm check:requirements/);
@@ -43,7 +47,10 @@ test("ubuntu installer shell syntax is valid when bash is available", () => {
     shell: process.platform === "win32"
   });
 
-  if (result.error && result.error.message.includes("ENOENT")) {
+  if (
+    result.error?.message.includes("ENOENT") ||
+    result.stderr.includes("execvpe(/bin/bash) failed")
+  ) {
     return;
   }
 

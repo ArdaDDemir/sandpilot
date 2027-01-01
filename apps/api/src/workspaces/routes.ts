@@ -1,3 +1,4 @@
+import type { SessionCookieOptions } from "../auth/session.js";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import WebSocket from "ws";
 import type {
@@ -21,16 +22,17 @@ import {
 } from "../auth/session.js";
 import type { AuthUserStore } from "../auth/types.js";
 import type { ProviderAccountStore } from "../providers/types.js";
-import type { RunnerClient } from "../runner/client.js";
-import { decryptProviderCredential } from "../providers/credentials.js";
+import { runnerAuthHeaders, type RunnerClient } from "../runner/client.js";
+import { githubAuthHeaderFor } from "../providers/github-auth-header.js";
 import type { WorkspaceRecord, WorkspaceStore } from "./types.js";
 
 type WorkspaceRouteOptions = {
   auditEventStore?: AuditEventStore;
   authSecret: string;
-  isProduction: boolean;
+  sessionCookie: SessionCookieOptions;
   providerStore?: ProviderAccountStore;
   runnerClient: RunnerClient;
+  runnerToken?: string;
   runnerUrl: string;
   userStore: AuthUserStore;
   workspaceStore: WorkspaceStore;
@@ -151,31 +153,6 @@ const parseCreateWorkspaceBody = (
   };
 };
 
-const githubHostPattern = /^(https:\/\/github\.com\/|http:\/\/github\.com\/)/iu;
-
-const githubAuthHeaderFor = async (
-  options: WorkspaceRouteOptions,
-  userId: string,
-  repoUrl: string | null
-) => {
-  if (!repoUrl || !githubHostPattern.test(repoUrl)) {
-    return null;
-  }
-
-  const credential = await options.providerStore?.getCredential?.(userId, "GITHUB");
-
-  if (!credential || credential.storageMode !== "DB_ENCRYPTED") {
-    return null;
-  }
-
-  const token = decryptProviderCredential(
-    credential.encryptedBlob,
-    options.authSecret
-  );
-
-  return `Authorization: Basic ${Buffer.from(`x-access-token:${token}`).toString("base64")}`;
-};
-
 const sendRunnerError = (
   reply: FastifyReply,
   error: { code: string; message: string }
@@ -289,7 +266,9 @@ export const registerWorkspaceRoutes = async (
       }
 
       const runnerResponse = await options.runnerClient.createWorkspace({
-        gitAuthHeader: await githubAuthHeaderFor(options, userId, workspace.repoUrl),
+        gitAuthHeader: workspace.repoUrl?.toLowerCase().startsWith("https://github.com/")
+          ? await githubAuthHeaderFor(options, userId)
+          : null,
         repoUrl: workspace.repoUrl,
         userId,
         workspaceId: workspace.id
@@ -647,7 +626,8 @@ export const registerWorkspaceRoutes = async (
       const runnerSocket = new WebSocket(
         `${runnerBaseUrl}/rpc/workspaces/terminal?containerId=${encodeURIComponent(
           workspace.containerId
-        )}`
+        )}`,
+        { headers: runnerAuthHeaders(options.runnerToken) }
       );
       let terminalStarted = false;
 
@@ -657,12 +637,21 @@ export const registerWorkspaceRoutes = async (
         }
       };
 
+      // The workspace may be deleted while its terminal is still open.
+      const recordTerminalEvent = (message: string) => {
+        options.workspaceStore
+          .recordSystemEvent(workspace.id, message)
+          .catch((error: unknown) => {
+            request.log.warn(
+              { error, workspaceId: workspace.id },
+              "failed to record terminal event"
+            );
+          });
+      };
+
       runnerSocket.on("open", () => {
         terminalStarted = true;
-        void options.workspaceStore.recordSystemEvent(
-          workspace.id,
-          "Terminal started"
-        );
+        recordTerminalEvent("Terminal started");
       });
 
       runnerSocket.on("message", (message) => {
@@ -673,10 +662,7 @@ export const registerWorkspaceRoutes = async (
 
       runnerSocket.on("close", () => {
         if (terminalStarted) {
-          void options.workspaceStore.recordSystemEvent(
-            workspace.id,
-            "Terminal stopped"
-          );
+          recordTerminalEvent("Terminal stopped");
         }
 
         if (socket.readyState === 1) {

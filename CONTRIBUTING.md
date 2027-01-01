@@ -2,48 +2,35 @@
 
 Thanks for helping with Sandpilot. The project is early alpha, so focused changes with clear tests are much easier to review than broad rewrites.
 
-## Development Setup
+## Development setup
 
-```bash
-pnpm install
-cp .env.example .env
-docker compose -f infra/docker-compose.yml up -d
-pnpm db:migrate
-pnpm db:seed
-pnpm workspace:image:build
-pnpm dev
-```
+Follow the [quick start](README.md#quick-start) up to the workspace image, then
+run `pnpm dev:safe` instead of building. It checks ports, Postgres and Docker, then
+starts every service with reload. Log in with the seed account from `.env`.
 
-Seed login:
+After changing `packages/db/prisma/schema.prisma`, create a migration with
+`pnpm db:migrate`.
 
-- Email: `admin@sandpilot.local`
-- Password: `sandpilot`
-
-Run the local preflight checker:
-
-```bash
-pnpm check:requirements
-```
-
-## Before Opening A Pull Request
-
-Run the checks that match your change:
+## Before opening a pull request
 
 ```bash
 pnpm typecheck
 pnpm lint
-pnpm --filter @sandpilot/api test
-pnpm --filter @sandpilot/runner test
-pnpm --filter @sandpilot/db db:validate
+pnpm test
+pnpm build
 ```
 
-For workspace behavior, also run:
+CI runs the same checks on Node.js 22, 24 and 26, plus an end-to-end run against
+real Docker containers. To run that part yourself, start Sandpilot and then:
 
 ```bash
 pnpm smoke:workspace
 ```
 
-## Code Style
+Add a test for each bug you fix. Use sample data, never real personal data or
+credentials, in tests, screenshots and logs.
+
+## Code style
 
 - Keep changes small and typed.
 - Prefer existing patterns over new abstractions.
@@ -63,9 +50,9 @@ Update docs when behavior changes. Useful places:
 - `docs/provider-auth.md` for provider auth.
 - `docs/preview.md` for preview behavior.
 
-## Reporting Issues
+## Reporting issues
 
-Use the GitHub issue templates when available. Include:
+Use the GitHub issue templates and include:
 
 - Sandpilot commit or branch.
 - Host OS and Docker version.
@@ -74,3 +61,5 @@ Use the GitHub issue templates when available. Include:
 - Expected and actual behavior.
 
 Do not paste provider tokens, `auth.json`, private keys, cookies, or database credentials into public issues.
+
+Report vulnerabilities privately, as described in [SECURITY.md](SECURITY.md).

@@ -1,24 +1,24 @@
+import type { SessionCookieOptions } from "../auth/session.js";
 import type { FastifyInstance } from "fastify";
 import type {
   DiagnosticCheck,
   RunnerHealthProxyResponse,
   SystemDiagnosticsResponse
 } from "@sandpilot/shared";
-import type { RuntimeConfig } from "@sandpilot/config";
+import { isPublicAuthSecret, type RuntimeConfig } from "@sandpilot/config";
 import { createAuthMiddleware } from "../auth/routes.js";
 import type { AuthUserStore } from "../auth/types.js";
 import type { RunnerClient } from "../runner/client.js";
 
 export type ApiDiagnosticChecks = {
   checkDatabase?: () => Promise<void>;
-  checkRedis?: () => Promise<void>;
 };
 
 type SystemRouteOptions = {
   authSecret: string;
   config: RuntimeConfig;
   diagnosticChecks?: ApiDiagnosticChecks;
-  isProduction: boolean;
+  sessionCookie: SessionCookieOptions;
   runnerClient: RunnerClient;
   userStore: AuthUserStore;
 };
@@ -36,6 +36,116 @@ const diagnostic = (
   message,
   status
 });
+
+const hostnameFor = (value: string) => {
+  try {
+    return new URL(value).hostname;
+  } catch {
+    return null;
+  }
+};
+
+const coversHost = (domain: string, host: string) =>
+  host === domain || host.endsWith(`.${domain}`);
+
+/** Cookies ignore ports, but go to one hostname unless a domain is configured. */
+const sharesSessionCookie = (
+  left: string,
+  right: string,
+  cookieDomain: string | null | undefined
+) =>
+  cookieDomain
+    ? coversHost(cookieDomain, left) && coversHost(cookieDomain, right)
+    : left === right;
+
+const portFromUrl = (value: string, fallbackPort: number) => {
+  try {
+    const url = new URL(value);
+    return Number.parseInt(url.port || `${fallbackPort}`, 10);
+  } catch {
+    return Number.NaN;
+  }
+};
+
+const configDiagnostics = (config: RuntimeConfig): DiagnosticCheck[] => {
+  const checks: DiagnosticCheck[] = [];
+  const authSecretIsWeak =
+    isPublicAuthSecret(config.authSecret) || config.authSecret.length < 32;
+
+  checks.push(
+    authSecretIsWeak
+      ? diagnostic(
+          "auth-secret",
+          "Auth secret",
+          "ERROR",
+          isPublicAuthSecret(config.authSecret)
+            ? "AUTH_SECRET is still using a default value published in the repository."
+            : "AUTH_SECRET is shorter than 32 characters.",
+          "Set AUTH_SECRET to a long random value before relying on this install."
+        )
+      : diagnostic(
+          "auth-secret",
+          "Auth secret",
+          "OK",
+          "AUTH_SECRET is configured with a non-default value."
+        )
+  );
+
+  checks.push(
+    config.runnerHost === "0.0.0.0" || config.runnerHost === "::"
+      ? diagnostic(
+          "runner-host",
+          "Runner bind host",
+          "WARNING",
+          `RUNNER_HOST (${config.runnerHost}) binds the runner on public interfaces.`,
+          "Use RUNNER_HOST=127.0.0.1 for single-host installs, or a private interface for split API/runner deployments."
+        )
+      : diagnostic(
+          "runner-host",
+          "Runner bind host",
+          "OK",
+          `RUNNER_HOST is ${config.runnerHost ?? "127.0.0.1"}.`
+        )
+  );
+
+  checks.push(
+    portFromUrl(config.runnerUrl, config.runnerPort) !== config.runnerPort
+      ? diagnostic(
+          "runner-url-port",
+          "Runner URL port",
+          "ERROR",
+          `RUNNER_URL (${config.runnerUrl}) does not match RUNNER_PORT (${config.runnerPort}).`,
+          `Set RUNNER_URL=http://localhost:${config.runnerPort} for the default single-host alpha.`
+        )
+      : diagnostic(
+          "runner-url-port",
+          "Runner URL port",
+          "OK",
+          "RUNNER_URL and RUNNER_PORT are aligned."
+        )
+  );
+
+  const publicApiHost = hostnameFor(config.publicApiUrl);
+  const webHost = hostnameFor(config.corsOrigin);
+  checks.push(
+    publicApiHost && webHost && sharesSessionCookie(publicApiHost, webHost, config.cookieDomain)
+      ? diagnostic(
+          "api-cors-origin",
+          "Dashboard and API hosts",
+          "OK",
+          "The browser will send the session cookie from the dashboard to the API."
+        )
+      : diagnostic(
+          "api-cors-origin",
+          "Dashboard and API hosts",
+          "ERROR",
+          `NEXT_PUBLIC_API_URL (${config.publicApiUrl}) and CORS_ORIGIN (${config.corsOrigin}) do not share the session cookie, so logging in will not work.`,
+          "Use the same hostname for both, or set COOKIE_DOMAIN to their common parent domain. Do not mix localhost and 127.0.0.1."
+        )
+  );
+
+  return checks;
+};
 
 export const registerSystemRoutes = async (
   server: FastifyInstance,
@@ -116,35 +226,8 @@ export const registerSystemRoutes = async (
         );
       }
 
-      if (options.diagnosticChecks?.checkRedis) {
-        try {
-          await options.diagnosticChecks.checkRedis();
-          checks.push(
-            diagnostic("redis", "Redis", "OK", "Redis connection is available.")
-          );
-        } catch (caught) {
-          checks.push(
-            diagnostic(
-              "redis",
-              "Redis",
-              "WARNING",
-              caught instanceof Error ? caught.message : "Redis is unavailable.",
-              "Start Redis with docker compose -f infra/docker-compose.yml up -d."
-            )
-          );
-        }
-      } else {
-        checks.push(
-          diagnostic(
-            "redis",
-            "Redis",
-            "WARNING",
-            "Redis check is not configured for this API process."
-          )
-        );
-      }
-
       checks.push(
+        ...configDiagnostics(options.config),
         diagnostic(
           "runner-url",
           "Runner URL",
@@ -167,9 +250,8 @@ export const registerSystemRoutes = async (
           : diagnostic(
               "preview",
               "Preview base",
-              "WARNING",
-              "PREVIEW_BASE_DOMAIN is not set; local authenticated preview fallback is active.",
-              "Set PREVIEW_BASE_DOMAIN for production-style preview hostnames."
+              "OK",
+              "Previews are served through the authenticated API."
             )
       );
 

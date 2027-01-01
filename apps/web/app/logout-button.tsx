@@ -1,8 +1,7 @@
 "use client";
 
 import { useState } from "react";
-
-const apiUrl = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:4000";
+import { apiUrl } from "./api";
 
 export function LogoutButton() {
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -21,8 +20,8 @@ export function LogoutButton() {
   };
 
   return (
-    <button disabled={isSubmitting} onClick={logout} type="button">
-      {isSubmitting ? "Logging out" : "Log out"}
+    <button className="quiet-button" disabled={isSubmitting} onClick={logout} type="button">
+      {isSubmitting ? "Logging out..." : "Log out"}
     </button>
   );
 }

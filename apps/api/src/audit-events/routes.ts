@@ -1,3 +1,4 @@
+import type { SessionCookieOptions } from "../auth/session.js";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { AuditEventsResponse } from "@sandpilot/shared";
 import { createAuthMiddleware } from "../auth/routes.js";
@@ -8,7 +9,7 @@ import type { AuditEventRecord, AuditEventStore } from "./types.js";
 type AuditEventRouteOptions = {
   auditEventStore: AuditEventStore;
   authSecret: string;
-  isProduction: boolean;
+  sessionCookie: SessionCookieOptions;
   userStore: AuthUserStore;
   workspaceStore: WorkspaceStore;
 };

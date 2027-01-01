@@ -13,10 +13,11 @@ import {
   buildGitUnstageArgs,
   buildGitCurrentBranchArgs
 } from "./docker-git-client.js";
+import { githubAuthEnv } from "./github-auth-env.js";
 
 test("git status parser returns staged and unstaged file state", () => {
   assert.deepEqual(
-    parseGitStatusPorcelain(" M README.md\nA  src/new.ts\n?? scratch.txt\nMM src/both.ts\n"),
+    parseGitStatusPorcelain(" M README.md\0A  src/new.ts\0?? scratch.txt\0MM src/both.ts\0"),
     [
       {
         path: "README.md",
@@ -46,6 +47,28 @@ test("git status parser returns staged and unstaged file state", () => {
   );
 });
 
+test("git status parser keeps unusual file names intact and skips rename sources", () => {
+  assert.deepEqual(
+    parseGitStatusPorcelain("?? şu dosya.txt\0R  new name.ts\0old -> name.ts\0 M last.ts\0").map(
+      ({ originalPath, path, status }) => [path, status, originalPath]
+    ),
+    [
+      ["şu dosya.txt", "untracked", undefined],
+      ["new name.ts", "renamed", "old -> name.ts"],
+      ["last.ts", "modified", undefined]
+    ]
+  );
+});
+
+test("git credentials are scoped to github.com and omitted when absent", () => {
+  assert.deepEqual(githubAuthEnv(null), []);
+  assert.deepEqual(githubAuthEnv("Authorization: Basic abc"), [
+    "GIT_CONFIG_COUNT=1",
+    "GIT_CONFIG_KEY_0=http.https://github.com/.extraheader",
+    "GIT_CONFIG_VALUE_0=Authorization: Basic abc"
+  ]);
+});
+
 test("workspace git service reads status and diff through docker client", async () => {
   const calls: unknown[] = [];
   const client: DockerWorkspaceGitClient = {
@@ -66,7 +89,7 @@ test("workspace git service reads status and diff through docker client", async 
       throw new Error("not used");
     },
     async status() {
-      return " M README.md\n";
+      return " M README.md\0";
     },
     async unstage() {
       throw new Error("not used");
@@ -314,6 +337,7 @@ test("workspace git service defaults push branch from current branch", async () 
       "push",
       {
         containerId: "container_1",
+        gitAuthHeader: null,
         remote: "origin",
         branch: "main"
       }

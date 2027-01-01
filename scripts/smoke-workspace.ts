@@ -1,13 +1,30 @@
 import type {
+  PreviewPortResponse,
+  TerminalServerMessage,
   WorkspaceCard,
   WorkspaceExecResponse,
   WorkspaceGitStatusResponse,
   WorkspaceResponse
 } from "@sandpilot/shared";
+import { existsSync } from "node:fs";
+import { pathToFileURL } from "node:url";
+import WebSocket from "ws";
 
-const apiUrl = (process.env.API_URL ?? "http://localhost:4000").replace(/\/+$/, "");
-const email = process.env.SANDPILOT_TEST_EMAIL ?? "admin@sandpilot.local";
-const password = process.env.SANDPILOT_TEST_PASSWORD ?? "sandpilot";
+if (existsSync(".env")) {
+  process.loadEnvFile(".env");
+}
+
+const apiUrl = (
+  process.env.API_URL ?? `http://localhost:${process.env.API_PORT ?? 4000}`
+).replace(/\/+$/, "");
+const email =
+  process.env.SANDPILOT_TEST_EMAIL ??
+  process.env.SANDPILOT_SEED_EMAIL ??
+  "admin@sandpilot.local";
+const password =
+  process.env.SANDPILOT_TEST_PASSWORD ??
+  process.env.SANDPILOT_SEED_PASSWORD ??
+  "sandpilot";
 
 let cookieHeader = "";
 let smokeWorkspaceId: string | null = null;
@@ -31,6 +48,28 @@ const getSetCookie = (headers: Headers) => {
   }
 
   return headers.get("set-cookie")?.split(";")[0] ?? "";
+};
+
+export const previewCookieHeader = (setCookieHeader: string) =>
+  setCookieHeader
+    .split(/,\s*(?=[^;,]+=)/)
+    .map((item) => item.split(";")[0]?.trim())
+    .filter(Boolean)
+    .join("; ");
+
+export const assertPreviewResponse = async (
+  response: Response,
+  expectedMarker: string
+) => {
+  const body = await response.text();
+
+  if (!response.ok) {
+    fail(`Preview request failed (${response.status}): ${body}`);
+  }
+
+  if (!body.includes(expectedMarker)) {
+    fail(`Preview response did not include expected marker. Body:\n${body}`);
+  }
 };
 
 const requestJson = async <T>(
@@ -158,6 +197,94 @@ const writeFile = async (workspaceId: string, path: string, content: string) => 
   log(`Wrote ${path}`);
 };
 
+const terminalUrlFor = (workspaceId: string) => {
+  const baseUrl = apiUrl
+    .replace(/^http:/, "ws:")
+    .replace(/^https:/, "wss:")
+    .replace(/\/+$/, "");
+
+  return `${baseUrl}/workspaces/${encodeURIComponent(workspaceId)}/terminal`;
+};
+
+const startPreviewServer = async (workspaceId: string) => {
+  log("Starting preview smoke HTTP server on port 3000");
+  const command = [
+    "printf 'sandpilot preview smoke\\n' > index.html",
+    "nohup python3 -m http.server 3000 --bind 0.0.0.0 >/tmp/sandpilot-preview-smoke.log 2>&1 &"
+  ].join(" && ");
+
+  await new Promise<void>((resolve, reject) => {
+    const socket = new WebSocket(terminalUrlFor(workspaceId), {
+      headers: {
+        Cookie: cookieHeader
+      }
+    });
+    const timeout = setTimeout(() => {
+      socket.close();
+      reject(new Error("Timed out while starting preview smoke server"));
+    }, 5000);
+
+    socket.on("message", (message) => {
+      const parsed = JSON.parse(message.toString()) as TerminalServerMessage;
+
+      if (parsed.type === "connected") {
+        socket.send(
+          JSON.stringify({
+            type: "input",
+            data: `${command}\r`
+          })
+        );
+        setTimeout(() => {
+          clearTimeout(timeout);
+          socket.close();
+          resolve();
+        }, 1500);
+      }
+
+      if (parsed.type === "error") {
+        clearTimeout(timeout);
+        socket.close();
+        reject(new Error(parsed.message));
+      }
+    });
+
+    socket.on("error", (error) => {
+      clearTimeout(timeout);
+      reject(error);
+    });
+  });
+};
+
+const verifyPreview = async (workspaceId: string) => {
+  await startPreviewServer(workspaceId);
+
+  log("Exposing preview port 3000");
+  const preview = await requestJson<PreviewPortResponse>(
+    `/workspaces/${encodeURIComponent(workspaceId)}/preview-ports`,
+    {
+      body: JSON.stringify({
+        internalPort: 3000
+      }),
+      method: "POST"
+    }
+  );
+
+  if (preview.previewPort.status !== "RUNNING") {
+    fail(
+      `Preview port 3000 was not reachable: ${JSON.stringify(preview.previewPort)}`
+    );
+  }
+
+  log(`Fetching preview URL ${preview.previewPort.previewUrl}`);
+  const response = await fetch(preview.previewPort.previewUrl, {
+    headers: {
+      Cookie: cookieHeader
+    }
+  });
+  await assertPreviewResponse(response, "sandpilot preview smoke");
+  log("Preview smoke OK");
+};
+
 const verifyGitStatus = async (workspaceId: string) => {
   const status = await requestJson<WorkspaceGitStatusResponse>(
     `/workspaces/${encodeURIComponent(workspaceId)}/git/status`
@@ -207,26 +334,27 @@ const main = async () => {
   await execWorkspace(workspace.id, ["git", "commit", "-m", "initial"]);
   await writeFile(workspace.id, "README.md", "hello\nchanged\n");
   await verifyGitStatus(workspace.id);
-
-  log("Preview process smoke is manual for now: run python3 -m http.server 3000 --bind 0.0.0.0 in the Terminal tab, then expose port 3000.");
+  await verifyPreview(workspace.id);
 
   await stopWorkspace(workspace);
   smokeWorkspaceId = null;
   log("PASS");
 };
 
-main().catch((error: unknown) => {
-  console.error(
-    `[smoke:workspace] FAIL: ${
-      error instanceof Error ? error.message : "Unknown error"
-    }`
-  );
-
-  if (smokeWorkspaceId) {
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  main().catch((error: unknown) => {
     console.error(
-      `[smoke:workspace] Workspace left for inspection: ${smokeWorkspaceId}`
+      `[smoke:workspace] FAIL: ${
+        error instanceof Error ? error.message : "Unknown error"
+      }`
     );
-  }
 
-  process.exit(1);
-});
+    if (smokeWorkspaceId) {
+      console.error(
+        `[smoke:workspace] Workspace left for inspection: ${smokeWorkspaceId}`
+      );
+    }
+
+    process.exit(1);
+  });
+}

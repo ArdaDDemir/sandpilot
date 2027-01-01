@@ -2,6 +2,7 @@ import Docker from "dockerode";
 import { PassThrough } from "node:stream";
 import type { WorkspaceStatus } from "@sandpilot/shared";
 import { parseGitBranchName } from "@sandpilot/shared";
+import { githubAuthEnv } from "../workspace-git/github-auth-env.js";
 import { sanitizeGitOutput } from "../workspace-git/git-service.js";
 import {
   isSandpilotWorkspaceContainerName,
@@ -60,6 +61,27 @@ const dockerStatusCode = (error: unknown) =>
 
 const codexCredentialMountTarget = "/home/agent/.sandpilot/provider-auth/codex";
 
+const positiveNumber = (value: string | undefined) => {
+  const parsed = Number(value);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
+};
+
+export const createWorkspaceHostLimits = (
+  env: Record<string, string | undefined> = process.env
+): Docker.HostConfig => {
+  const memoryMb = positiveNumber(env.SANDPILOT_WORKSPACE_MEMORY_MB);
+  const cpus = positiveNumber(env.SANDPILOT_WORKSPACE_CPUS);
+
+  return {
+    // Reaps processes orphaned by closed terminals and agent sessions.
+    Init: true,
+    PidsLimit: 2048,
+    SecurityOpt: ["no-new-privileges"],
+    ...(memoryMb ? { Memory: Math.round(memoryMb * 1024 * 1024) } : {}),
+    ...(cpus ? { NanoCpus: Math.round(cpus * 1e9) } : {})
+  };
+};
+
 export const createDockerWorkspaceClient = (
   docker = new Docker()
 ): DockerWorkspaceClient => {
@@ -111,14 +133,7 @@ export const createDockerWorkspaceClient = (
 
   return {
     async cloneRepository({ containerId, gitAuthHeader, repoUrl }) {
-      const env = gitAuthHeader
-        ? [
-            "GIT_CONFIG_COUNT=1",
-            "GIT_CONFIG_KEY_0=http.https://github.com/.extraheader",
-            `GIT_CONFIG_VALUE_0=${gitAuthHeader}`,
-            "GIT_TERMINAL_PROMPT=0"
-          ]
-        : ["GIT_TERMINAL_PROMPT=0"];
+      const env = ["GIT_TERMINAL_PROMPT=0", ...githubAuthEnv(gitAuthHeader)];
       const result = await runContainerCommand(containerId, [
         "git",
         "clone",
@@ -162,6 +177,7 @@ export const createDockerWorkspaceClient = (
       const container = await docker.createContainer({
         Cmd: ["sleep", "infinity"],
         HostConfig: {
+          ...createWorkspaceHostLimits(),
           Mounts: mounts
         },
         Image: image,

@@ -50,6 +50,19 @@ const checkCommand = (
   };
 };
 
+const checkNode = (): CheckResult => {
+  const major = Number.parseInt(process.versions.node, 10);
+
+  return major >= 22
+    ? { details: process.version, level: "ok", name: "Node.js" }
+    : {
+        details: `${process.version} is too old.`,
+        fix: "Install Node.js 22 or newer.",
+        level: "error",
+        name: "Node.js"
+      };
+};
+
 const checkDockerCompose = (): CheckResult => {
   const result = run("docker", ["compose", "version"]);
 
@@ -136,16 +149,12 @@ const main = () => {
   const dockerAvailable = dockerCheck.level === "ok";
 
   const results: CheckResult[] = [
-    {
-      details: process.version,
-      level: "ok",
-      name: "Node.js"
-    },
+    checkNode(),
     checkCommand(
       "pnpm",
       "pnpm",
       ["--version"],
-      "Install pnpm with Corepack: `corepack enable && corepack prepare pnpm@9.15.0 --activate`."
+      "Install pnpm: `npm install -g pnpm@9.15.0`."
     ),
     dockerCheck,
     checkDockerCompose(),

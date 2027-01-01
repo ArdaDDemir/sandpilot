@@ -8,6 +8,7 @@ import type {
 } from "./audit-events/types.js";
 import { createSessionToken, sessionCookieName } from "./auth/session.js";
 import type { AuthUserRecord } from "./auth/types.js";
+import { encryptProviderCredential } from "./providers/credentials.js";
 import type { RunnerClient } from "./runner/client.js";
 import type { WorkspaceRecord, WorkspaceStore } from "./workspaces/types.js";
 
@@ -17,7 +18,6 @@ const config = {
   corsOrigin: "http://localhost:3000",
   databaseUrl: "postgresql://example",
   publicApiUrl: "http://localhost:4000",
-  redisUrl: "redis://localhost:6379",
   runnerPort: 4001,
   runnerUrl: "http://localhost:4001",
   sandpilotSecretsDir: ".sandpilot/test-secrets",
@@ -312,6 +312,61 @@ test("workspace git write routes proxy stage, unstage, commit, and push", async 
   });
   assert.equal(push.statusCode, 200);
   assert.equal(push.json().branch, "main");
+
+  await server.close();
+});
+
+test("workspace git push forwards the connected GitHub credential", async () => {
+  const memory = createMemory();
+  let gitAuthHeader: string | null | undefined;
+  const server = await createApiServer({
+    auditEventStore: memory.auditEventStore,
+    config,
+    providerStore: {
+      async disconnect() {
+        throw new Error("not used");
+      },
+      async getCredential(userId, provider) {
+        assert.equal(userId, "user_1");
+        assert.equal(provider, "GITHUB");
+        return {
+          encryptedBlob: encryptProviderCredential("test-token", config.authSecret),
+          storageMode: "DB_ENCRYPTED"
+        };
+      },
+      async listForUser() {
+        return [];
+      },
+      async startConnect() {
+        throw new Error("not used");
+      },
+      async updateStatus() {
+        throw new Error("not used");
+      }
+    },
+    runnerClient: {
+      ...runnerClient,
+      async pushWorkspaceGit(request) {
+        gitAuthHeader = request.gitAuthHeader;
+        return runnerClient.pushWorkspaceGit!(request);
+      }
+    },
+    userStore: memory.userStore,
+    workspaceStore: memory.workspaceStore
+  });
+  const response = await server.inject({
+    headers: { cookie: await authCookieFor("user_1") },
+    method: "POST",
+    payload: {},
+    url: "/workspaces/workspace_1/git/push"
+  });
+
+  assert.equal(response.statusCode, 200);
+  assert.equal(
+    gitAuthHeader,
+    `Authorization: Basic ${Buffer.from("x-access-token:test-token").toString("base64")}`
+  );
+  assert.equal(JSON.stringify(memory.auditEvents).includes("Basic"), false);
 
   await server.close();
 });

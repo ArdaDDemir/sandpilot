@@ -1,10 +1,20 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
+import "@fontsource/b612/400.css";
+import "@fontsource/b612/700.css";
 import "@xterm/xterm/css/xterm.css";
 import "./styles.css";
 
 export const metadata: Metadata = {
-  title: "Sandpilot",
-  description: "Self-hosted agent cloud for coding agents"
+  title: { default: "Sandpilot", template: "%s | Sandpilot" },
+  description: "Self-hosted workspaces for coding agents"
+};
+
+export const viewport: Viewport = {
+  colorScheme: "light dark",
+  themeColor: [
+    { color: "#ffffff", media: "(prefers-color-scheme: light)" },
+    { color: "#1a2536", media: "(prefers-color-scheme: dark)" }
+  ]
 };
 
 type RootLayoutProps = {
