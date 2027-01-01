@@ -106,17 +106,21 @@ export const changedLinesOf = ({ diff, status }: ChatStep) => {
 };
 
 export type SentPrompt = {
-  /** How many messages of the user were there before. */
-  before: number;
+  /** The last message of the user before this one. */
+  after: string | null;
   sentAt: number;
   text: string;
 };
 
-export const userMessagesIn = (items: ChatItem[]) =>
-  items.filter((item) => item.kind === "message" && item.role === "user").length;
+export const lastUserMessageIn = (items: ChatItem[]) =>
+  items.filter((item) => item.kind === "message" && item.role === "user").at(-1)?.id ?? null;
 
-export const isRecorded = ({ before }: SentPrompt, items: ChatItem[]) =>
-  userMessagesIn(items) > before;
+/** Compares ids, because /clear starts another conversation with fewer messages. */
+export const isRecorded = ({ after }: SentPrompt, items: ChatItem[]) => {
+  const last = lastUserMessageIn(items);
+
+  return last !== null && last !== after;
+};
 
 const recordingMs = 6_000;
 

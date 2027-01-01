@@ -224,7 +224,7 @@ export function AgentPanel({
             onForm={onForm}
             onStarted={(session, task) => {
               if (task) {
-                note(session.id, { sent: { before: 0, sentAt: Date.now(), text: task } });
+                note(session.id, { sent: { after: null, sentAt: Date.now(), text: task } });
               }
 
               // Review comments can change both in the meantime.

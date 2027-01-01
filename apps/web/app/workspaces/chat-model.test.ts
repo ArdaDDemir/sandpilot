@@ -7,6 +7,7 @@ import {
   isLongMessage,
   isRecorded,
   isSending,
+  lastUserMessageIn,
   mergeChat,
   stepStateOf,
   stepVerbOf,
@@ -102,7 +103,7 @@ test("only a long message is shortened", () => {
 });
 
 test("a sent prompt is shown until the agent has recorded it", () => {
-  const prompt = { before: 1, sentAt: 1_000, text: "Go on" };
+  const prompt = { after: "a", sentAt: 1_000, text: "Go on" };
   const before = add([], [message("a", "Hello", "user"), message("b")]);
   const after = add(before, [message("c", "Go on", "user")]);
 
@@ -112,4 +113,11 @@ test("a sent prompt is shown until the agent has recorded it", () => {
   assert.equal(isSending(prompt, after, true, 2_000), false);
   assert.equal(isRecorded(prompt, before), false);
   assert.equal(isRecorded(prompt, after), true);
+  assert.equal(lastUserMessageIn(before), "a");
+
+  // The first task of a session, and /clear, which starts another conversation.
+  assert.equal(isRecorded({ ...prompt, after: null }, []), false);
+  assert.equal(isRecorded({ ...prompt, after: null }, before), true);
+  assert.equal(isRecorded(prompt, []), false);
+  assert.equal(isRecorded(prompt, add([], [message("d", "/clear", "user")])), true);
 });

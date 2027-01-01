@@ -16,7 +16,7 @@ import { accountMissingMessage, AccountSelect } from "./account-select";
 import { terminalKeys } from "./agent-input";
 import { AgentQuestionForm } from "./agent-question";
 import { ChatLog } from "./chat-log";
-import { isRecorded, isSending, userMessagesIn, type SentPrompt } from "./chat-model";
+import { isRecorded, isSending, lastUserMessageIn, type SentPrompt } from "./chat-model";
 import type { ChangeDraft } from "./new-session-form";
 import { RemoveFolder } from "./remove-folder";
 import { folderOf, isLive, nameOf, stateOf } from "./session-model";
@@ -238,7 +238,7 @@ export function SessionView({
   };
 
   const rememberSent = (text: string) => {
-    onNotes({ sent: { before: userMessagesIn(chat.items), sentAt: Date.now(), text } });
+    onNotes({ sent: { after: lastUserMessageIn(chat.items), sentAt: Date.now(), text } });
     // Review comments can be added while the message is on its way.
     onDraft(session.id, (current) => (current.trim() === text ? "" : current));
   };
