@@ -27,7 +27,7 @@
   },
   "devDependencies": {
     "@types/bcrypt": "6.0.0",
-    "@types/node": "24.12.2",
+    "@types/node": "26.6.12",
     "@types/web-push": "3.6.4",
     "@types/ws": "^8.18.2",
     "dotenv-cli": "11.1.0",

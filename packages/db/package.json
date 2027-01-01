@@ -27,7 +27,7 @@
   },
   "devDependencies": {
     "@types/bcrypt": "6.0.0",
-    "@types/node": "24.12.2",
+    "@types/node": "26.6.12",
     "dotenv-cli": "11.1.0",
     "prisma": "6.19.3",
     "tsx": "4.23.18",
