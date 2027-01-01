@@ -1,12 +1,15 @@
 # Changelog
 
-## Unreleased
+## 0.1.0-alpha.10 - 2027-01-01
+
+### Upgrading
+
+- Run `pnpm install` and `pnpm build`. There are no database or configuration changes.
 
 ### Added
 
-- A demo video in the README.
-- A static site in `site/`. It is published to GitHub Pages only when Pages is turned on for
-  the repository. See [CONTRIBUTING.md](CONTRIBUTING.md#the-site).
+- A demo video, in the README and on the new [site](https://ardaddemir.github.io/sandpilot/).
+  The source of the site is in `site/`, see [CONTRIBUTING.md](CONTRIBUTING.md#the-site).
 
 ### Changed
 

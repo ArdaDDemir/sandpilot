@@ -30,8 +30,8 @@ pnpm smoke:workspace   # in a second shell
    notes:
 
 ```bash
-git tag v0.1.0-alpha.9
-git push origin v0.1.0-alpha.9
+git tag v0.1.0-alpha.10
+git push origin v0.1.0-alpha.10
 ```
 
 8. Delete the smoke-test workspaces.
