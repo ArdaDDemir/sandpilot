@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.0-alpha.6 - 2027-01-01
 
 ### Upgrading
 
