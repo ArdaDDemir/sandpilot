@@ -14,6 +14,12 @@ import { getSessionCookie, sessionCookieName, verifySessionToken } from "../auth
 import type { AuthUserStore } from "../auth/types.js";
 import type { RunnerClient } from "../runner/client.js";
 import type { WorkspaceStore } from "../workspaces/types.js";
+import {
+  createPreviewToken,
+  previewDomainFor,
+  previewOriginFor,
+  previewSessionPath
+} from "./preview-domain.js";
 import type { PreviewPortRecord, PreviewPortStore } from "./types.js";
 
 type PreviewPortRouteOptions = {
@@ -38,43 +44,25 @@ const currentUserId = (request: FastifyRequest, reply: FastifyReply) => {
   return request.currentUser.id;
 };
 
-const previewDomainParts = (previewBaseDomain: string | null | undefined) => {
-  if (!previewBaseDomain) {
-    return null;
-  }
+const hostnameFor = (previewPortId: string, config: RuntimeConfig) => {
+  const domain = previewDomainFor(config);
+  return domain ? `${previewPortId}.${domain.host}` : null;
+};
 
-  const raw = previewBaseDomain.replace(/\/+$/, "");
+const previewUrlsFor = (previewPortId: string, config: RuntimeConfig) => {
+  const api = config.publicApiUrl.replace(/\/+$/, "");
+  const domain = previewDomainFor(config);
 
-  if (raw.startsWith("http://") || raw.startsWith("https://")) {
-    const parsed = new URL(raw);
+  if (domain) {
     return {
-      host: parsed.host,
-      origin: parsed.origin
+      openUrl: `${api}/preview-sessions/${previewPortId}`,
+      previewUrl: `${previewOriginFor(domain, previewPortId)}/`
     };
   }
 
-  return {
-    host: raw,
-    origin: `https://${raw}`
-  };
-};
+  const url = `${api}/previews/${previewPortId}/`;
 
-const hostnameFor = (id: string, config: RuntimeConfig) => {
-  const parts = previewDomainParts(config.previewBaseDomain);
-  return parts ? `${id}.${parts.host}` : null;
-};
-
-const previewUrlFor = (
-  previewPort: Pick<PreviewPortRecord, "hostname" | "id">,
-  config: RuntimeConfig
-) => {
-  if (previewPort.hostname) {
-    const parts = previewDomainParts(config.previewBaseDomain);
-    const protocol = parts?.origin.startsWith("http://") ? "http" : "https";
-    return `${protocol}://${previewPort.hostname}/`;
-  }
-
-  return `${config.publicApiUrl.replace(/\/+$/, "")}/previews/${previewPort.id}/`;
+  return { openUrl: url, previewUrl: url };
 };
 
 const toPreviewPortCard = (
@@ -84,9 +72,9 @@ const toPreviewPortCard = (
   id: previewPort.id,
   workspaceId: previewPort.workspaceId,
   internalPort: previewPort.internalPort,
-  hostname: previewPort.hostname,
+  hostname: hostnameFor(previewPort.id, config),
   status: previewPort.status,
-  previewUrl: previewUrlFor(previewPort, config),
+  ...previewUrlsFor(previewPort.id, config),
   createdAt: previewPort.createdAt.toISOString(),
   updatedAt: previewPort.updatedAt.toISOString()
 });
@@ -350,29 +338,19 @@ export const registerPreviewPortRoutes = async (
         status: verify.status,
         workspaceId: workspace.id
       });
-      const hostname = hostnameFor(previewPort.id, options.config);
-      const updatedPreviewPort =
-        hostname && previewPort.hostname !== hostname
-          ? await options.previewPortStore.create({
-              hostname,
-              internalPort: parsed.internalPort,
-              status: verify.status,
-              workspaceId: workspace.id
-            })
-          : previewPort;
       await recordAuditEvent(options.auditEventStore, request.log, {
         action: "workspace.preview_exposed",
         metadata: {
-          internalPort: updatedPreviewPort.internalPort
+          internalPort: previewPort.internalPort
         },
-        subjectId: updatedPreviewPort.id,
+        subjectId: previewPort.id,
         subjectType: "preview_port",
         userId: workspace.userId,
         workspaceId: workspace.id
       });
 
       return reply.code(201).send({
-        previewPort: toPreviewPortCard(updatedPreviewPort, options.config)
+        previewPort: toPreviewPortCard(previewPort, options.config)
       });
     }
   );
@@ -415,13 +393,60 @@ export const registerPreviewPortRoutes = async (
     }
   );
 
-  server.get<{ Params: { previewPortId: string; "*": string } }>(
-    "/previews/:previewPortId/*",
-    async (request, reply) => proxyPreview(request, reply, options)
+  // Previews have their own hostnames, where the browser does not send the API session.
+  server.get<{ Params: { previewPortId: string } }>(
+    "/preview-sessions/:previewPortId",
+    {
+      preHandler: authenticate
+    },
+    async (request, reply) => {
+      const userId = currentUserId(request, reply);
+
+      if (!userId) {
+        return;
+      }
+
+      const domain = previewDomainFor(options.config);
+      const previewPort = await options.previewPortStore.findForUser(
+        userId,
+        request.params.previewPortId
+      );
+
+      if (!domain || !previewPort) {
+        reply.code(404).send({
+          error: "Preview not found"
+        });
+        return;
+      }
+
+      const token = await createPreviewToken(
+        { previewPortId: previewPort.id, userId },
+        "open",
+        options.authSecret
+      );
+
+      return reply
+        .header("cache-control", "no-store")
+        .header("referrer-policy", "no-referrer")
+        .redirect(
+          `${previewOriginFor(domain, previewPort.id)}${previewSessionPath}?token=${token}`
+        );
+    }
   );
 
-  server.get<{ Params: { previewPortId: string; "*": string } }>(
-    "/previews/:previewPortId",
-    async (request, reply) => proxyPreview(request, reply, options)
-  );
+  for (const path of ["/previews/:previewPortId", "/previews/:previewPortId/*"]) {
+    server.get<{ Params: { previewPortId: string; "*": string } }>(
+      path,
+      async (request, reply) => {
+        // Workspace pages are safer on their own hostname than on the one of the API.
+        if (previewDomainFor(options.config)) {
+          return reply.redirect(
+            `/preview-sessions/${encodeURIComponent(request.params.previewPortId)}`
+          );
+        }
+
+        return proxyPreview(request, reply, options);
+      }
+    );
+  }
 };

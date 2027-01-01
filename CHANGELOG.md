@@ -1,5 +1,29 @@
 # Changelog
 
+## Unreleased
+
+### Upgrading
+
+- Run `pnpm install` and `pnpm build`. There are no database changes.
+- To use Claude Code or OpenCode, run `pnpm workspace:image:build:agents` and create new
+  workspaces.
+- On `localhost`, previews move from `/previews/<id>/` to `http://<id>.localhost:4000/`.
+  Old links redirect. Set `PREVIEW_BASE_DOMAIN=off` to keep the path.
+- If you set `PREVIEW_BASE_DOMAIN` for your own proxy, the API now serves those hostnames.
+  See [Preview domains](docs/preview.md#preview-domains).
+
+### Added
+
+- Claude Code and OpenCode sessions: start, prompt, resume and stop, as with Codex.
+- API keys for Claude Code and OpenCode, checked with the provider and stored encrypted.
+- Previews have their own hostname, with WebSockets, live reload, all HTTP methods and
+  streaming.
+
+### Fixed
+
+- Previews reach dev servers that listen only on the IPv6 loopback address, as Vite does by
+  default.
+
 ## 0.1.0-alpha.5 - 2027-01-01
 
 ### Upgrading

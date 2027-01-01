@@ -7,13 +7,13 @@ configuration, and database access.
 ## Applications
 
 - `apps/web`: Next.js dashboard for auth, provider settings, workspace
-  management, terminal access, Codex sessions, file editing, Git review, preview
+  management, terminal access, agent sessions, file editing, Git review, preview
   ports, and local diagnostics.
 - `apps/api`: Fastify API server. It owns browser authentication, session
   cookies, workspace ownership checks, provider account records, and the API
   boundary between the dashboard and runner.
 - `apps/runner`: Fastify service for host operations. It owns Docker workspace
-  lifecycle, provider-auth file handling, terminal and Codex process streams,
+  lifecycle, provider-auth file handling, terminal and agent process streams,
   workspace file access, Git commands, exec calls, previews, and runner
   diagnostics.
 
@@ -27,7 +27,7 @@ configuration, and database access.
 ## Infrastructure
 
 Docker Compose runs PostgreSQL, which stores users, provider accounts, encrypted
-GitHub credentials, workspaces, agent sessions, terminal events, audit events, and
+provider credentials, workspaces, agent sessions, terminal events, audit events, and
 preview ports. It is published on `127.0.0.1` only.
 
 Workspace execution uses the `sandpilot-workspace:local` Docker image. Each
@@ -63,20 +63,19 @@ The current alpha includes:
 - First-user setup, login, logout, and `/auth/me` session checks.
 - Provider cards for Codex, Claude Code, OpenCode, and GitHub.
 - Codex auth through runner-managed secret directories.
-- GitHub personal access token verification and encrypted storage.
+- Verification and encrypted storage of GitHub tokens and of API keys for Claude Code and
+  OpenCode.
 - Docker workspace create, start, stop, inspect, delete, and clone operations.
 - Browser terminal WebSocket connections into running workspace containers.
-- Codex agent sessions with stream replay, resume, stop, diagnostics, and
+- Codex, Claude Code and OpenCode sessions with stream replay, resume, stop, diagnostics, and
   sanitized terminal output.
 - Workspace file list, read, and write operations under `/workspace`.
 - Git status, diff, stage, unstage, commit, and push operations.
-- Manual preview-port exposure through an authenticated API proxy.
+- Manual preview-port exposure through an authenticated proxy with a hostname for each
+  preview. It reaches the container through a WebSocket to the runner and Docker exec.
 - Workspace audit events and an Activity tab for recent provider, workspace,
   file, Git, and preview actions.
 - Local diagnostics and smoke-test scripts.
-
-Claude Code and OpenCode provider cards are placeholders until their dedicated
-credential flows are implemented.
 
 ## Security Boundaries
 

@@ -3,20 +3,27 @@ import { randomUUID } from "node:crypto";
 import { StringDecoder } from "node:string_decoder";
 import { access } from "node:fs/promises";
 import path from "node:path";
-import type {
-  AgentSessionServerMessage,
-  DiagnosticCheck,
-  RpcResult,
-  RunnerAgentSessionStopResponse,
-  RunnerCodexWorkspaceDiagnosticsResponse,
-  RunnerCodexSessionStartResponse
+import {
+  agentNames,
+  agentSessionNotRunningMessage,
+  type AgentProvider,
+  type AgentSessionServerMessage,
+  type DiagnosticCheck,
+  type RpcResult,
+  type RunnerAgentSessionStartRequest,
+  type RunnerAgentSessionStartResponse,
+  type RunnerAgentSessionStopResponse,
+  type RunnerCodexWorkspaceDiagnosticsResponse
 } from "@sandpilot/shared";
 import { createSecretPathResolver } from "../secrets/secret-paths.js";
 import { createExecResizer } from "../terminal/exec-resizer.js";
+import { agentLaunchFor } from "./agent-commands.js";
 
 const legacyCredentialMountTarget = "/home/agent/.codex";
 const credentialMountTarget = "/home/agent/.sandpilot/provider-auth/codex";
 const writableCodexHomeRoot = "/home/agent/.sandpilot/codex-home";
+const pidFilePattern =
+  /^(?:\/home\/agent\/\.sandpilot\/codex-home\/[A-Za-z0-9_-]+|\/tmp)\/sandpilot-[0-9a-f-]{36}\.pid$/;
 const safeSessionSegmentPattern = /^[A-Za-z0-9_-]+$/;
 const dockerDesktopWindowsMountPattern =
   /^\/(?:run\/desktop\/mnt\/host|host_mnt)\/([a-z])\/(.+)$/iu;
@@ -28,7 +35,7 @@ const credentialPatterns = [
   /("(?:access_token|refresh_token|id_token|token|OPENAI_API_KEY)"\s*:\s*")[^"]+/gi,
   /(\bbearer\s+)[A-Za-z0-9._~+/-]{16,}=*/gi,
   /(\b)eyJ[\w-]{8,}\.[\w-]{8,}\.[\w-]+/g,
-  /(\b)(?:sk-[\w-]{20,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_\w{20,})/g
+  /(\b)(?:sk-[\w-]{20,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_\w{20,}|AIza[\w-]{30,})/g
 ];
 
 export const normalizeMountPathForComparison = (value: string) => {
@@ -79,36 +86,42 @@ const stripOscCodes = (value: string) => {
   return output;
 };
 
-export const sanitizeCodexSessionOutput = (data: string) =>
-  credentialPatterns.reduce(
-    (output, pattern) => output.replace(pattern, "$1[redacted]"),
+export const sanitizeAgentOutput = (data: string, apiKey?: string) => {
+  const output = credentialPatterns.reduce(
+    (current, pattern) => current.replace(pattern, "$1[redacted]"),
     stripOscCodes(data)
   );
 
-export type CodexSessionProcess = {
+  // Claude Code shows the last 20 characters when it asks whether to use a key.
+  return apiKey
+    ? output.replaceAll(apiKey, "[redacted]").replaceAll(apiKey.slice(-20), "[redacted]")
+    : output;
+};
+
+export type AgentSessionProcess = {
   close(): void;
   resize(cols: number, rows: number): void;
   write(data: string): void;
 };
 
-export type DockerCodexSessionClient = {
+export type DockerAgentSessionClient = {
   commandExists(containerId: string, command: string): Promise<boolean>;
   getCodexCredentialMount(
     containerId: string,
     target: string
   ): Promise<{ source: string; readOnly: boolean } | null>;
   isContainerRunning(containerId: string): Promise<boolean>;
-  openCodex(input: {
-    agentSessionId: string;
-    codexHome: string;
+  openAgent(input: {
+    /** Set for Codex only. */
+    codexHome?: string;
     command: string[];
     containerId: string;
+    env?: string[];
     onClose: () => void;
     onData: (data: string) => void;
     user: string;
     workingDir: string;
-    workspaceId: string;
-  }): Promise<CodexSessionProcess>;
+  }): Promise<AgentSessionProcess>;
   prepareCodexHome?(input: {
     containerId: string;
     resume: boolean;
@@ -118,12 +131,12 @@ export type DockerCodexSessionClient = {
   }): Promise<void>;
 };
 
-type CodexSessionManagerOptions = {
-  dockerClient: DockerCodexSessionClient;
+type AgentSessionManagerOptions = {
+  dockerClient: DockerAgentSessionClient;
   secretsRoot?: string;
 };
 
-type StartInput = {
+type StartCodexInput = {
   agentSessionId: string;
   containerId: string;
   resumeProviderSessionId?: string | null;
@@ -131,25 +144,40 @@ type StartInput = {
   workspaceId: string;
 };
 
+type LaunchInput = {
+  agentSessionId: string;
+  apiKey?: string;
+  open: (
+    handlers: Pick<
+      Parameters<DockerAgentSessionClient["openAgent"]>[0],
+      "onClose" | "onData" | "user" | "workingDir"
+    >
+  ) => Promise<AgentSessionProcess>;
+  provider: AgentProvider;
+  workspaceId: string;
+};
+
 type ActiveSession = {
   outputBuffer: AgentSessionServerMessage[];
-  process: CodexSessionProcess;
+  process: AgentSessionProcess;
   subscribers: Set<(message: AgentSessionServerMessage) => void>;
   workspaceId: string;
 };
 
-export class CodexSessionManager {
-  private readonly dockerClient: DockerCodexSessionClient;
+export class AgentSessionManager {
+  private readonly dockerClient: DockerAgentSessionClient;
   private readonly secretPaths: ReturnType<typeof createSecretPathResolver>;
   // Starts at the current time so that it keeps increasing after a restart.
   private lastSeq = Date.now() * 1000;
   private readonly sessions = new Map<string, ActiveSession>();
   private readonly sessionByWorkspace = new Map<string, string>();
+  // Opening a process takes a while, and a second request must not start another one.
+  private readonly startingWorkspaces = new Set<string>();
 
   constructor({
     dockerClient,
     secretsRoot = ".sandpilot/secrets"
-  }: CodexSessionManagerOptions) {
+  }: AgentSessionManagerOptions) {
     this.dockerClient = dockerClient;
     this.secretPaths = createSecretPathResolver({ secretsRoot });
   }
@@ -158,53 +186,156 @@ export class CodexSessionManager {
     return this.sessions.has(agentSessionId);
   }
 
-  async start({
+  /** Starts Codex, which signs in with the files mounted into the workspace. */
+  async startCodex({
     agentSessionId,
     containerId,
     resumeProviderSessionId,
     userId,
     workspaceId
-  }: StartInput): Promise<RpcResult<RunnerCodexSessionStartResponse>> {
-    if (this.sessionByWorkspace.has(workspaceId)) {
-      return {
-        error: {
-          code: "AGENT_SESSION_ALREADY_RUNNING",
-          message: "A Codex session is already running for this workspace"
-        }
-      };
-    }
+  }: StartCodexInput): Promise<RpcResult<RunnerAgentSessionStartResponse>> {
+    return this.reserve(workspaceId, async () => {
+      const readiness = await this.checkReadiness({ containerId, userId });
 
-    const readiness = await this.checkReadiness({ containerId, userId });
+      if ("error" in readiness) {
+        return readiness;
+      }
 
-    if ("error" in readiness) {
-      return readiness;
-    }
+      if (!safeSessionSegmentPattern.test(agentSessionId)) {
+        return startFailed("CODEX");
+      }
 
-    if (!safeSessionSegmentPattern.test(agentSessionId)) {
-      return {
-        error: {
-          code: "AGENT_SESSION_START_FAILED",
-          message: "Failed to start Codex session."
-        }
-      };
-    }
+      if (
+        !(await this.safeBoolean(() =>
+          this.dockerClient.commandExists(containerId, "codex")
+        ))
+      ) {
+        return {
+          error: {
+            code: "CODEX_CLI_NOT_FOUND",
+            message: "Codex CLI is not installed in the workspace container."
+          }
+        };
+      }
 
+      const codexHome = `${writableCodexHomeRoot}/${agentSessionId}`;
+
+      return this.launch({
+        agentSessionId,
+        open: async (handlers) => {
+          await this.dockerClient.prepareCodexHome?.({
+            containerId,
+            resume: Boolean(resumeProviderSessionId),
+            sourceCodexHome: readiness.ok.credentialMountTarget,
+            user: "agent",
+            writableCodexHome: codexHome
+          });
+
+          return this.dockerClient.openAgent({
+            ...handlers,
+            codexHome,
+            command: resumeProviderSessionId
+              ? ["codex", "resume", resumeProviderSessionId, "--no-alt-screen"]
+              : ["codex", "--no-alt-screen"],
+            containerId
+          });
+        },
+        provider: "CODEX",
+        workspaceId
+      });
+    });
+  }
+
+  /** Starts or continues an agent that gets its API key from the environment. */
+  async start({
+    agentSessionId,
+    containerId,
+    credential,
+    provider,
+    providerSessionId,
+    workspaceId
+  }: RunnerAgentSessionStartRequest): Promise<RpcResult<RunnerAgentSessionStartResponse>> {
+    return this.reserve(workspaceId, async () => {
+      const agentLaunch = agentLaunchFor(provider, providerSessionId, credential);
+
+      if (!agentLaunch) {
+        return startFailed(provider);
+      }
+
+      if (
+        !(await this.safeBoolean(() => this.dockerClient.isContainerRunning(containerId)))
+      ) {
+        return {
+          error: {
+            code: "WORKSPACE_NOT_RUNNING",
+            message: "Workspace container is not running."
+          }
+        };
+      }
+
+      if (
+        !(await this.safeBoolean(() =>
+          this.dockerClient.commandExists(containerId, agentLaunch.binary)
+        ))
+      ) {
+        return {
+          error: {
+            code: "AGENT_CLI_NOT_FOUND",
+            message: `${agentNames[provider]} is not installed in this workspace. Run pnpm workspace:image:build:agents on the server, then create a new workspace.`
+          }
+        };
+      }
+
+      return this.launch({
+        agentSessionId,
+        apiKey: credential?.apiKey,
+        open: (handlers) =>
+          this.dockerClient.openAgent({
+            ...handlers,
+            command: agentLaunch.command,
+            containerId,
+            env: agentLaunch.env
+          }),
+        provider,
+        workspaceId
+      });
+    });
+  }
+
+  private async reserve(
+    workspaceId: string,
+    start: () => Promise<RpcResult<RunnerAgentSessionStartResponse>>
+  ): Promise<RpcResult<RunnerAgentSessionStartResponse>> {
     if (
-      !(await this.safeBoolean(() =>
-        this.dockerClient.commandExists(containerId, "codex")
-      ))
+      this.sessionByWorkspace.has(workspaceId) ||
+      this.startingWorkspaces.has(workspaceId)
     ) {
       return {
         error: {
-          code: "CODEX_CLI_NOT_FOUND",
-          message: "Codex CLI is not installed in the workspace container."
+          code: "AGENT_SESSION_ALREADY_RUNNING",
+          message: "An agent session is already running for this workspace"
         }
       };
     }
 
+    this.startingWorkspaces.add(workspaceId);
+
+    try {
+      return await start();
+    } finally {
+      this.startingWorkspaces.delete(workspaceId);
+    }
+  }
+
+  private async launch({
+    agentSessionId,
+    apiKey,
+    open,
+    provider,
+    workspaceId
+  }: LaunchInput): Promise<RpcResult<RunnerAgentSessionStartResponse>> {
     const subscribers = new Set<(message: AgentSessionServerMessage) => void>();
     const outputBuffer: AgentSessionServerMessage[] = [];
-    const writableCodexHome = `${writableCodexHomeRoot}/${agentSessionId}`;
     const publish = (original: AgentSessionServerMessage) => {
       let message = original;
 
@@ -221,28 +352,14 @@ export class CodexSessionManager {
         subscriber(message);
       }
     };
-    let process: CodexSessionProcess;
+    let process: AgentSessionProcess;
 
     try {
-      await this.dockerClient.prepareCodexHome?.({
-        containerId,
-        resume: Boolean(resumeProviderSessionId),
-        sourceCodexHome: readiness.ok.credentialMountTarget,
-        user: "agent",
-        writableCodexHome
-      });
-
-      process = await this.dockerClient.openCodex({
-        agentSessionId,
-        codexHome: writableCodexHome,
-        command: resumeProviderSessionId
-          ? ["codex", "resume", resumeProviderSessionId, "--no-alt-screen"]
-          : ["codex", "--no-alt-screen"],
-        containerId,
+      process = await open({
         onClose: () => {
           publish({
             type: "disconnected",
-            message: "Codex session closed"
+            message: `${agentNames[provider]} session closed`
           });
 
           // A stopped process can close after the same session was resumed.
@@ -252,7 +369,7 @@ export class CodexSessionManager {
           }
         },
         onData: (data) => {
-          const sanitizedData = sanitizeCodexSessionOutput(data);
+          const sanitizedData = sanitizeAgentOutput(data, apiKey);
 
           if (!sanitizedData) {
             return;
@@ -264,16 +381,10 @@ export class CodexSessionManager {
           });
         },
         user: "agent",
-        workingDir: "/workspace",
-        workspaceId
+        workingDir: "/workspace"
       });
     } catch {
-      return {
-        error: {
-          code: "AGENT_SESSION_START_FAILED",
-          message: "Failed to start Codex session."
-        }
-      };
+      return startFailed(provider);
     }
 
     this.sessions.set(agentSessionId, {
@@ -325,7 +436,7 @@ export class CodexSessionManager {
     if (!session) {
       subscriber({
         type: "error",
-        message: "Codex session is not running"
+        message: agentSessionNotRunningMessage
       });
       return () => undefined;
     }
@@ -524,6 +635,13 @@ export class CodexSessionManager {
   }
 }
 
+const startFailed = (provider: AgentProvider) => ({
+  error: {
+    code: "AGENT_SESSION_START_FAILED" as const,
+    message: `Failed to start ${agentNames[provider]} session.`
+  }
+});
+
 const ok = (id: string, label: string, message: string): DiagnosticCheck => ({
   id,
   label,
@@ -561,9 +679,9 @@ export const createCodexHomePreparationScript = () =>
     'chmod -R go-rwx "$SANDPILOT_CODEX_HOME"'
   ].join("\n");
 
-export const createDockerCodexSessionClient = (
+export const createDockerAgentSessionClient = (
   docker = new Docker()
-): DockerCodexSessionClient => {
+): DockerAgentSessionClient => {
   const isSafeWritableCodexHome = (value: string) =>
     value.startsWith(`${writableCodexHomeRoot}/`);
 
@@ -597,8 +715,8 @@ export const createDockerCodexSessionClient = (
     return inspect.ExitCode === 0;
   };
 
-  const killCodexProcess = async (containerId: string, pidFile: string) => {
-    if (!isSafeWritableCodexHome(pidFile)) {
+  const killAgentProcess = async (containerId: string, pidFile: string) => {
+    if (!pidFilePattern.test(pidFile)) {
       return;
     }
 
@@ -610,15 +728,15 @@ export const createDockerCodexSessionClient = (
         "sh",
         "-c",
         [
-          'pid="$(cat "$SANDPILOT_CODEX_PID_FILE" 2>/dev/null || true)"',
+          'pid="$(cat "$SANDPILOT_AGENT_PID_FILE" 2>/dev/null || true)"',
           'case "$pid" in ""|*[!0-9]*) exit 0 ;; esac',
           'kill -TERM "$pid" 2>/dev/null || true',
           "sleep 1",
           'kill -KILL "$pid" 2>/dev/null || true',
-          'rm -f "$SANDPILOT_CODEX_PID_FILE"'
+          'rm -f "$SANDPILOT_AGENT_PID_FILE"'
         ].join("\n")
       ],
-      Env: [`SANDPILOT_CODEX_PID_FILE=${pidFile}`],
+      Env: [`SANDPILOT_AGENT_PID_FILE=${pidFile}`],
       Tty: false,
       User: "root",
       WorkingDir: "/workspace"
@@ -696,17 +814,18 @@ export const createDockerCodexSessionClient = (
         throw new Error("Failed to prepare writable Codex home");
       }
     },
-    async openCodex({
+    async openAgent({
       codexHome,
       command,
       containerId,
+      env = [],
       onClose,
       onData,
       user,
       workingDir
     }) {
       // Unique, so that stopping an old process never targets a resumed one.
-      const pidFile = `${codexHome}/sandpilot-${randomUUID()}.pid`;
+      const pidFile = `${codexHome ?? "/tmp"}/sandpilot-${randomUUID()}.pid`;
       const container = docker.getContainer(containerId);
       const exec = await container.exec({
         AttachStderr: true,
@@ -715,15 +834,16 @@ export const createDockerCodexSessionClient = (
         Cmd: [
           "sh",
           "-c",
-          'echo $$ > "$SANDPILOT_CODEX_PID_FILE"; exec "$@"',
-          "sandpilot-codex",
+          'echo $$ > "$SANDPILOT_AGENT_PID_FILE"; exec "$@"',
+          "sandpilot-agent",
           ...command
         ],
         Env: [
-          `CODEX_HOME=${codexHome}`,
+          ...env,
+          ...(codexHome ? [`CODEX_HOME=${codexHome}`] : []),
           "HOME=/home/agent",
           "SHELL=/bin/bash",
-          `SANDPILOT_CODEX_PID_FILE=${pidFile}`,
+          `SANDPILOT_AGENT_PID_FILE=${pidFile}`,
           "TERM=xterm-256color"
         ],
         Tty: true,
@@ -765,7 +885,7 @@ export const createDockerCodexSessionClient = (
       return {
         close() {
           // The container may already be gone, in which case there is nothing to kill.
-          void killCodexProcess(containerId, pidFile)
+          void killAgentProcess(containerId, pidFile)
             .catch(() => undefined)
             .then(() => {
               stream.end();

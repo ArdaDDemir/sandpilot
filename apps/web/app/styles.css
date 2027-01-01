@@ -183,6 +183,7 @@ label {
 }
 
 input,
+select,
 textarea {
   width: 100%;
   min-height: 2.4rem;
@@ -673,8 +674,18 @@ textarea {
   white-space: normal;
 }
 
+.agent-session-row {
+  flex-wrap: wrap;
+  gap: 0 0.75rem;
+}
+
 .agent-session-row strong {
+  flex: 1 0 100%;
   font-weight: 400;
+}
+
+.provider-actions select {
+  width: auto;
 }
 
 .agent-session-row:hover:not(:disabled),

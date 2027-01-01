@@ -1,10 +1,11 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import type {
-  CodexAuthEvent,
-  ProviderActionResponse,
-  ProviderSummary
+import {
+  agentModelProviders,
+  type CodexAuthEvent,
+  type ProviderActionResponse,
+  type ProviderSummary
 } from "@sandpilot/shared";
 import { apiUrl } from "../../api";
 import { Modal } from "../../modal";
@@ -17,6 +18,29 @@ type AuthOutputLine = {
   createdAt: string;
   line: string;
   stream: "stdout" | "stderr";
+};
+
+type KeyProvider = Exclude<ProviderSummary["provider"], "CODEX">;
+
+const keyForms: Record<
+  KeyProvider,
+  { help: string; label: string; placeholder: string }
+> = {
+  CLAUDE: {
+    help: "Create a key in the Claude Console. Usage is billed to that key. To use a Claude subscription instead, skip this step, start a Claude Code session, and sign in there.",
+    label: "Anthropic API key",
+    placeholder: "sk-ant-api..."
+  },
+  GITHUB: {
+    help: "Used to clone and push over HTTPS. Create a fine-grained token limited to the repositories you need, with Contents set to read and write. Code in a workspace can observe the token while Git runs.",
+    label: "Personal access token",
+    placeholder: "github_pat_..."
+  },
+  OPENCODE: {
+    help: "Sessions use only the provider you choose here. Usage is billed to this key.",
+    label: "API key",
+    placeholder: ""
+  }
 };
 
 const statusLabels: Record<ProviderSummary["status"], string> = {
@@ -51,10 +75,6 @@ const actionErrorMessage = async (response: Response) => {
     return "GitHub could not be reached from the API service.";
   }
 
-  if (body?.error?.code === "PROVIDER_NOT_IMPLEMENTED") {
-    return "This provider connection flow is not implemented yet.";
-  }
-
   return body?.error?.message ?? "Provider action failed";
 };
 
@@ -65,8 +85,9 @@ export function ProviderCards({ initialProviders }: ProviderCardsProps) {
   const [codexModalOpen, setCodexModalOpen] = useState(false);
   const [codexLines, setCodexLines] = useState<AuthOutputLine[]>([]);
   const [codexStatus, setCodexStatus] = useState("Idle");
-  const [githubModalOpen, setGithubModalOpen] = useState(false);
-  const [githubToken, setGithubToken] = useState("");
+  const [keyProvider, setKeyProvider] = useState<KeyProvider | null>(null);
+  const [modelProvider, setModelProvider] = useState<string>(agentModelProviders[0].id);
+  const [token, setToken] = useState("");
   const codexEventSource = useRef<EventSource | null>(null);
   const codexSawEvent = useRef(false);
   const codexFinalStatus = useRef(false);
@@ -159,6 +180,12 @@ export function ProviderCards({ initialProviders }: ProviderCardsProps) {
     };
   };
 
+  const closeKeyForm = () => {
+    setKeyProvider(null);
+    setToken("");
+    setError(null);
+  };
+
   const runAction = async (
     provider: ProviderSummary,
     action: "connect/start" | "disconnect",
@@ -211,9 +238,8 @@ export function ProviderCards({ initialProviders }: ProviderCardsProps) {
         }
       }
 
-      if (provider.provider === "GITHUB" && action === "connect/start") {
-        setGithubModalOpen(false);
-        setGithubToken("");
+      if (provider.provider !== "CODEX" && action === "connect/start") {
+        closeKeyForm();
       }
     } catch {
       const message = "The API did not respond. Check that it is running.";
@@ -227,10 +253,12 @@ export function ProviderCards({ initialProviders }: ProviderCardsProps) {
     }
   };
 
+  const keySummary = providers.find((item) => item.provider === keyProvider);
+
   return (
     <>
       <section className="provider-grid" aria-label="AI providers">
-        {error && !githubModalOpen ? (
+        {error && !keyProvider ? (
           <p className="form-error provider-error" role="alert">
             {error}
           </p>
@@ -242,8 +270,6 @@ export function ProviderCards({ initialProviders }: ProviderCardsProps) {
           const isConnecting = provider.status === "CONNECTING";
           const canConnect = provider.status === "DISCONNECTED" || provider.status === "ERROR";
           const canDisconnect = isConnected || isConnecting;
-          const isImplementedProvider =
-            provider.provider === "CODEX" || provider.provider === "GITHUB";
 
           return (
             <article className="provider-card" key={provider.provider}>
@@ -253,26 +279,29 @@ export function ProviderCards({ initialProviders }: ProviderCardsProps) {
                   <p>{provider.description}</p>
                 </div>
                 <span className={`status status-${provider.status.toLowerCase()}`}>
-                  {isImplementedProvider
-                    ? statusLabels[provider.status]
-                    : "Not supported yet"}
+                  {statusLabels[provider.status]}
                 </span>
               </div>
 
-              <p className="provider-helper">{provider.helperText}</p>
+              <p className="provider-helper">
+                {isConnected && provider.displayName
+                  ? `Connected with ${provider.displayName}.`
+                  : provider.helperText}
+              </p>
 
               <div className="provider-actions">
-                {canConnect && isImplementedProvider ? (
+                {canConnect ? (
                   <button
                     disabled={isPending}
                     onClick={() => {
-                      if (provider.provider === "GITHUB") {
-                        setError(null);
-                        setGithubModalOpen(true);
+                      if (provider.provider === "CODEX") {
+                        runAction(provider, "connect/start");
                         return;
                       }
 
-                      runAction(provider, "connect/start");
+                      setError(null);
+                      setToken("");
+                      setKeyProvider(provider.provider);
                     }}
                     type="button"
                   >
@@ -313,52 +342,62 @@ export function ProviderCards({ initialProviders }: ProviderCardsProps) {
         </Modal>
       ) : null}
 
-      {githubModalOpen ? (
-        <Modal onClose={() => setGithubModalOpen(false)} title="Connect GitHub">
+      {keySummary && keyProvider ? (
+        <Modal onClose={closeKeyForm} title={`Connect ${keySummary.name}`}>
             <form
               className="auth-form"
               onSubmit={(event) => {
                 event.preventDefault();
-                const githubProvider = providers.find(
-                  (provider) => provider.provider === "GITHUB"
-                );
-
-                if (!githubProvider) {
-                  return;
-                }
-
-                runAction(githubProvider, "connect/start", {
-                  token: githubToken
+                runAction(keySummary, "connect/start", {
+                  ...(keyProvider === "OPENCODE" ? { modelProvider } : {}),
+                  token
                 });
               }}
             >
+              {keyProvider === "OPENCODE" ? (
+                <label>
+                  Model provider
+                  <select
+                    name="model-provider"
+                    onChange={(event) => setModelProvider(event.target.value)}
+                    value={modelProvider}
+                  >
+                    {agentModelProviders.map((item) => (
+                      <option key={item.id} value={item.id}>
+                        {item.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              ) : null}
               <label>
-                Personal access token
+                {keyForms[keyProvider].label}
                 <input
                   autoComplete="off"
-                  name="github-token"
-                  onChange={(event) => setGithubToken(event.target.value)}
-                  placeholder="github_pat_..."
+                  name="token"
+                  onChange={(event) => setToken(event.target.value)}
+                  placeholder={keyForms[keyProvider].placeholder}
                   required
                   type="password"
-                  value={githubToken}
+                  value={token}
                 />
               </label>
-              <p className="modal-status">
-                Used to clone and push over HTTPS. Create a fine-grained token limited
-                to the repositories you need, with Contents set to read and write.
-                Code in a workspace can observe the token while Git runs.
-              </p>
+              <p className="modal-status">{keyForms[keyProvider].help}</p>
+              {keyProvider === "GITHUB" ? null : (
+                <p className="modal-status">
+                  Code in a workspace can read the key while a session runs.
+                </p>
+              )}
               {error ? (
                 <p className="form-error" role="alert">
                   {error}
                 </p>
               ) : null}
               <button
-                disabled={pendingProvider === "GITHUB" || githubToken.trim().length < 20}
+                disabled={pendingProvider === keyProvider || token.trim().length < 16}
                 type="submit"
               >
-                Connect GitHub
+                Connect {keySummary.name}
               </button>
             </form>
         </Modal>

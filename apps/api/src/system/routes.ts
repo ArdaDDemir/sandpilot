@@ -245,7 +245,7 @@ export const registerSystemRoutes = async (
               "preview",
               "Preview base",
               "OK",
-              `Production preview base is configured for ${options.config.previewBaseDomain}.`
+              `Each preview has its own hostname below ${options.config.previewBaseDomain}.`
             )
           : diagnostic(
               "preview",

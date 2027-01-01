@@ -13,7 +13,7 @@
 </picture>
 
 Each Sandpilot workspace is a container with its own files, terminal and Git
-checkout. Start a Codex session in it, watch it work, edit files, review the
+checkout. Start a Codex, Claude Code or OpenCode session in it, watch it work, edit files, review the
 diff, preview the running app, then commit and push. Everything runs on a
 machine you control.
 
@@ -31,11 +31,11 @@ machine you control.
 | Terminal | Full shell in the browser, as a non-root user |
 | Files | Browse and edit text files up to 1 MB |
 | Git | Status, diff, stage, commit and push |
-| Previews | View a dev server running in a workspace through the authenticated API |
+| Previews | Open a dev server running in a workspace, with live reload, after the same login |
 | Activity | Audit events for workspace, file, Git, preview and provider actions |
 | Codex | Sign in, then start, resume and stop sessions |
 | GitHub | Personal access token for private clones and HTTPS push |
-| Claude Code, OpenCode | Not integrated yet. You can install and run them yourself in a terminal |
+| Claude Code, OpenCode | Start, resume and stop sessions with your API key. Needs the [optional image](docs/provider-auth.md#claude-code) |
 
 <p>
   <img alt="Dashboard with service health and setup steps" src="docs/assets/screenshots/dashboard.png" width="68%">
@@ -88,6 +88,13 @@ Install the [Codex CLI](https://github.com/openai/codex) for the user that runs
 Sandpilot, open **Providers**, and select **Connect**. An existing login on the
 host is imported; otherwise Sandpilot starts a device login. Workspaces created
 after that can run Codex. Details: [Provider auth](docs/provider-auth.md).
+
+### Connect Claude Code or OpenCode
+
+They are not in the default workspace image. Run `pnpm workspace:image:build:agents`,
+create a new workspace, and connect an API key under **Providers**. You can also start
+Claude Code without a key and sign in inside the session. Claude Code is subject to
+[Anthropic's terms](docs/provider-auth.md#claude-code).
 
 ## How it fits together
 

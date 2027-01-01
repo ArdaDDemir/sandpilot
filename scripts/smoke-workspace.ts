@@ -7,6 +7,8 @@ import type {
   WorkspaceResponse
 } from "@sandpilot/shared";
 import { existsSync } from "node:fs";
+import { request as httpRequest } from "node:http";
+import { request as httpsRequest } from "node:https";
 import { pathToFileURL } from "node:url";
 import WebSocket from "ws";
 
@@ -255,6 +257,61 @@ const startPreviewServer = async (workspaceId: string) => {
   });
 };
 
+/** Not every system resolves names under localhost, as browsers do. */
+const fetchPreviewHost = (url: URL, cookie = "") =>
+  new Promise<Response>((resolve, reject) => {
+    const request = url.protocol === "https:" ? httpsRequest : httpRequest;
+
+    request(
+      url,
+      {
+        headers: { cookie, host: url.host },
+        hostname: url.hostname.endsWith(".localhost") ? "localhost" : url.hostname
+      },
+      (response) => {
+        const chunks: Buffer[] = [];
+        response.on("data", (chunk: Buffer) => chunks.push(chunk));
+        response.on("error", reject);
+        response.on("end", () =>
+          resolve(
+            new Response(Buffer.concat(chunks), {
+              headers: Object.entries(response.headersDistinct).flatMap(
+                ([name, values]) =>
+                  (values ?? []).map((value): [string, string] => [name, value])
+              ),
+              status: response.statusCode
+            })
+          )
+        );
+      }
+    )
+      .on("error", reject)
+      .end();
+  });
+
+/** Opens a preview as the dashboard does, including the sign-in to its hostname. */
+const openPreview = async (openUrl: string) => {
+  const opened = await fetch(openUrl, {
+    headers: {
+      Cookie: cookieHeader
+    },
+    redirect: "manual"
+  });
+  const location = opened.headers.get("location");
+
+  if (!location) {
+    return opened;
+  }
+
+  const sessionUrl = new URL(location);
+  const session = await fetchPreviewHost(sessionUrl);
+
+  return fetchPreviewHost(
+    new URL(session.headers.get("location") ?? "/", sessionUrl),
+    getSetCookie(session.headers)
+  );
+};
+
 const verifyPreview = async (workspaceId: string) => {
   await startPreviewServer(workspaceId);
 
@@ -276,12 +333,10 @@ const verifyPreview = async (workspaceId: string) => {
   }
 
   log(`Fetching preview URL ${preview.previewPort.previewUrl}`);
-  const response = await fetch(preview.previewPort.previewUrl, {
-    headers: {
-      Cookie: cookieHeader
-    }
-  });
-  await assertPreviewResponse(response, "sandpilot preview smoke");
+  await assertPreviewResponse(
+    await openPreview(preview.previewPort.openUrl),
+    "sandpilot preview smoke"
+  );
   log("Preview smoke OK");
 };
 

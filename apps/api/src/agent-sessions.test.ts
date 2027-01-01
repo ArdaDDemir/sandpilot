@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import type { RunnerAgentSessionStartRequest } from "@sandpilot/shared";
+import { encryptAgentCredential } from "./providers/agent-keys.js";
 import WebSocket, { WebSocketServer } from "ws";
 import { createApiServer } from "./server.js";
 import { createSessionToken, sessionCookieName } from "./auth/session.js";
@@ -151,12 +153,11 @@ const createMemory = () => {
       sessions.push(session);
       return session;
     },
-    async findActiveForWorkspace(workspaceId, provider) {
+    async findActiveForWorkspace(workspaceId) {
       return (
         sessions.find(
           (session) =>
             session.workspaceId === workspaceId &&
-            session.provider === provider &&
             (session.status === "STARTING" || session.status === "RUNNING")
         ) ?? null
       );
@@ -1150,6 +1151,97 @@ test("codex agent session clears stale running database sessions before starting
   assert.equal(started, true);
   assert.equal(memory.sessions[0]?.status, "STOPPED");
   assert.equal(memory.sessions[1]?.status, "RUNNING");
+
+  await server.close();
+});
+
+const startAgentServer = async (
+  encryptedBlob?: string
+) => {
+  const memory = createMemory();
+  const calls: RunnerAgentSessionStartRequest[] = [];
+  const server = await createApiServer({
+    agentSessionStore: memory.agentSessionStore,
+    config,
+    providerStore: {
+      ...memory.providerStore,
+      async getCredential() {
+        return encryptedBlob ? { encryptedBlob, storageMode: "DB_ENCRYPTED" } : null;
+      }
+    },
+    runnerClient: {
+      ...createRunnerClient(),
+      async startAgentSession(request) {
+        calls.push(request);
+        return { processId: "process_1", status: "RUNNING" };
+      }
+    },
+    userStore: memory.userStore,
+    workspaceStore: memory.workspaceStore
+  });
+  const post = async (path: string, provider?: string) =>
+    server.inject({
+      method: "POST",
+      url: `/workspaces/workspace_1/agent-sessions${path}`,
+      headers: { cookie: await authCookieFor("user_1") },
+      payload: provider ? { provider } : undefined
+    });
+
+  return { calls, memory, post, server };
+};
+
+test("OpenCode starts with the stored key and resumes the same conversation", async () => {
+  const credential = { apiKey: "test-key-0123456789", modelProvider: "openai" as const };
+  const { calls, memory, post, server } = await startAgentServer(
+    encryptAgentCredential(credential, config.authSecret)
+  );
+  const created = await post("", "OPENCODE");
+
+  assert.equal(created.statusCode, 201);
+  assert.equal(created.body.includes("test-key"), false);
+  assert.deepEqual(calls[0]?.credential, credential);
+  assert.match(calls[0]?.providerSessionId ?? "", /^ses_[0-9a-f]{32}$/);
+
+  const session = memory.sessions[0];
+  assert.ok(session);
+  assert.equal(session.providerSessionId, calls[0]?.providerSessionId);
+  session.status = "STOPPED";
+
+  assert.equal((await post(`/${session.id}/resume`)).statusCode, 200);
+  assert.equal(calls[1]?.providerSessionId, calls[0]?.providerSessionId);
+
+  await server.close();
+});
+
+test("Claude Code starts without a stored key, OpenCode does not", async () => {
+  const { calls, post, server } = await startAgentServer();
+  const opencode = await post("", "OPENCODE");
+
+  assert.equal(opencode.statusCode, 409);
+  assert.equal(opencode.json().error, "OpenCode provider is not connected");
+  assert.equal((await post("", "CLAUDE")).statusCode, 201);
+  assert.equal(calls[0]?.credential, null);
+
+  // One agent at a time, whichever it is.
+  const second = await post("", "CLAUDE");
+  assert.equal(second.statusCode, 409);
+  assert.equal(second.json().error, "A Claude Code session is already running");
+
+  await server.close();
+});
+
+test("a key stored under another AUTH_SECRET asks to reconnect", async () => {
+  const { calls, post, server } = await startAgentServer(
+    encryptAgentCredential(
+      { apiKey: "test-key-0123456789", modelProvider: "anthropic" },
+      "another-secret-that-was-used-before"
+    )
+  );
+  const response = await post("", "CLAUDE");
+
+  assert.equal(response.statusCode, 409);
+  assert.match(response.json().error, /AUTH_SECRET changed/);
+  assert.equal(calls.length, 0);
 
   await server.close();
 });

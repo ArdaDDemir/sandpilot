@@ -2,14 +2,17 @@
 
 import { useEffect, useRef, useState } from "react";
 import type { Terminal } from "@xterm/xterm";
-import type {
-  AgentSessionCard,
-  AgentSessionEventsResponse,
-  AgentSessionResponse,
-  AgentSessionsResponse,
-  AgentSessionServerMessage,
-  CodexWorkspaceDiagnosticsResponse,
-  DiagnosticCheck
+import {
+  agentNames,
+  agentSessionNotRunningMessage,
+  type AgentProvider,
+  type AgentSessionCard,
+  type AgentSessionEventsResponse,
+  type AgentSessionResponse,
+  type AgentSessionsResponse,
+  type AgentSessionServerMessage,
+  type CodexWorkspaceDiagnosticsResponse,
+  type DiagnosticCheck
 } from "@sandpilot/shared";
 import { apiSocketUrl, apiUrl } from "../../api";
 import { terminalOptions } from "../../terminal-theme";
@@ -17,6 +20,8 @@ import { terminalOptions } from "../../terminal-theme";
 type AgentPanelProps = {
   workspaceId: string;
 };
+
+const agentProviders: AgentProvider[] = ["CODEX", "CLAUDE", "OPENCODE"];
 
 const agentStreamUrlFor = (workspaceId: string, sessionId: string) =>
   apiSocketUrl(
@@ -48,6 +53,7 @@ export function AgentPanel({ workspaceId }: AgentPanelProps) {
   const fitTerminalRef = useRef<() => void>(() => undefined);
   const socketRef = useRef<WebSocket | null>(null);
   const terminalRef = useRef<Terminal | null>(null);
+  const [agent, setAgent] = useState<AgentProvider>("CODEX");
   const [error, setError] = useState<string | null>(null);
   const [input, setInput] = useState("");
   const [pending, setPending] = useState(false);
@@ -106,7 +112,7 @@ export function AgentPanel({ workspaceId }: AgentPanelProps) {
       const parsed = JSON.parse(message.data as string) as AgentSessionServerMessage;
 
       if (parsed.type === "connected") {
-        setStatus("Codex ready");
+        setStatus(`${agentNames[nextSession.provider]} ready`);
         // Sizes sent before the runner connection opens are dropped.
         fitTerminalRef.current();
         return;
@@ -121,7 +127,7 @@ export function AgentPanel({ workspaceId }: AgentPanelProps) {
         setError(parsed.message);
         setStatus("Disconnected");
         terminalRef.current?.writeln(`\r\n${parsed.message}`);
-        if (parsed.message === "Codex session is not running") {
+        if (parsed.message === agentSessionNotRunningMessage) {
           setSession((current) =>
             current
               ? {
@@ -174,6 +180,7 @@ export function AgentPanel({ workspaceId }: AgentPanelProps) {
   const selectSession = async (nextSession: AgentSessionCard) => {
     setError(null);
     setSession(nextSession);
+    setAgent(nextSession.provider);
     setStatus(nextSession.status.toLowerCase());
     socketRef.current?.close();
     setSocketReady(false);
@@ -351,7 +358,7 @@ export function AgentPanel({ workspaceId }: AgentPanelProps) {
     setSession(nextSession);
   };
 
-  const startCodex = async () => {
+  const startAgent = async () => {
     setError(null);
     setPending(true);
     terminalRef.current?.clear();
@@ -359,7 +366,7 @@ export function AgentPanel({ workspaceId }: AgentPanelProps) {
     try {
       const response = await fetch(`${apiUrl}/workspaces/${workspaceId}/agent-sessions`, {
         body: JSON.stringify({
-          provider: "CODEX"
+          provider: agent
         }),
         credentials: "include",
         headers: {
@@ -376,7 +383,7 @@ export function AgentPanel({ workspaceId }: AgentPanelProps) {
         const message =
           typeof errorBody.error === "string"
             ? errorBody.error
-            : errorBody.error?.message ?? "Failed to start Codex session";
+            : errorBody.error?.message ?? `Failed to start ${agentNames[agent]} session`;
         setError(message);
         setStatus("Setup required");
         return;
@@ -391,7 +398,7 @@ export function AgentPanel({ workspaceId }: AgentPanelProps) {
     }
   };
 
-  const resumeCodex = async () => {
+  const resumeAgent = async () => {
     if (!session) {
       return;
     }
@@ -416,7 +423,7 @@ export function AgentPanel({ workspaceId }: AgentPanelProps) {
         const message =
           typeof errorBody.error === "string"
             ? errorBody.error
-            : errorBody.error?.message ?? "Failed to resume Codex session";
+            : errorBody.error?.message ?? `Failed to resume ${agentNames[session.provider]} session`;
         setError(message);
         return;
       }
@@ -430,7 +437,7 @@ export function AgentPanel({ workspaceId }: AgentPanelProps) {
     }
   };
 
-  const stopCodex = async () => {
+  const stopAgent = async () => {
     if (!session) {
       return;
     }
@@ -457,7 +464,7 @@ export function AgentPanel({ workspaceId }: AgentPanelProps) {
       const nextSession = (body as AgentSessionResponse).agentSession;
       upsertSession(nextSession);
       setStatus(nextSession.status.toLowerCase());
-      terminalRef.current?.writeln("\r\nCodex session stopped.");
+      terminalRef.current?.writeln(`\r\n${agentNames[nextSession.provider]} session stopped.`);
     } finally {
       setPending(false);
     }
@@ -480,12 +487,16 @@ export function AgentPanel({ workspaceId }: AgentPanelProps) {
   const canResume =
     session?.status === "STOPPED" && Boolean(session.providerSessionId);
 
-  const problems = diagnostics.filter((check) => check.status !== "OK");
+  const isActive = session?.status === "RUNNING" || session?.status === "STARTING";
+  const activeName = agentNames[isActive && session ? session.provider : agent];
+  // These checks describe the Codex login and CLI.
+  const problems =
+    agent === "CODEX" ? diagnostics.filter((check) => check.status !== "OK") : [];
 
   return (
-    <section className="terminal-panel" aria-label="Codex agent session">
+    <section className="terminal-panel" aria-label="Agent session">
       <div className="agent-session-layout">
-        <aside className="agent-session-sidebar" aria-label="Codex session history">
+        <aside className="agent-session-sidebar" aria-label="Session history">
           <div className="agent-sidebar-header">
             <div>
               <h2>Sessions</h2>
@@ -504,7 +515,9 @@ export function AgentPanel({ workspaceId }: AgentPanelProps) {
                   type="button"
                 >
                   <strong>{formatSessionTime(item)}</strong>
-                  <span>{statusLabelFor(item)}</span>
+                  <span>
+                    {agentNames[item.provider]}, {statusLabelFor(item).toLowerCase()}
+                  </span>
                 </button>
               ))
             ) : (
@@ -516,17 +529,29 @@ export function AgentPanel({ workspaceId }: AgentPanelProps) {
         <div className="agent-session-main">
           <div className="terminal-toolbar">
             <div>
-              <h2>Codex</h2>
+              <h2>{activeName}</h2>
               <p role="status">{status}</p>
             </div>
             <div className="provider-actions">
-              <button disabled={pending || session?.status === "RUNNING"} onClick={startCodex} type="button">
+              <select
+                aria-label="Agent for new sessions"
+                disabled={pending || isActive}
+                onChange={(event) => setAgent(event.target.value as AgentProvider)}
+                value={agent}
+              >
+                {agentProviders.map((item) => (
+                  <option key={item} value={item}>
+                    {agentNames[item]}
+                  </option>
+                ))}
+              </select>
+              <button disabled={pending || isActive} onClick={startAgent} type="button">
                 Start session
               </button>
               <button
                 className="secondary-button"
                 disabled={pending || !canResume}
-                onClick={resumeCodex}
+                onClick={resumeAgent}
                 type="button"
               >
                 Resume
@@ -534,7 +559,7 @@ export function AgentPanel({ workspaceId }: AgentPanelProps) {
               <button
                 className="secondary-button"
                 disabled={pending || !session || session.status === "STOPPED"}
-                onClick={stopCodex}
+                onClick={stopAgent}
                 type="button"
               >
                 Stop
@@ -560,9 +585,9 @@ export function AgentPanel({ workspaceId }: AgentPanelProps) {
 
           <div className="agent-input-row">
             <textarea
-              aria-label="Codex prompt"
+              aria-label={`${activeName} prompt`}
               onChange={(event) => setInput(event.target.value)}
-              placeholder="Describe a task for Codex"
+              placeholder={`Describe a task for ${activeName}`}
               rows={2}
               value={input}
             />

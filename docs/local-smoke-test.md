@@ -146,7 +146,7 @@ python3 -m http.server 8000 --bind 0.0.0.0
 
 Open the Preview tab and expose port `8000`.
 
-The preview URL should load through the Sandpilot API. The iframe or new-tab link should show the Python directory listing.
+The preview should load at `http://<id>.localhost:4000/`. The iframe or new-tab link should show the Python directory listing.
 
 ## 11. Test Git Diff
 

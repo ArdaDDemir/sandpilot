@@ -14,21 +14,9 @@ type CommandResult = {
 // Responses are held in memory twice on the way to the browser.
 const maxPreviewBytes = 32 * 1024 * 1024;
 
-const portCheckScript = String.raw`
-const net = require("node:net");
-const port = Number(process.argv[1]);
-const socket = net.createConnection({ host: "127.0.0.1", port });
-socket.setTimeout(1200);
-socket.on("connect", () => {
-  socket.destroy();
-  process.exit(0);
-});
-socket.on("timeout", () => {
-  socket.destroy();
-  process.exit(1);
-});
-socket.on("error", () => process.exit(1));
-`;
+// Dev servers often listen on ::1 only. Node.js skips that address for localhost when the
+// container has no other IPv6 address, but bash tries every address, as the tunnel does.
+const portCheckScript = 'exec 3<>"/dev/tcp/localhost/$1"';
 
 export const createDockerWorkspacePreviewClient = (
   docker = new Docker()
@@ -139,7 +127,7 @@ export const createDockerWorkspacePreviewClient = (
 
   return {
     async fetchHttp({ containerId, internalPort, path }) {
-      const url = `http://127.0.0.1:${internalPort}${path}`;
+      const url = `http://localhost:${internalPort}${path}`;
       const result = await runContainerCommand(containerId, [
         "curl",
         "--globoff",
@@ -164,9 +152,12 @@ export const createDockerWorkspacePreviewClient = (
     },
     async isPortListening({ containerId, internalPort }) {
       const result = await runContainerCommand(containerId, [
-        "node",
-        "-e",
+        "timeout",
+        "2",
+        "bash",
+        "-c",
         portCheckScript,
+        "sandpilot-port-check",
         String(internalPort)
       ]);
 

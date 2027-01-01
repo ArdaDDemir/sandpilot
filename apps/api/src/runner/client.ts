@@ -12,8 +12,9 @@ import type {
   RunnerAgentSessionStopResponse,
   RunnerAgentSessionStatusRequest,
   RunnerAgentSessionStatusResponse,
+  RunnerAgentSessionStartRequest,
+  RunnerAgentSessionStartResponse,
   RunnerCodexSessionStartRequest,
-  RunnerCodexSessionStartResponse,
   RunnerCodexWorkspaceDiagnosticsRequest,
   RunnerCodexWorkspaceDiagnosticsResponse,
   RpcResult,
@@ -84,10 +85,13 @@ export type RunnerClient = {
   ): Promise<RpcResult<WorkspaceLifecycleResponse>>;
   startCodexSession?(
     request: RunnerCodexSessionStartRequest
-  ): Promise<RpcResult<RunnerCodexSessionStartResponse>>;
+  ): Promise<RpcResult<RunnerAgentSessionStartResponse>>;
   getCodexWorkspaceDiagnostics?(
     request: RunnerCodexWorkspaceDiagnosticsRequest
   ): Promise<RpcResult<RunnerCodexWorkspaceDiagnosticsResponse>>;
+  startAgentSession?(
+    request: RunnerAgentSessionStartRequest
+  ): Promise<RpcResult<RunnerAgentSessionStartResponse>>;
   stopAgentSession?(
     request: RunnerAgentSessionStopRequest
   ): Promise<RpcResult<RunnerAgentSessionStopResponse>>;
@@ -317,7 +321,7 @@ export const createRunnerClient = (
       return postJson<CodexAuthStatusResponse>("/rpc/codex/auth/status", request);
     },
     async startCodexSession(request) {
-      return postJson<RunnerCodexSessionStartResponse>(
+      return postJson<RunnerAgentSessionStartResponse>(
         "/rpc/agent-sessions/codex/start",
         request
       );
@@ -325,6 +329,12 @@ export const createRunnerClient = (
     async getCodexWorkspaceDiagnostics(request) {
       return postJson<RunnerCodexWorkspaceDiagnosticsResponse>(
         "/rpc/agent-sessions/codex/diagnostics",
+        request
+      );
+    },
+    async startAgentSession(request) {
+      return postJson<RunnerAgentSessionStartResponse>(
+        "/rpc/agent-sessions/start",
         request
       );
     },

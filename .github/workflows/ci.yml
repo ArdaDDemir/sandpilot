@@ -54,7 +54,10 @@ jobs:
       - name: Generate a session secret
         run: sed -i "s|^AUTH_SECRET=.*|AUTH_SECRET=\"$(openssl rand -hex 32)\"|" .env
       - run: docker compose -f infra/docker-compose.yml up -d --wait
-      - run: pnpm workspace:image:build
+      # The image with every optional agent contains everything that the default one does.
+      - run: pnpm workspace:image:build:agents
+      - name: Check the agent CLIs
+        run: docker run --rm sandpilot-workspace:local bash -c 'codex --version && claude --version && opencode --version'
       - run: pnpm build
       - run: pnpm db:migrate:deploy
       - run: pnpm db:seed

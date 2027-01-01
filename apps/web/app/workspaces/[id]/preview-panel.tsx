@@ -202,7 +202,7 @@ export function PreviewPanel({ workspaceId }: PreviewPanelProps) {
               <div className="preview-actions">
                 <a
                   className="text-button"
-                  href={selectedPreview.previewUrl}
+                  href={selectedPreview.openUrl}
                   rel="noreferrer"
                   target="_blank"
                 >
@@ -222,7 +222,8 @@ export function PreviewPanel({ workspaceId }: PreviewPanelProps) {
               <iframe
                 className="preview-frame"
                 sandbox="allow-downloads allow-forms allow-modals allow-popups allow-same-origin allow-scripts"
-                src={selectedPreview.previewUrl}
+                key={selectedPreview.id}
+                src={selectedPreview.openUrl}
                 title={`Workspace preview port ${selectedPreview.internalPort}`}
               />
             ) : (

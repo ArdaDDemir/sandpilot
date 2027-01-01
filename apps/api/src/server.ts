@@ -11,6 +11,12 @@ import type { AgentSessionStore } from "./agent-sessions/types.js";
 import { registerOriginGuard } from "./auth/origin-guard.js";
 import { registerAuthRoutes } from "./auth/routes.js";
 import type { AuthUserStore } from "./auth/types.js";
+import { previewDomainFor } from "./preview-ports/preview-domain.js";
+import { createPreviewProxy } from "./preview-ports/preview-proxy.js";
+import {
+  createRunnerPreviewTunnel,
+  type OpenPreviewTunnel
+} from "./preview-ports/preview-tunnel.js";
 import { registerPreviewPortRoutes } from "./preview-ports/routes.js";
 import type { PreviewPortStore } from "./preview-ports/types.js";
 import { registerProviderRoutes } from "./providers/routes.js";
@@ -28,6 +34,7 @@ export type CreateApiServerOptions = {
   agentSessionStore?: AgentSessionStore;
   config: RuntimeConfig;
   diagnosticChecks?: ApiDiagnosticChecks;
+  openPreviewTunnel?: OpenPreviewTunnel;
   previewPortStore?: PreviewPortStore;
   providerStore?: ProviderAccountStore;
   runnerClient?: RunnerClient;
@@ -149,6 +156,10 @@ export const createApiServer = async ({
   agentSessionStore = createDefaultAgentSessionStore(),
   config,
   diagnosticChecks,
+  openPreviewTunnel = createRunnerPreviewTunnel(
+    config.runnerUrl ?? `http://localhost:${config.runnerPort}`,
+    config.runnerToken
+  ),
   previewPortStore = createDefaultPreviewPortStore(),
   providerStore = createDefaultProviderStore(),
   runnerClient = createRunnerClient(
@@ -158,9 +169,27 @@ export const createApiServer = async ({
   userStore,
   workspaceStore = createDefaultWorkspaceStore()
 }: CreateApiServerOptions) => {
+  const previewDomain = previewDomainFor(config);
+  const previewProxy = previewDomain
+    ? createPreviewProxy({
+        authSecret: config.authSecret,
+        domain: previewDomain,
+        log: {
+          error(details, message) {
+            server.log.error(details, message);
+          }
+        },
+        openTunnel: openPreviewTunnel,
+        previewPortStore,
+        publicApiUrl: config.publicApiUrl
+      })
+    : null;
   const server = Fastify({
     logger: true
   });
+  // Registered first, so nothing meant for the API runs for a preview.
+  previewProxy?.attach(server);
+  server.addHook("preClose", async () => previewProxy?.close());
 
   await server.register(cors, {
     credentials: true,

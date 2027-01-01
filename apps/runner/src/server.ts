@@ -1,6 +1,8 @@
 import { createHash, timingSafeEqual } from "node:crypto";
 import Fastify from "fastify";
 import websocket from "@fastify/websocket";
+import { createWebSocketStream } from "ws";
+import { validatePreviewInternalPort } from "@sandpilot/shared";
 import type {
   CodexAuthDisconnectRequest,
   CodexAuthDisconnectResponse,
@@ -13,8 +15,9 @@ import type {
   RunnerAgentSessionStopResponse,
   RunnerAgentSessionStatusRequest,
   RunnerAgentSessionStatusResponse,
+  RunnerAgentSessionStartRequest,
+  RunnerAgentSessionStartResponse,
   RunnerCodexSessionStartRequest,
-  RunnerCodexSessionStartResponse,
   RunnerCodexWorkspaceDiagnosticsRequest,
   RunnerCodexWorkspaceDiagnosticsResponse,
   StartTerminalRequest,
@@ -56,9 +59,9 @@ import type {
 } from "@sandpilot/shared";
 import { parseTerminalClientMessage } from "./terminal/client-message.js";
 import {
-  CodexSessionManager,
-  createDockerCodexSessionClient
-} from "./agent-sessions/codex-session-manager.js";
+  AgentSessionManager,
+  createDockerAgentSessionClient
+} from "./agent-sessions/agent-session-manager.js";
 import { CodexAuthManager } from "./provider-auth/codex-auth-manager.js";
 import { createDockerTerminalClient } from "./terminal/docker-terminal-client.js";
 import {
@@ -81,6 +84,10 @@ import {
   createWorkspaceExecService,
   type WorkspaceExecService
 } from "./workspace-exec/exec-service.js";
+import {
+  createContainerPortOpener,
+  type OpenContainerPort
+} from "./workspace-preview/preview-tunnel.js";
 import { createDockerWorkspacePreviewClient } from "./workspace-preview/docker-preview-client.js";
 import {
   createWorkspacePreviewService,
@@ -98,7 +105,7 @@ import {
 type CreateRunnerServerOptions = {
   authToken?: string;
   codexAuthManager?: CodexAuthManager;
-  codexSessionManager?: CodexSessionManager;
+  agentSessionManager?: AgentSessionManager;
   codexCliAvailable?: () => Promise<boolean>;
   runnerVersion?: string;
   secretsRoot?: string;
@@ -108,6 +115,7 @@ type CreateRunnerServerOptions = {
   workspaceFileService?: WorkspaceFileService;
   workspaceExecService?: WorkspaceExecService;
   workspaceGitService?: WorkspaceGitService;
+  openContainerPort?: OpenContainerPort;
   workspacePreviewService?: WorkspacePreviewService;
   diagnosticsService?: RunnerDiagnosticsService;
 };
@@ -147,10 +155,10 @@ export const createRunnerServer = async (options: CreateRunnerServerOptions = {}
       }
     });
   }
-  const codexSessionManager =
-    options.codexSessionManager ??
-    new CodexSessionManager({
-      dockerClient: createDockerCodexSessionClient(),
+  const agentSessionManager =
+    options.agentSessionManager ??
+    new AgentSessionManager({
+      dockerClient: createDockerAgentSessionClient(),
       secretsRoot: options.secretsRoot ?? ".sandpilot/secrets"
     });
   const workspaceLifecycleService =
@@ -180,6 +188,7 @@ export const createRunnerServer = async (options: CreateRunnerServerOptions = {}
     createWorkspaceGitService({
       dockerClient: createDockerWorkspaceGitClient()
     });
+  const openContainerPort = options.openContainerPort ?? createContainerPortOpener();
   const workspacePreviewService =
     options.workspacePreviewService ??
     createWorkspacePreviewService({
@@ -396,7 +405,7 @@ export const createRunnerServer = async (options: CreateRunnerServerOptions = {}
 
   server.post<{ Body: RunnerCodexSessionStartRequest }>(
     "/rpc/agent-sessions/codex/start",
-    async (request): Promise<RpcResult<RunnerCodexSessionStartResponse>> => {
+    async (request): Promise<RpcResult<RunnerAgentSessionStartResponse>> => {
       request.log.info(
         {
           agentSessionId: request.body.agentSessionId,
@@ -406,7 +415,7 @@ export const createRunnerServer = async (options: CreateRunnerServerOptions = {}
         "runner Codex agent session start requested"
       );
 
-      return codexSessionManager.start(request.body);
+      return agentSessionManager.startCodex(request.body);
     }
   );
 
@@ -423,7 +432,24 @@ export const createRunnerServer = async (options: CreateRunnerServerOptions = {}
         "runner Codex workspace diagnostics requested"
       );
 
-      return codexSessionManager.diagnostics(request.body);
+      return agentSessionManager.diagnostics(request.body);
+    }
+  );
+
+  server.post<{ Body: RunnerAgentSessionStartRequest }>(
+    "/rpc/agent-sessions/start",
+    async (request): Promise<RpcResult<RunnerAgentSessionStartResponse>> => {
+      request.log.info(
+        {
+          agentSessionId: request.body.agentSessionId,
+          provider: request.body.provider,
+          rpc: "agent-sessions.start",
+          workspaceId: request.body.workspaceId
+        },
+        "runner agent session start requested"
+      );
+
+      return agentSessionManager.start(request.body);
     }
   );
 
@@ -438,7 +464,7 @@ export const createRunnerServer = async (options: CreateRunnerServerOptions = {}
         "runner agent session stop requested"
       );
 
-      return codexSessionManager.stop(request.body.agentSessionId);
+      return agentSessionManager.stop(request.body.agentSessionId);
     }
   );
 
@@ -453,7 +479,7 @@ export const createRunnerServer = async (options: CreateRunnerServerOptions = {}
         "runner agent session status requested"
       );
 
-      return codexSessionManager.status(request.body.agentSessionId);
+      return agentSessionManager.status(request.body.agentSessionId);
     }
   );
 
@@ -475,7 +501,7 @@ export const createRunnerServer = async (options: CreateRunnerServerOptions = {}
           socket.send(JSON.stringify(message));
         }
       };
-      const unsubscribe = codexSessionManager.subscribe(agentSessionId, send);
+      const unsubscribe = agentSessionManager.subscribe(agentSessionId, send);
 
       socket.on("message", (rawMessage) => {
         const message = parseTerminalClientMessage(rawMessage.toString());
@@ -489,12 +515,12 @@ export const createRunnerServer = async (options: CreateRunnerServerOptions = {}
         }
 
         if (message.type === "input") {
-          codexSessionManager.write(agentSessionId, message.data);
+          agentSessionManager.write(agentSessionId, message.data);
           return;
         }
 
         if (message.type === "resize") {
-          codexSessionManager.resize(agentSessionId, message.cols, message.rows);
+          agentSessionManager.resize(agentSessionId, message.cols, message.rows);
         }
       });
 
@@ -722,6 +748,36 @@ export const createRunnerServer = async (options: CreateRunnerServerOptions = {}
         request.body.containerId,
         request.body.internalPort
       );
+    }
+  );
+
+  server.get<{ Querystring: { containerId?: string; internalPort?: string } }>(
+    "/rpc/workspaces/preview/tunnel",
+    {
+      websocket: true
+    },
+    async (socket, request) => {
+      const { containerId } = request.query;
+      const port = validatePreviewInternalPort(Number(request.query.internalPort));
+
+      if (!containerId || !port.ok) {
+        socket.close(1008, "containerId and internalPort are required");
+        return;
+      }
+
+      const client = createWebSocketStream(socket);
+      // The stream also closes, and the browser sees the failed request.
+      client.on("error", () => client.destroy());
+
+      try {
+        await openContainerPort(client, {
+          containerId,
+          internalPort: port.internalPort
+        });
+      } catch (error) {
+        request.log.warn({ error, containerId }, "preview tunnel failed");
+        client.destroy();
+      }
     }
   );
 

@@ -19,7 +19,13 @@ It is based on Debian via the upstream Node.js LTS image and includes common dev
 - Node.js LTS and pnpm.
 - Utilities such as less, nano, jq, unzip, ripgrep, procps, lsof, net-tools, and iproute2.
 
-The image installs the Codex CLI from the pinned `@openai/codex@0.180.0` npm package so Codex sessions can run inside containers. The package can be overridden at build time with `--build-arg CODEX_CLI_PACKAGE=...` if a self-hosted operator wants to test another Codex CLI version. Claude Code is not installed.
+The image installs the Codex CLI from the pinned `@openai/codex@0.180.0` npm package so Codex sessions can run inside containers. The package can be overridden at build time with `--build-arg CODEX_CLI_PACKAGE=...` if a self-hosted operator wants to test another Codex CLI version.
+
+Claude Code and OpenCode are optional. To include them, build the image with:
+
+```bash
+pnpm workspace:image:build:agents
+```
 
 Existing workspaces keep the image they were created with. After rebuilding, create a new workspace to use the new image.
 
@@ -177,15 +183,15 @@ Push defaults to `origin` and the current branch. For `https://github.com` remot
 The workspace detail page includes a Preview tab for manual dev-server exposure. A user starts a server inside the workspace, for example:
 
 ```bash
-pnpm dev --host 0.0.0.0
+pnpm dev
 ```
 
 Then they expose the internal port through Sandpilot. The API persists a `PreviewPort` row and verifies workspace ownership before proxying preview traffic. The runner checks that the container is running and whether the internal port is listening.
 
-Local preview URLs use the API path proxy:
+Each preview has its own hostname, by default:
 
 ```text
-/previews/<previewPortId>/
+http://<previewPortId>.localhost:4000/
 ```
 
 See [Preview ports](preview.md).
