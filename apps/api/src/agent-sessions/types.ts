@@ -8,6 +8,9 @@ export type AgentSessionRecord = {
   workspaceId: string;
   provider: AgentProvider;
   status: AgentSessionStatus;
+  title: string | null;
+  issueNumber: number | null;
+  /** Both are null for a session in the project folder. */
   branchName: string | null;
   worktreePath: string | null;
   processId: string | null;
@@ -25,14 +28,22 @@ export type AgentSessionEventRecord = {
 };
 
 export type AgentSessionStore = {
-  create(input: {
-    accountId: string | null;
-    workspaceId: string;
-    provider: AgentProvider;
-  }): Promise<AgentSessionRecord>;
-  /** A workspace runs one agent at a time, whichever it is. */
-  findActiveForWorkspace(
-    workspaceId: string
+  create(
+    input: Pick<
+      AgentSessionRecord,
+      | "accountId"
+      | "branchName"
+      | "issueNumber"
+      | "provider"
+      | "title"
+      | "workspaceId"
+      | "worktreePath"
+    >
+  ): Promise<AgentSessionRecord>;
+  /** A folder has one agent at a time, whichever it is. Null means the project folder. */
+  findActiveInFolder(
+    workspaceId: string,
+    worktreePath: string | null
   ): Promise<AgentSessionRecord | null>;
   findForWorkspace(
     workspaceId: string,
@@ -50,10 +61,6 @@ export type AgentSessionStore = {
     stream: "STDOUT" | "STDERR" | "STDIN" | "SYSTEM";
     workspaceId: string;
   }): Promise<void>;
-  updateProviderSessionId?(
-    agentSessionId: string,
-    providerSessionId: string
-  ): Promise<AgentSessionRecord>;
   updateStatus(
     agentSessionId: string,
     status: AgentSessionStatus,
@@ -65,4 +72,5 @@ export type AgentSessionStore = {
       startedAt?: Date | null;
     }
   ): Promise<AgentSessionRecord>;
+  updateTitle(agentSessionId: string, title: string): Promise<AgentSessionRecord>;
 };

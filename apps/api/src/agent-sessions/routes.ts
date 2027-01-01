@@ -5,17 +5,23 @@ import WebSocket from "ws";
 import {
   agentNames,
   agentSessionNotRunningMessage,
+  titleFromPrompt,
+  validateAgentPrompt,
+  worktreeNameOf,
+  worktreeRoot,
+  type AgentActivity,
+  type AgentChatResponse,
+  type AgentInputResponse,
   type AgentProvider,
   type AgentSessionCard,
-  type AgentSessionCreateRequest,
   type AgentSessionEventsResponse,
   type AgentSessionResponse,
-  type AgentSessionResumeRequest,
   type AgentSessionsResponse,
   type AgentSessionServerMessage,
   type CodexWorkspaceDiagnosticsResponse,
   type RpcResult,
-  type RunnerAgentSessionStartResponse
+  type RunnerAgentSessionStartResponse,
+  type WorkspaceWorktreeAddResponse
 } from "@sandpilot/shared";
 import { createAuthMiddleware } from "../auth/routes.js";
 import { getSessionCookie, verifySessionToken } from "../auth/session.js";
@@ -23,8 +29,13 @@ import type { AuthUserStore } from "../auth/types.js";
 import { accountKind, agentAccessFor, type AgentAccess } from "../providers/accounts.js";
 import type { ProviderAccountStore } from "../providers/types.js";
 import { runnerAuthHeaders, type RunnerClient } from "../runner/client.js";
+import { sendRunnerError, sendRunnerNotConfigured } from "../runner/runner-errors.js";
 import type { WorkspaceRecord, WorkspaceStore } from "../workspaces/types.js";
+import { parseAgentAnswer, parseSessionResume, parseSessionStart } from "./requests.js";
 import type { AgentSessionRecord, AgentSessionStore } from "./types.js";
+
+type WorkspaceRequest = FastifyRequest<{ Params: { id: string } }>;
+type SessionRequest = FastifyRequest<{ Params: { id: string; sessionId: string } }>;
 
 type AgentSessionRouteOptions = {
   authSecret: string;
@@ -50,9 +61,13 @@ const currentUserId = (request: FastifyRequest, reply: FastifyReply) => {
 };
 
 const toAgentSessionCard = (
-  session: AgentSessionRecord
+  session: AgentSessionRecord,
+  activity: AgentActivity | null = null
 ): AgentSessionCard => ({
   id: session.id,
+  activity,
+  title: session.title,
+  issueNumber: session.issueNumber,
   accountId: session.accountId,
   workspaceId: session.workspaceId,
   provider: session.provider,
@@ -75,52 +90,6 @@ const toAgentSessionEvent = (
   stream: event.stream
 });
 
-const codexResumePattern =
-  /\bcodex\s+resume\s+([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\b/i;
-
-export const extractCodexProviderSessionId = (data: string) =>
-  codexResumePattern.exec(data)?.[1] ?? null;
-
-const isAccountChoice = (value: unknown): value is string | null | undefined =>
-  value === undefined || value === null || typeof value === "string";
-
-const parseCreateBody = (
-  body: unknown
-): { ok: true; value: AgentSessionCreateRequest } | { ok: false; error: string } => {
-  if (!body || typeof body !== "object") {
-    return {
-      ok: false,
-      error: "Provider is required"
-    };
-  }
-
-  const provider = (body as { provider?: unknown }).provider;
-
-  if (provider !== "CODEX" && provider !== "CLAUDE" && provider !== "OPENCODE") {
-    return {
-      ok: false,
-      error: "Provider must be CODEX, CLAUDE, or OPENCODE"
-    };
-  }
-
-  const accountId = (body as { accountId?: unknown }).accountId;
-
-  if (!isAccountChoice(accountId)) {
-    return {
-      ok: false,
-      error: "accountId must be a string or null"
-    };
-  }
-
-  return {
-    ok: true,
-    value: {
-      accountId,
-      provider
-    }
-  };
-};
-
 const newProviderSessionId = (provider: AgentProvider) => {
   switch (provider) {
     case "CLAUDE":
@@ -128,7 +97,7 @@ const newProviderSessionId = (provider: AgentProvider) => {
     case "OPENCODE":
       return `ses_${randomUUID().replaceAll("-", "")}`;
     case "CODEX":
-      // Codex chooses its own id and prints it when a session ends.
+      // Codex chooses its own id. The runner finds the conversation in the folder of the session.
       return null;
   }
 };
@@ -139,13 +108,17 @@ const startOnRunner = async (
     access: Extract<AgentAccess, { ok: true }>;
     agentSessionId: string;
     containerId: string;
+    prompt: string | null;
     provider: AgentProvider;
     providerSessionId: string | null;
+    resume: boolean;
     userId: string;
     workspaceId: string;
+    worktree: string | null;
   }
 ): Promise<RpcResult<RunnerAgentSessionStartResponse>> => {
-  const { agentSessionId, containerId, provider, providerSessionId, workspaceId } = input;
+  const { agentSessionId, containerId, prompt, provider, providerSessionId, workspaceId, worktree } =
+    input;
   const { account, credential } = input.access;
 
   if (provider === "CODEX" && runnerClient.startCodexSession) {
@@ -154,9 +127,11 @@ const startOnRunner = async (
       agentSessionId,
       containerId,
       credential,
-      ...(providerSessionId ? { resumeProviderSessionId: providerSessionId } : {}),
+      prompt,
+      resume: input.resume,
       userId: input.userId,
-      workspaceId
+      workspaceId,
+      worktree
     });
   }
 
@@ -166,9 +141,11 @@ const startOnRunner = async (
       containerId,
       credential,
       loginProfile: account && accountKind(account) === "LOGIN" ? account.id : null,
+      prompt,
       provider,
       providerSessionId,
-      workspaceId
+      workspaceId,
+      worktree
     });
   }
 
@@ -207,14 +184,20 @@ const reconcileWorkspaceStatus = async (
   return options.workspaceStore.updateStatus(workspace.id, inspected.status);
 };
 
-const alreadyRunningMessage = (session: AgentSessionRecord) =>
-  `${session.provider === "OPENCODE" ? "An" : "A"} ${agentNames[session.provider]} session is already running`;
+const isActive = ({ status }: AgentSessionRecord) =>
+  status === "RUNNING" || status === "STARTING";
 
-const reconcileActiveSession = async (
+const alreadyRunningMessage = ({ branchName, provider }: AgentSessionRecord) =>
+  `${provider === "OPENCODE" ? "An" : "A"} ${agentNames[provider]} session already runs ${
+    branchName ? `on ${branchName}` : "in the project folder"
+  }. Stop it first, or start this one on another branch.`;
+
+/** Corrects a session that ended while nobody listened, such as when the runner restarted. */
+const refreshSession = async (
   options: AgentSessionRouteOptions,
-  session: AgentSessionRecord | null
-) => {
-  if (!session || !options.runnerClient.getAgentSessionStatus) {
+  session: AgentSessionRecord
+): Promise<AgentSessionRecord> => {
+  if (!isActive(session) || !options.runnerClient.getAgentSessionStatus) {
     return session;
   }
 
@@ -222,24 +205,175 @@ const reconcileActiveSession = async (
     agentSessionId: session.id
   });
 
-  if ("error" in runnerStatus || runnerStatus.status === "RUNNING") {
-    return session;
+  return "error" in runnerStatus || runnerStatus.status === "RUNNING"
+    ? session
+    : options.agentSessionStore.updateStatus(session.id, "STOPPED", {
+        endedAt: new Date()
+      });
+};
+
+/** Asks the runner once what all agents of the workspace do. */
+const cardsWithActivity = async (
+  options: AgentSessionRouteOptions,
+  workspaceId: string,
+  sessions: AgentSessionRecord[]
+): Promise<AgentSessionCard[]> => {
+  const result = sessions.some(({ status }) => status === "RUNNING")
+    ? await options.runnerClient.getAgentActivities?.({ workspaceId })
+    : undefined;
+
+  if (!result || "error" in result) {
+    return sessions.map((session) => toAgentSessionCard(session));
   }
 
-  await options.agentSessionStore.updateStatus(session.id, "STOPPED", {
-    endedAt: new Date()
-  });
+  return Promise.all(
+    sessions.map(async (session) => {
+      const activity = result.activities[session.id];
 
-  return null;
+      return session.status === "RUNNING" && !activity
+        ? toAgentSessionCard(await refreshSession(options, session))
+        : toAgentSessionCard(session, activity);
+    })
+  );
 };
 
 export const registerAgentSessionRoutes = async (
   server: FastifyInstance,
   options: AgentSessionRouteOptions
 ) => {
+  const { agentSessionStore, runnerClient, workspaceStore } = options;
   // Shared by every browser that watches a session, so output is stored once, in order.
   const transcripts = new Map<string, { seq: number; writes: Promise<void> }>();
   const authenticate = createAuthMiddleware(options);
+
+  const refuse = (reply: FastifyReply, status: number, error: string) => {
+    reply.code(status).send({ error });
+
+    return null;
+  };
+
+  // These answer the request themselves when they return null.
+  const findWorkspace = async (request: WorkspaceRequest, reply: FastifyReply) => {
+    const userId = currentUserId(request, reply);
+
+    if (!userId) {
+      return null;
+    }
+
+    const workspace = await workspaceStore.findForUser(userId, request.params.id);
+
+    return workspace ? { userId, workspace } : refuse(reply, 404, "Workspace not found");
+  };
+
+  const findSession = async (request: SessionRequest, reply: FastifyReply) => {
+    const owned = await findWorkspace(request, reply);
+
+    if (!owned) {
+      return null;
+    }
+
+    const session = await agentSessionStore.findForWorkspace(
+      owned.workspace.id,
+      request.params.sessionId
+    );
+
+    return session ? { ...owned, session } : refuse(reply, 404, "Agent session not found");
+  };
+
+  const containerOf = (reply: FastifyReply, { containerId }: WorkspaceRecord) =>
+    containerId ?? refuse(reply, 409, "Workspace container has not been created");
+
+  /** The container of a workspace in which this agent can start, and the account for it. */
+  const prepareStart = async (
+    reply: FastifyReply,
+    { userId, workspace }: { userId: string; workspace: WorkspaceRecord },
+    provider: AgentProvider,
+    accountId: string | null | undefined
+  ) => {
+    const containerId = containerOf(reply, workspace);
+
+    if (!containerId) {
+      return null;
+    }
+
+    if ((await reconcileWorkspaceStatus(options, workspace)).status !== "RUNNING") {
+      return refuse(
+        reply,
+        409,
+        `Workspace must be running before starting ${agentNames[provider]}`
+      );
+    }
+
+    const access = await agentAccessFor(options, userId, provider, accountId);
+
+    return access.ok ? { access, containerId } : refuse(reply, 409, access.error);
+  };
+
+  /** Two agents in one folder would mix their changes. */
+  const isFolderFree = async (
+    reply: FastifyReply,
+    workspaceId: string,
+    worktreePath: string | null
+  ) => {
+    const found = await agentSessionStore.findActiveInFolder(workspaceId, worktreePath);
+    const session = found && (await refreshSession(options, found));
+
+    return session && isActive(session)
+      ? refuse(reply, 409, alreadyRunningMessage(session))
+      : true;
+  };
+
+  const addFolder = async (
+    reply: FastifyReply,
+    input: { branch: string; containerId: string; name?: string }
+  ): Promise<WorkspaceWorktreeAddResponse | null> => {
+    if (!runnerClient.addWorkspaceWorktree) {
+      sendRunnerNotConfigured(reply, "workspace git worktree");
+      return null;
+    }
+
+    const added = await runnerClient.addWorkspaceWorktree(input);
+
+    if ("error" in added) {
+      sendRunnerError(reply, added.error);
+      return null;
+    }
+
+    return added;
+  };
+
+  /** Puts the folder of an earlier session back, if it was removed in the meantime. */
+  const restoreFolder = async (
+    reply: FastifyReply,
+    containerId: string,
+    { branchName, worktreePath }: AgentSessionRecord
+  ) => {
+    const name = worktreeNameOf(worktreePath);
+
+    if (!name || !branchName) {
+      return true;
+    }
+
+    const existing = await runnerClient.listWorkspaceWorktrees?.({ containerId });
+
+    if (existing && "error" in existing) {
+      sendRunnerError(reply, existing.error);
+      return null;
+    }
+
+    return existing?.worktrees.some((folder) => folder.name === name)
+      ? true
+      : addFolder(reply, { branch: branchName, containerId, name });
+  };
+
+  /** A session that started without a task gets the name of its first one. */
+  const nameAfter = async (session: AgentSessionRecord, prompt: string | null) => {
+    const title = session.title || !prompt ? null : titleFromPrompt(prompt);
+
+    if (title) {
+      await agentSessionStore.updateTitle(session.id, title);
+    }
+  };
 
   server.get<{ Params: { id: string } }>(
     "/workspaces/:id/agent-sessions",
@@ -247,28 +381,20 @@ export const registerAgentSessionRoutes = async (
       preHandler: authenticate
     },
     async (request, reply): Promise<AgentSessionsResponse | undefined> => {
-      const userId = currentUserId(request, reply);
+      const owned = await findWorkspace(request, reply);
 
-      if (!userId) {
+      if (!owned) {
         return undefined;
       }
 
-      const workspace = await options.workspaceStore.findForUser(
-        userId,
-        request.params.id
-      );
-
-      if (!workspace) {
-        reply.code(404).send({
-          error: "Workspace not found"
-        });
-        return undefined;
-      }
-
-      const sessions = await options.agentSessionStore.listForWorkspace(workspace.id);
+      const { id } = owned.workspace;
 
       return {
-        agentSessions: sessions.map(toAgentSessionCard)
+        agentSessions: await cardsWithActivity(
+          options,
+          id,
+          await agentSessionStore.listForWorkspace(id)
+        )
       };
     }
   );
@@ -279,40 +405,16 @@ export const registerAgentSessionRoutes = async (
       preHandler: authenticate
     },
     async (request, reply): Promise<AgentSessionEventsResponse | undefined> => {
-      const userId = currentUserId(request, reply);
+      const owned = await findSession(request, reply);
 
-      if (!userId) {
-        return undefined;
-      }
-
-      const workspace = await options.workspaceStore.findForUser(
-        userId,
-        request.params.id
-      );
-
-      if (!workspace) {
-        reply.code(404).send({
-          error: "Workspace not found"
-        });
-        return undefined;
-      }
-
-      const session = await options.agentSessionStore.findForWorkspace(
-        workspace.id,
-        request.params.sessionId
-      );
-
-      if (!session) {
-        reply.code(404).send({
-          error: "Agent session not found"
-        });
+      if (!owned) {
         return undefined;
       }
 
       const events =
-        (await options.agentSessionStore.listEventsForSession?.(
-          workspace.id,
-          session.id
+        (await agentSessionStore.listEventsForSession?.(
+          owned.workspace.id,
+          owned.session.id
         )) ?? [];
 
       return {
@@ -327,116 +429,89 @@ export const registerAgentSessionRoutes = async (
       preHandler: authenticate
     },
     async (request, reply): Promise<AgentSessionResponse | undefined> => {
-      const userId = currentUserId(request, reply);
-
-      if (!userId) {
-        return undefined;
-      }
-
-      const parsed = parseCreateBody(request.body);
+      const parsed = parseSessionStart(request.body);
 
       if (!parsed.ok) {
-        reply.code(400).send({
-          error: parsed.error
-        });
+        refuse(reply, 400, parsed.error);
         return undefined;
       }
 
-      const { accountId, provider } = parsed.value;
-      const agentName = agentNames[provider];
-      const workspace = await options.workspaceStore.findForUser(
-        userId,
-        request.params.id
-      );
+      const { accountId, branch, issueNumber, prompt, provider, title } = parsed.value;
+      const owned = await findWorkspace(request, reply);
+      const ready = owned && (await prepareStart(reply, owned, provider, accountId));
 
-      if (!workspace) {
-        reply.code(404).send({
-          error: "Workspace not found"
-        });
+      if (!ready) {
         return undefined;
       }
 
-      if (!workspace.containerId) {
-        reply.code(409).send({
-          error: "Workspace container has not been created"
-        });
+      const { access, containerId } = ready;
+      const workspaceId = owned.workspace.id;
+      const folder = branch ? await addFolder(reply, { branch, containerId }) : null;
+
+      if (branch && !folder) {
         return undefined;
       }
 
-      const reconciledWorkspace = await reconcileWorkspaceStatus(options, workspace);
+      const worktreePath = folder ? `${worktreeRoot}/${folder.name}` : null;
 
-      if (reconciledWorkspace.status !== "RUNNING") {
-        reply.code(409).send({
-          error: `Workspace must be running before starting ${agentName}`
-        });
+      if (!(await isFolderFree(reply, workspaceId, worktreePath))) {
         return undefined;
       }
 
-      const access = await agentAccessFor(options, userId, provider, accountId);
-
-      if (!access.ok) {
-        reply.code(409).send({
-          error: access.error
-        });
-        return undefined;
-      }
-
-      const activeSession = await reconcileActiveSession(
-        options,
-        await options.agentSessionStore.findActiveForWorkspace(workspace.id)
-      );
-
-      if (activeSession) {
-        reply.code(409).send({
-          error: alreadyRunningMessage(activeSession)
-        });
-        return undefined;
-      }
-
-      const session = await options.agentSessionStore.create({
+      const session = await agentSessionStore.create({
         accountId: access.account?.id ?? null,
+        branchName: branch,
+        issueNumber,
         provider,
-        workspaceId: reconciledWorkspace.id
+        title,
+        workspaceId,
+        worktreePath
       });
-
       const providerSessionId = newProviderSessionId(provider);
-      const runnerResponse = await startOnRunner(options, {
+      const started = await startOnRunner(options, {
         access,
         agentSessionId: session.id,
-        containerId: workspace.containerId,
+        containerId,
+        prompt,
         provider,
         providerSessionId,
-        userId,
-        workspaceId: reconciledWorkspace.id
+        resume: false,
+        userId: owned.userId,
+        workspaceId,
+        worktree: folder?.name ?? null
       });
 
-      if ("error" in runnerResponse) {
-        await options.agentSessionStore.updateStatus(session.id, "ERROR", {
+      if ("error" in started) {
+        await agentSessionStore.updateStatus(session.id, "ERROR", {
           endedAt: new Date()
         });
-        reply.code(502).send({
-          error: runnerResponse.error
-        });
+
+        if (folder?.created) {
+          // Nothing has worked there. The branch stays, and so does the folder if this fails.
+          await runnerClient.removeWorkspaceWorktree?.({
+            containerId,
+            force: true,
+            worktree: folder.name
+          });
+        }
+
+        sendRunnerError(reply, started.error);
         return undefined;
       }
 
-      const updatedSession = await options.agentSessionStore.updateStatus(
-        session.id,
-        "RUNNING",
-        {
-          processId: runnerResponse.processId,
-          ...(providerSessionId ? { providerSessionId } : {}),
-          startedAt: new Date()
-        }
-      );
+      const updatedSession = await agentSessionStore.updateStatus(session.id, "RUNNING", {
+        processId: started.processId,
+        ...(providerSessionId ? { providerSessionId } : {}),
+        startedAt: new Date()
+      });
 
-      await options.workspaceStore.recordSystemEvent(
-        reconciledWorkspace.id,
-        `${agentName} session started`
+      await workspaceStore.recordSystemEvent(
+        workspaceId,
+        `${agentNames[provider]} session started`
       );
 
       return reply.code(201).send({
-        agentSession: toAgentSessionCard(updatedSession)
+        agentSession: toAgentSessionCard(updatedSession, "WORKING")
       });
     }
   );
@@ -447,81 +522,36 @@ export const registerAgentSessionRoutes = async (
       preHandler: authenticate
     },
     async (request, reply): Promise<AgentSessionResponse | undefined> => {
-      const userId = currentUserId(request, reply);
+      const parsed = parseSessionResume(request.body);
 
-      if (!userId) {
+      if (!parsed.ok) {
+        refuse(reply, 400, parsed.error);
         return undefined;
       }
 
-      const accountId = (request.body as AgentSessionResumeRequest | null | undefined)
-        ?.accountId;
+      const { accountId, prompt } = parsed.value;
+      const owned = await findSession(request, reply);
 
-      if (!isAccountChoice(accountId)) {
-        reply.code(400).send({
-          error: "accountId must be a string or null"
-        });
+      if (!owned) {
         return undefined;
       }
 
-      const workspace = await options.workspaceStore.findForUser(
-        userId,
-        request.params.id
-      );
-
-      if (!workspace) {
-        reply.code(404).send({
-          error: "Workspace not found"
-        });
-        return undefined;
-      }
-
-      if (!workspace.containerId) {
-        reply.code(409).send({
-          error: "Workspace container has not been created"
-        });
-        return undefined;
-      }
-
-      const session = await options.agentSessionStore.findForWorkspace(
-        workspace.id,
-        request.params.sessionId
-      );
-
-      if (!session) {
-        reply.code(404).send({
-          error: "Agent session not found"
-        });
-        return undefined;
-      }
-
+      const { session, userId, workspace } = owned;
       const agentName = agentNames[session.provider];
 
-      if (session.status === "RUNNING" || session.status === "STARTING") {
-        reply.code(409).send({
-          error: `${agentName} session is already running`
-        });
+      if (isActive(await refreshSession(options, session))) {
+        refuse(reply, 409, `${agentName} session is already running`);
         return undefined;
       }
 
-      if (!session.providerSessionId) {
-        reply.code(409).send({
-          error: `${agentName} resume id is not available for this session`
-        });
+      if (session.provider !== "CODEX" && !session.providerSessionId) {
+        refuse(reply, 409, `${agentName} resume id is not available for this session`);
         return undefined;
       }
 
-      const reconciledWorkspace = await reconcileWorkspaceStatus(options, workspace);
-
-      if (reconciledWorkspace.status !== "RUNNING") {
-        reply.code(409).send({
-          error: `Workspace must be running before starting ${agentName}`
-        });
-        return undefined;
-      }
-
-      const access = await agentAccessFor(
-        options,
-        userId,
+      const ready = await prepareStart(
+        reply,
+        owned,
         session.provider,
         // Claude Code may have signed in by itself, and then does so again.
         accountId !== undefined
@@ -529,64 +559,168 @@ export const registerAgentSessionRoutes = async (
           : (session.accountId ?? (session.provider === "CLAUDE" ? null : undefined))
       );
 
-      if (!access.ok) {
-        reply.code(409).send({
-          error: access.error
-        });
+      if (
+        !ready ||
+        !(await isFolderFree(reply, workspace.id, session.worktreePath)) ||
+        !(await restoreFolder(reply, ready.containerId, session))
+      ) {
         return undefined;
       }
 
-      const activeSession = await reconcileActiveSession(
-        options,
-        await options.agentSessionStore.findActiveForWorkspace(workspace.id)
-      );
-
-      if (activeSession) {
-        reply.code(409).send({
-          error: alreadyRunningMessage(activeSession)
-        });
-        return undefined;
-      }
-
-      const runnerResponse = await startOnRunner(options, {
-        access,
+      const started = await startOnRunner(options, {
+        access: ready.access,
         agentSessionId: session.id,
-        containerId: workspace.containerId,
+        containerId: ready.containerId,
+        prompt,
         provider: session.provider,
-        providerSessionId: session.providerSessionId,
+        providerSessionId: session.providerSessionId ?? null,
+        resume: true,
         userId,
-        workspaceId: reconciledWorkspace.id
+        workspaceId: workspace.id,
+        worktree: worktreeNameOf(session.worktreePath)
       });
 
-      if ("error" in runnerResponse) {
-        await options.agentSessionStore.updateStatus(session.id, "ERROR", {
+      if ("error" in started) {
+        await agentSessionStore.updateStatus(session.id, "ERROR", {
           endedAt: new Date()
         });
-        reply.code(502).send({
-          error: runnerResponse.error
-        });
+        sendRunnerError(reply, started.error);
         return undefined;
       }
 
-      const updatedSession = await options.agentSessionStore.updateStatus(
-        session.id,
-        "RUNNING",
-        {
-          accountId: access.account?.id ?? null,
-          endedAt: null,
-          processId: runnerResponse.processId,
-          startedAt: new Date()
-        }
-      );
+      await nameAfter(session, prompt);
 
-      await options.workspaceStore.recordSystemEvent(
-        reconciledWorkspace.id,
-        `${agentName} session resumed`
-      );
+      const updatedSession = await agentSessionStore.updateStatus(session.id, "RUNNING", {
+        accountId: ready.access.account?.id ?? null,
+        endedAt: null,
+        processId: started.processId,
+        startedAt: new Date()
+      });
+
+      await workspaceStore.recordSystemEvent(workspace.id, `${agentName} session resumed`);
 
       return {
-        agentSession: toAgentSessionCard(updatedSession)
+        agentSession: toAgentSessionCard(updatedSession, "WORKING")
       };
+    }
+  );
+
+  // A browser asks for this again and again, so successful requests are not logged.
+  server.get<{
+    Params: { id: string; sessionId: string };
+    Querystring: { cursor?: string };
+  }>(
+    "/workspaces/:id/agent-sessions/:sessionId/messages",
+    {
+      logLevel: "warn",
+      preHandler: authenticate
+    },
+    async (request, reply): Promise<AgentChatResponse | undefined> => {
+      const owned = await findSession(request, reply);
+      const containerId = owned && containerOf(reply, owned.workspace);
+
+      if (!containerId) {
+        return undefined;
+      }
+
+      if (!runnerClient.readAgentChat) {
+        sendRunnerNotConfigured(reply, "agent chat");
+        return undefined;
+      }
+
+      const { cursor } = request.query;
+      const result = await runnerClient.readAgentChat({
+        agentSessionId: owned.session.id,
+        containerId,
+        cursor: typeof cursor === "string" && cursor.length <= 500 ? cursor : null,
+        provider: owned.session.provider,
+        providerSessionId: owned.session.providerSessionId ?? null
+      });
+
+      if ("error" in result) {
+        sendRunnerError(reply, result.error);
+        return undefined;
+      }
+
+      return result;
+    }
+  );
+
+  server.post<{ Body: { prompt?: unknown } | null; Params: { id: string; sessionId: string } }>(
+    "/workspaces/:id/agent-sessions/:sessionId/prompt",
+    {
+      preHandler: authenticate
+    },
+    async (request, reply): Promise<AgentInputResponse | undefined> => {
+      const input = validateAgentPrompt(request.body?.prompt);
+
+      if (!input.ok) {
+        refuse(reply, 400, input.error);
+        return undefined;
+      }
+
+      const owned = await findSession(request, reply);
+
+      if (!owned) {
+        return undefined;
+      }
+
+      if (!runnerClient.sendAgentPrompt) {
+        sendRunnerNotConfigured(reply, "agent prompt");
+        return undefined;
+      }
+
+      const result = await runnerClient.sendAgentPrompt({
+        agentSessionId: owned.session.id,
+        prompt: input.prompt
+      });
+
+      if ("error" in result) {
+        sendRunnerError(reply, result.error);
+        return undefined;
+      }
+
+      await nameAfter(owned.session, input.prompt);
+
+      return result;
+    }
+  );
+
+  server.post<{ Params: { id: string; sessionId: string } }>(
+    "/workspaces/:id/agent-sessions/:sessionId/answer",
+    {
+      preHandler: authenticate
+    },
+    async (request, reply): Promise<AgentInputResponse | undefined> => {
+      const answer = parseAgentAnswer(request.body);
+
+      if (!answer.ok) {
+        refuse(reply, 400, answer.error);
+        return undefined;
+      }
+
+      const owned = await findSession(request, reply);
+
+      if (!owned) {
+        return undefined;
+      }
+
+      if (!runnerClient.answerAgent) {
+        sendRunnerNotConfigured(reply, "agent answer");
+        return undefined;
+      }
+
+      const result = await runnerClient.answerAgent({
+        ...answer.value,
+        agentSessionId: owned.session.id
+      });
+
+      if ("error" in result) {
+        sendRunnerError(reply, result.error);
+        return undefined;
+      }
+
+      return result;
     }
   );
 
@@ -599,53 +733,28 @@ export const registerAgentSessionRoutes = async (
       request,
       reply
     ): Promise<CodexWorkspaceDiagnosticsResponse | undefined> => {
-      const userId = currentUserId(request, reply);
+      const owned = await findWorkspace(request, reply);
+      const containerId = owned && containerOf(reply, owned.workspace);
 
-      if (!userId) {
+      if (!containerId) {
         return undefined;
       }
 
-      const workspace = await options.workspaceStore.findForUser(
-        userId,
-        request.params.id
-      );
-
-      if (!workspace) {
-        reply.code(404).send({
-          error: "Workspace not found"
-        });
+      if (!runnerClient.getCodexWorkspaceDiagnostics) {
+        sendRunnerNotConfigured(reply, "Codex diagnostics");
         return undefined;
       }
 
-      if (!workspace.containerId) {
-        reply.code(409).send({
-          error: "Workspace container has not been created"
-        });
-        return undefined;
-      }
-
-      if (!options.runnerClient.getCodexWorkspaceDiagnostics) {
-        reply.code(502).send({
-          error: {
-            code: "RUNNER_UNAVAILABLE",
-            message: "Runner Codex diagnostics RPC is not configured"
-          }
-        });
-        return undefined;
-      }
-
-      const diagnostics = await options.runnerClient.getCodexWorkspaceDiagnostics({
-        containerId: workspace.containerId
+      const diagnostics = await runnerClient.getCodexWorkspaceDiagnostics({
+        containerId
       });
 
       if ("error" in diagnostics) {
-        reply.code(502).send({
-          error: diagnostics.error
-        });
+        sendRunnerError(reply, diagnostics.error);
         return undefined;
       }
 
-      const access = await agentAccessFor(options, userId, "CODEX", undefined);
+      const access = await agentAccessFor(options, owned.userId, "CODEX", undefined);
 
       return {
         checks: [
@@ -667,58 +776,27 @@ export const registerAgentSessionRoutes = async (
       preHandler: authenticate
     },
     async (request, reply): Promise<AgentSessionResponse | undefined> => {
-      const userId = currentUserId(request, reply);
+      const owned = await findSession(request, reply);
 
-      if (!userId) {
+      if (!owned) {
         return undefined;
       }
 
-      const workspace = await options.workspaceStore.findForUser(
-        userId,
-        request.params.id
-      );
+      const { session, workspace } = owned;
+      const stopped = await runnerClient.stopAgentSession?.({
+        agentSessionId: session.id
+      });
 
-      if (!workspace) {
-        reply.code(404).send({
-          error: "Workspace not found"
-        });
+      if (stopped && "error" in stopped) {
+        sendRunnerError(reply, stopped.error);
         return undefined;
       }
 
-      const session = await options.agentSessionStore.findForWorkspace(
-        workspace.id,
-        request.params.sessionId
-      );
+      const updatedSession = await agentSessionStore.updateStatus(session.id, "STOPPED", {
+        endedAt: new Date()
+      });
 
-      if (!session) {
-        reply.code(404).send({
-          error: "Agent session not found"
-        });
-        return undefined;
-      }
-
-      if (options.runnerClient.stopAgentSession) {
-        const runnerResponse = await options.runnerClient.stopAgentSession({
-          agentSessionId: session.id
-        });
-
-        if ("error" in runnerResponse) {
-          reply.code(502).send({
-            error: runnerResponse.error
-          });
-          return undefined;
-        }
-      }
-
-      const updatedSession = await options.agentSessionStore.updateStatus(
-        session.id,
-        "STOPPED",
-        {
-          endedAt: new Date()
-        }
-      );
-
-      await options.workspaceStore.recordSystemEvent(
+      await workspaceStore.recordSystemEvent(
         workspace.id,
         `${agentNames[session.provider]} session stopped`
       );
@@ -813,29 +891,13 @@ export const registerAgentSessionRoutes = async (
       };
       transcripts.set(session.id, transcript);
 
-      const storeOutput = async (data: string) => {
-        await options.agentSessionStore.recordEventForSession?.({
+      const storeOutput = async (data: string) =>
+        options.agentSessionStore.recordEventForSession?.({
           agentSessionId: session.id,
           data,
           stream: "STDOUT",
           workspaceId: workspace.id
         });
-
-        // Other agents run with an id that Sandpilot chose, whatever their output says.
-        const providerSessionId =
-          session.provider === "CODEX" ? extractCodexProviderSessionId(data) : null;
-
-        if (
-          providerSessionId &&
-          providerSessionId !== (session.providerSessionId ?? null)
-        ) {
-          await options.agentSessionStore.updateProviderSessionId?.(
-            session.id,
-            providerSessionId
-          );
-          session.providerSessionId = providerSessionId;
-        }
-      };
 
       const handleRunnerMessage = (message: AgentSessionServerMessage) => {
         if (

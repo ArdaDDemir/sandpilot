@@ -1,4 +1,5 @@
 import type { GitHubRepository } from "@sandpilot/shared";
+import { createGitHubRequest, githubMessages, repositoryPathOf } from "./github-request.js";
 
 export type OpenPullRequestInput = {
   base: string;
@@ -17,8 +18,6 @@ export type OpenPullRequestResult =
 export type OpenPullRequest = (
   input: OpenPullRequestInput
 ) => Promise<OpenPullRequestResult>;
-
-const requestTimeoutMs = 15_000;
 
 const pullRequestFrom = (value: unknown) => {
   const { html_url: url, number } = (value ?? {}) as {
@@ -61,23 +60,11 @@ export const openPullRequest = async (
   fetchImpl: typeof fetch = fetch
 ): Promise<OpenPullRequestResult> => {
   const name = `${repository.owner}/${repository.name}`;
-  const pullsUrl = `https://api.github.com/repos/${encodeURIComponent(
-    repository.owner
-  )}/${encodeURIComponent(repository.name)}/pulls`;
-  const request = (url: string, init: RequestInit = {}) =>
-    fetchImpl(url, {
-      ...init,
-      headers: {
-        Accept: "application/vnd.github+json",
-        Authorization: `Bearer ${token}`,
-        "Content-Type": "application/json",
-        "User-Agent": "Sandpilot"
-      },
-      signal: AbortSignal.timeout(requestTimeoutMs)
-    });
+  const pullsPath = `${repositoryPathOf(repository)}/pulls`;
+  const request = createGitHubRequest(token, fetchImpl);
 
   try {
-    const response = await request(pullsUrl, {
+    const response = await request(pullsPath, {
       body: JSON.stringify({ base, body, draft, head, title }),
       method: "POST"
     });
@@ -88,12 +75,12 @@ export const openPullRequest = async (
 
       return created
         ? { ...created, existing: false, ok: true }
-        : { message: "GitHub returned an unexpected response.", ok: false };
+        : { message: githubMessages.unexpected, ok: false };
     }
 
     if (response.status === 401) {
       return {
-        message: "GitHub rejected the stored token. Reconnect GitHub under Providers.",
+        message: githubMessages.tokenRejected,
         ok: false
       };
     }
@@ -110,7 +97,7 @@ export const openPullRequest = async (
         head: `${repository.owner}:${head}`,
         state: "open"
       });
-      const open = await request(`${pullsUrl}?${query}`);
+      const open = await request(`${pullsPath}?${query}`);
       const list: unknown = open.ok ? await open.json() : null;
       const existing = Array.isArray(list) ? pullRequestFrom(list[0]) : null;
 
@@ -126,7 +113,7 @@ export const openPullRequest = async (
     };
   } catch {
     return {
-      message: "GitHub could not be reached from the API service.",
+      message: githubMessages.unreachable,
       ok: false
     };
   }

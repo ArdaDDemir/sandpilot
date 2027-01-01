@@ -250,6 +250,7 @@ test("agent notices become notifications without agent output", async () => {
   const sent: Array<[string, PushMessage]> = [];
   const stopped: string[] = [];
   const subject: NoticeSubject = {
+    branchName: null,
     provider: "CLAUDE",
     userId: "user_1",
     workspaceId: "workspace_1",
@@ -260,7 +261,11 @@ test("agent notices become notifications without agent output", async () => {
     async findSubject(id) {
       return id === "unknown"
         ? null
-        : { ...subject, workspaceStatus: id === "stopped" ? "STOPPED" : "RUNNING" };
+        : {
+            ...subject,
+            branchName: id === "b" ? "fix/timer" : null,
+            workspaceStatus: id === "stopped" ? "STOPPED" : "RUNNING"
+          };
     },
     log: quietLog,
     async markSessionStopped(id) {
@@ -273,6 +278,7 @@ test("agent notices become notifications without agent output", async () => {
   });
 
   await handle({ agentSessionId: "a", type: "attention" });
+  await handle({ agentSessionId: "b", asking: true, type: "attention" });
   await handle({ agentSessionId: "a", type: "ended" });
   await handle({ agentSessionId: "stopped", type: "ended" });
   await handle({ agentSessionId: "unknown", type: "ended" });
@@ -285,7 +291,16 @@ test("agent notices become notifications without agent output", async () => {
         body: "Website",
         tag: "a",
         title: "Claude Code is waiting for you",
-        url: "/workspaces/workspace_1#agent"
+        url: "/workspaces/workspace_1#agent/a"
+      }
+    ],
+    [
+      "user_1",
+      {
+        body: "Website, fix/timer",
+        tag: "b",
+        title: "Claude Code has a question for you",
+        url: "/workspaces/workspace_1#agent/b"
       }
     ],
     [
@@ -294,7 +309,7 @@ test("agent notices become notifications without agent output", async () => {
         body: "Website",
         tag: "a",
         title: "Claude Code session ended",
-        url: "/workspaces/workspace_1#agent"
+        url: "/workspaces/workspace_1#agent/a"
       }
     ]
   ]);
