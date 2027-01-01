@@ -68,7 +68,7 @@ Make the local/self-hosted alpha easier to trust and operate:
 
 ## Next
 
-- Keeping the Codex login outside the workspace as well.
+- Keeping the ChatGPT login of Codex outside the workspace as well.
 - Choosing the allowed hosts for each workspace in the dashboard.
 - Ending preview access when the user logs out.
 - Detecting listening ports, so that previews need no port number.

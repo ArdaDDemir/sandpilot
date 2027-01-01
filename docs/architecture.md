@@ -61,10 +61,10 @@ set explicitly with `RUNNER_TOKEN`. Keep the runner on a private interface anywa
 The current alpha includes:
 
 - First-user setup, login, logout, and `/auth/me` session checks.
-- Provider cards for Codex, Claude Code, OpenCode, and GitHub.
-- Codex auth through runner-managed secret directories.
-- Verification and encrypted storage of GitHub tokens and of API keys for Claude Code and
-  OpenCode.
+- Several accounts for Codex, Claude Code and OpenCode, chosen for each session, and one for
+  GitHub.
+- ChatGPT logins for Codex in runner-managed secret directories.
+- Verification and encrypted storage of GitHub tokens and API keys.
 - Docker workspace create, start, stop, inspect, delete, and clone operations.
 - Browser terminal WebSocket connections into running workspace containers.
 - Codex, Claude Code and OpenCode sessions with stream replay, resume, stop, diagnostics, and

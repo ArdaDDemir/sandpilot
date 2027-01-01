@@ -2,7 +2,7 @@ import {
   agentModelProviders,
   type AgentCredential,
   type AgentModelProvider,
-  type TerminalAgentProvider
+  type AgentProvider
 } from "@sandpilot/shared";
 import { decryptProviderCredential, encryptProviderCredential } from "./credentials.js";
 import type { ProviderAccountStore } from "./types.js";
@@ -41,12 +41,18 @@ export const modelProviderName = (id: AgentModelProvider) =>
   agentModelProviders.find((item) => item.id === id)?.name ?? id;
 
 export const parseModelProvider = (
-  provider: TerminalAgentProvider,
+  provider: AgentProvider,
   value: unknown
-): AgentModelProvider | null =>
-  provider === "CLAUDE"
-    ? "anthropic"
-    : (agentModelProviders.find((item) => item.id === value)?.id ?? null);
+): AgentModelProvider | null => {
+  switch (provider) {
+    case "CLAUDE":
+      return "anthropic";
+    case "CODEX":
+      return "openai";
+    case "OPENCODE":
+      return agentModelProviders.find((item) => item.id === value)?.id ?? null;
+  }
+};
 
 export const verifyAgentKey = async (
   { apiKey, modelProvider }: AgentCredential,
@@ -59,7 +65,7 @@ export const verifyAgentKey = async (
     return {
       code: "API_KEY_INVALID",
       message:
-        "This is a Claude subscription token, which Sandpilot does not store. Start a Claude Code session and sign in there instead.",
+        "This is a Claude subscription token, which Sandpilot does not store. Add the account as a subscription and sign in inside the workspace instead.",
       ok: false
     };
   }
@@ -115,9 +121,9 @@ export const encryptAgentCredential = (credential: AgentCredential, authSecret: 
 export const agentCredentialFor = async (
   options: { authSecret: string; providerStore: ProviderAccountStore },
   userId: string,
-  provider: TerminalAgentProvider
+  accountId: string
 ): Promise<AgentCredential | "unreadable" | null> => {
-  const stored = await options.providerStore.getCredential?.(userId, provider);
+  const stored = await options.providerStore.getCredential(userId, accountId);
 
   if (!stored || stored.storageMode !== "DB_ENCRYPTED") {
     return null;

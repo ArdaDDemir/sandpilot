@@ -4,12 +4,11 @@ import websocket from "@fastify/websocket";
 import { createWebSocketStream } from "ws";
 import { validatePreviewInternalPort } from "@sandpilot/shared";
 import type {
-  CodexAuthDisconnectRequest,
   CodexAuthDisconnectResponse,
   CodexAuthStartRequest,
   CodexAuthStartResponse,
-  CodexAuthStatusRequest,
   CodexAuthStatusResponse,
+  CodexLogin,
   RunnerHealthResponse,
   RunnerAgentSessionStopRequest,
   RunnerAgentSessionStopResponse,
@@ -185,8 +184,7 @@ export const createRunnerServer = async (options: CreateRunnerServerOptions = {}
     options.workspaceLifecycleService ??
     createWorkspaceLifecycleService({
       dockerClient: createDockerWorkspaceClient(workspaceNetwork),
-      image: options.workspaceImage ?? "sandpilot-workspace:local",
-      secretsRoot: options.secretsRoot ?? ".sandpilot/secrets"
+      image: options.workspaceImage ?? "sandpilot-workspace:local"
     });
   const terminalService =
     options.terminalService ??
@@ -254,7 +252,6 @@ export const createRunnerServer = async (options: CreateRunnerServerOptions = {}
     async (request): Promise<RpcResult<CodexAuthStartResponse>> => {
       request.log.info(
         {
-          providerAccountId: request.body.providerAccountId,
           rpc: "codex.auth.start",
           userId: request.body.userId
         },
@@ -265,26 +262,25 @@ export const createRunnerServer = async (options: CreateRunnerServerOptions = {}
     }
   );
 
-  server.post<{ Body: CodexAuthStatusRequest }>(
+  server.post<{ Body: CodexLogin }>(
     "/rpc/codex/auth/status",
     async (request): Promise<CodexAuthStatusResponse> => {
       request.log.info(
         {
-          providerAccountId: request.body.providerAccountId,
           rpc: "codex.auth.status",
           userId: request.body.userId
         },
         "runner Codex auth status requested"
       );
 
-      return codexAuthManager.status(request.body.userId);
+      return codexAuthManager.status(request.body);
     }
   );
 
-  server.get<{ Querystring: { userId?: string } }>(
+  server.get<{ Querystring: { accountId?: string; userId?: string } }>(
     "/rpc/codex/auth/events",
     async (request, reply) => {
-      const userId = request.query.userId;
+      const { accountId = null, userId } = request.query;
 
       if (!userId) {
         return reply.code(400).send({
@@ -309,7 +305,7 @@ export const createRunnerServer = async (options: CreateRunnerServerOptions = {}
         "Content-Type": "text/event-stream"
       });
 
-      const unsubscribe = codexAuthManager.subscribe(userId, (event) => {
+      const unsubscribe = codexAuthManager.subscribe({ accountId, userId }, (event) => {
         reply.raw.write("event: codex-auth\n");
         reply.raw.write(`data: ${JSON.stringify(event)}\n\n`);
 
@@ -326,7 +322,7 @@ export const createRunnerServer = async (options: CreateRunnerServerOptions = {}
     }
   );
 
-  server.post<{ Body: CodexAuthDisconnectRequest }>(
+  server.post<{ Body: CodexLogin }>(
     "/rpc/codex/auth/disconnect",
     async (request): Promise<CodexAuthDisconnectResponse> => {
       request.log.info(
@@ -337,7 +333,7 @@ export const createRunnerServer = async (options: CreateRunnerServerOptions = {}
         "runner Codex auth disconnect requested"
       );
 
-      return codexAuthManager.disconnect(request.body.userId);
+      return codexAuthManager.disconnect(request.body);
     }
   );
 

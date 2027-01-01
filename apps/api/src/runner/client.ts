@@ -1,11 +1,10 @@
 import type {
-  CodexAuthDisconnectRequest,
   CodexAuthDisconnectResponse,
   CodexAuthEvent,
   CodexAuthStartRequest,
   CodexAuthStartResponse,
-  CodexAuthStatusRequest,
   CodexAuthStatusResponse,
+  CodexLogin,
   RunnerHealthResponse,
   RunnerDiagnosticsResponse,
   RunnerAgentSessionStopRequest,
@@ -62,13 +61,13 @@ export type RunnerClient = {
     request: CodexAuthStartRequest
   ): Promise<RpcResult<CodexAuthStartResponse>>;
   getCodexAuthStatus?(
-    request: CodexAuthStatusRequest
+    request: CodexLogin
   ): Promise<RpcResult<CodexAuthStatusResponse>>;
   disconnectCodexAuth?(
-    request: CodexAuthDisconnectRequest
+    request: CodexLogin
   ): Promise<RpcResult<CodexAuthDisconnectResponse>>;
   streamCodexAuthEvents?(
-    userId: string,
+    login: CodexLogin,
     onEvent: (event: CodexAuthEvent) => void,
     signal?: AbortSignal
   ): Promise<RpcResult<{ ok: true }>>;
@@ -435,10 +434,12 @@ export const createRunnerClient = (
         request
       );
     },
-    async streamCodexAuthEvents(userId, onEvent, signal) {
+    async streamCodexAuthEvents({ accountId, userId }, onEvent, signal) {
+      const query = new URLSearchParams({ userId, ...(accountId ? { accountId } : {}) });
+
       try {
         const response = await fetch(
-          `${baseUrl}/rpc/codex/auth/events?userId=${encodeURIComponent(userId)}`,
+          `${baseUrl}/rpc/codex/auth/events?${query}`,
           {
             headers: {
               ...authHeaders,

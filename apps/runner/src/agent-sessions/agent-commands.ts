@@ -14,13 +14,42 @@ const apiPaths: Record<AgentModelProvider, string> = {
 
 const safeSessionIdPattern = /^[A-Za-z0-9][A-Za-z0-9_-]*$/;
 
-// Claude Code stores nothing before the first prompt, and refuses to resume such a session.
+const claudeAccountsRoot = "/home/agent/.claude-accounts";
+
 const claudeScript = [
+  // Accounts share their conversations, so that another one can continue them.
+  'if [ -n "${CLAUDE_CONFIG_DIR:-}" ]; then',
+  '  mkdir -p "$HOME/.claude/projects" "$CLAUDE_CONFIG_DIR"',
+  '  [ -e "$CLAUDE_CONFIG_DIR/projects" ] || ln -s "$HOME/.claude/projects" "$CLAUDE_CONFIG_DIR/projects"',
+  "fi",
+  // Claude Code stores nothing before the first prompt, and refuses to resume such a session.
   'for transcript in "$HOME"/.claude/projects/*/"$1".jsonl; do',
   '  if [ -f "$transcript" ]; then exec claude --resume "$1"; fi',
   "done",
   'exec claude --session-id "$1"'
 ].join("\n");
+
+/** Takes the address that `openModelAccess` returned, or null to use a login. */
+export const codexLaunchFor = (
+  resumeSessionId: string | null,
+  modelUrl: string | null
+): { command: string[]; env: string[] } => ({
+  command: [
+    "codex",
+    ...(modelUrl
+      ? [
+          'model_provider="sandpilot"',
+          'model_providers.sandpilot.name="OpenAI"',
+          `model_providers.sandpilot.base_url="${modelUrl}${apiPaths.openai}"`,
+          'model_providers.sandpilot.env_key="SANDPILOT_MODEL_KEY"',
+          'model_providers.sandpilot.wire_api="responses"'
+        ].flatMap((setting) => ["-c", setting])
+      : []),
+    ...(resumeSessionId ? ["resume", resumeSessionId] : []),
+    "--no-alt-screen"
+  ],
+  env: modelUrl ? [`SANDPILOT_MODEL_KEY=${placeholderKey}`] : []
+});
 
 /**
  * Starts a new conversation or continues the one that has this id. Returns null when
@@ -29,7 +58,8 @@ const claudeScript = [
 export const agentLaunchFor = (
   provider: TerminalAgentProvider,
   providerSessionId: string,
-  modelProvider: AgentModelProvider | null
+  modelProvider: AgentModelProvider | null,
+  loginProfile: string | null = null
 ): {
   binary: string;
   command: string[];
@@ -37,6 +67,10 @@ export const agentLaunchFor = (
   env: (modelUrl: string | null) => string[];
 } | null => {
   if (!safeSessionIdPattern.test(providerSessionId)) {
+    return null;
+  }
+
+  if (loginProfile !== null && !safeSessionIdPattern.test(loginProfile)) {
     return null;
   }
 
@@ -52,7 +86,9 @@ export const agentLaunchFor = (
       env: (modelUrl) => [
         ...(modelUrl
           ? [`ANTHROPIC_BASE_URL=${modelUrl}`, `ANTHROPIC_AUTH_TOKEN=${placeholderKey}`]
-          : []),
+          : loginProfile
+            ? [`CLAUDE_CONFIG_DIR=${claudeAccountsRoot}/${loginProfile}`]
+            : []),
         "DISABLE_AUTOUPDATER=1"
       ]
     };

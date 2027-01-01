@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { RunnerAgentSessionStartRequest } from "@sandpilot/shared";
+import type {
+  RunnerAgentSessionStartRequest,
+  RunnerCodexSessionStartRequest
+} from "@sandpilot/shared";
 import { encryptAgentCredential } from "./providers/agent-keys.js";
 import WebSocket, { WebSocketServer } from "ws";
 import { createApiServer } from "./server.js";
@@ -32,6 +35,28 @@ const config = {
 };
 
 const now = () => new Date();
+
+const unused = async (): Promise<never> => {
+  throw new Error("not used");
+};
+
+const createAccount = (
+  id: string,
+  changes: Partial<ProviderAccountRecord> & Pick<ProviderAccountRecord, "provider">
+): ProviderAccountRecord => ({
+  authMode: "API_KEY",
+  createdAt: now(),
+  displayName: null,
+  hasCredential: true,
+  id,
+  label: null,
+  lastVerifiedAt: null,
+  loginId: id,
+  status: "CONNECTED",
+  updatedAt: now(),
+  userId: "user_1",
+  ...changes
+});
 
 const createMemory = () => {
   const users: AuthUserRecord[] = [
@@ -83,18 +108,15 @@ const createMemory = () => {
   const terminalEvents: MemoryTerminalEvent[] = [];
 
   const providerStore: ProviderAccountStore = {
-    async disconnect() {
-      throw new Error("not used");
-    },
     async listForUser(userId) {
       return providers.filter((provider) => provider.userId === userId);
     },
-    async startConnect() {
-      throw new Error("not used");
+    async getCredential() {
+      return null;
     },
-    async updateStatus() {
-      throw new Error("not used");
-    }
+    create: unused,
+    remove: unused,
+    update: unused
   };
   const workspaceStore: WorkspaceStore = {
     async create() {
@@ -139,6 +161,7 @@ const createMemory = () => {
     async create(input) {
       const session: AgentSessionRecord = {
         id: `session_${sessions.length + 1}`,
+        accountId: input.accountId,
         workspaceId: input.workspaceId,
         provider: input.provider,
         status: "STARTING",
@@ -205,6 +228,7 @@ const createMemory = () => {
         throw new Error("Session not found");
       }
       session.status = status;
+      session.accountId = "accountId" in data ? (data.accountId ?? null) : session.accountId;
       session.processId =
         "processId" in data ? (data.processId ?? null) : session.processId;
       session.providerSessionId =
@@ -279,25 +303,16 @@ test("codex agent session requires connected Codex provider", async () => {
   });
 
   assert.equal(response.statusCode, 409);
-  assert.equal(response.json().error, "Codex provider is not connected");
+  assert.equal(response.json().error, "Add an account for Codex under Accounts first.");
 
   await server.close();
 });
 
 test("codex agent session is scoped to workspace owner", async () => {
   const memory = createMemory();
-  memory.providers.push({
-    id: "provider_1",
-    userId: "user_1",
-    provider: "CODEX",
-    status: "CONNECTED",
-    authMode: "DEVICE_AUTH",
-    displayName: null,
-    lastVerifiedAt: null,
-    hasCredential: true,
-    createdAt: now(),
-    updatedAt: now()
-  });
+  memory.providers.push(
+    createAccount("provider_1", { authMode: "DEVICE_AUTH", provider: "CODEX" })
+  );
   const server = await createApiServer({
     agentSessionStore: memory.agentSessionStore,
     config,
@@ -325,18 +340,9 @@ test("codex agent session is scoped to workspace owner", async () => {
 
 test("codex agent session starts and persists RUNNING status", async () => {
   const memory = createMemory();
-  memory.providers.push({
-    id: "provider_1",
-    userId: "user_1",
-    provider: "CODEX",
-    status: "CONNECTED",
-    authMode: "DEVICE_AUTH",
-    displayName: null,
-    lastVerifiedAt: null,
-    hasCredential: true,
-    createdAt: now(),
-    updatedAt: now()
-  });
+  memory.providers.push(
+    createAccount("provider_1", { authMode: "DEVICE_AUTH", provider: "CODEX" })
+  );
   const server = await createApiServer({
     agentSessionStore: memory.agentSessionStore,
     config,
@@ -371,6 +377,7 @@ test("codex agent sessions can be listed for a workspace owner", async () => {
   memory.sessions.push(
     {
       id: "session_older",
+      accountId: null,
       workspaceId: "workspace_1",
       provider: "CODEX",
       status: "STOPPED",
@@ -384,6 +391,7 @@ test("codex agent sessions can be listed for a workspace owner", async () => {
     },
     {
       id: "session_newer",
+      accountId: null,
       workspaceId: "workspace_1",
       provider: "CODEX",
       status: "RUNNING",
@@ -397,6 +405,7 @@ test("codex agent sessions can be listed for a workspace owner", async () => {
     },
     {
       id: "session_other_workspace",
+      accountId: null,
       workspaceId: "workspace_2",
       provider: "CODEX",
       status: "STOPPED",
@@ -439,6 +448,7 @@ test("codex agent session events can be replayed for a workspace owner", async (
   const memory = createMemory();
   memory.sessions.push({
     id: "session_1",
+    accountId: null,
     workspaceId: "workspace_1",
     provider: "CODEX",
     status: "STOPPED",
@@ -504,20 +514,12 @@ test("codex agent session events can be replayed for a workspace owner", async (
 
 test("codex agent session resumes a stopped provider session", async () => {
   const memory = createMemory();
-  memory.providers.push({
-    id: "provider_1",
-    userId: "user_1",
-    provider: "CODEX",
-    status: "CONNECTED",
-    authMode: "DEVICE_AUTH",
-    displayName: null,
-    lastVerifiedAt: null,
-    hasCredential: true,
-    createdAt: now(),
-    updatedAt: now()
-  });
+  memory.providers.push(
+    createAccount("provider_1", { authMode: "DEVICE_AUTH", provider: "CODEX" })
+  );
   memory.sessions.push({
     id: "session_1",
+    accountId: null,
     workspaceId: "workspace_1",
     provider: "CODEX",
     status: "STOPPED",
@@ -561,8 +563,10 @@ test("codex agent session resumes a stopped provider session", async () => {
 
   assert.equal(response.statusCode, 200);
   assert.deepEqual(calls[0], {
+    accountId: "provider_1",
     agentSessionId: "session_1",
     containerId: "container_1",
+    credential: null,
     resumeProviderSessionId: "019decfd-a722-7570-bb9c-bd51b394663d",
     userId: "user_1",
     workspaceId: "workspace_1"
@@ -577,6 +581,7 @@ test("codex agent session stream persists output and captures resume id", async 
   const memory = createMemory();
   memory.sessions.push({
     id: "session_1",
+    accountId: null,
     workspaceId: "workspace_1",
     provider: "CODEX",
     status: "RUNNING",
@@ -675,6 +680,7 @@ test("codex agent session stream stores replayed output once and in order", asyn
   const memory = createMemory();
   memory.sessions.push({
     id: "session_1",
+    accountId: null,
     workspaceId: "workspace_1",
     provider: "CODEX",
     status: "RUNNING",
@@ -767,18 +773,9 @@ test("codex agent session stream stores replayed output once and in order", asyn
 
 test("codex agent session requires a running workspace", async () => {
   const memory = createMemory();
-  memory.providers.push({
-    id: "provider_1",
-    userId: "user_1",
-    provider: "CODEX",
-    status: "CONNECTED",
-    authMode: "DEVICE_AUTH",
-    displayName: null,
-    lastVerifiedAt: null,
-    hasCredential: true,
-    createdAt: now(),
-    updatedAt: now()
-  });
+  memory.providers.push(
+    createAccount("provider_1", { authMode: "DEVICE_AUTH", provider: "CODEX" })
+  );
   const workspace = await memory.workspaceStore.findForUser("user_1", "workspace_1");
   if (workspace) {
     workspace.status = "STOPPED";
@@ -811,18 +808,9 @@ test("codex agent session requires a running workspace", async () => {
 
 test("codex agent session reconciles stopped Docker containers before starting", async () => {
   const memory = createMemory();
-  memory.providers.push({
-    id: "provider_1",
-    userId: "user_1",
-    provider: "CODEX",
-    status: "CONNECTED",
-    authMode: "DEVICE_AUTH",
-    displayName: null,
-    lastVerifiedAt: null,
-    hasCredential: true,
-    createdAt: now(),
-    updatedAt: now()
-  });
+  memory.providers.push(
+    createAccount("provider_1", { authMode: "DEVICE_AUTH", provider: "CODEX" })
+  );
   let startCalled = false;
   const server = await createApiServer({
     agentSessionStore: memory.agentSessionStore,
@@ -868,18 +856,9 @@ test("codex agent session reconciles stopped Docker containers before starting",
 
 test("codex agent session sends the current user id to the runner", async () => {
   const memory = createMemory();
-  memory.providers.push({
-    id: "provider_1",
-    userId: "user_1",
-    provider: "CODEX",
-    status: "CONNECTED",
-    authMode: "DEVICE_AUTH",
-    displayName: null,
-    lastVerifiedAt: null,
-    hasCredential: true,
-    createdAt: now(),
-    updatedAt: now()
-  });
+  memory.providers.push(
+    createAccount("provider_1", { authMode: "DEVICE_AUTH", provider: "CODEX" })
+  );
   const calls: unknown[] = [];
   const server = await createApiServer({
     agentSessionStore: memory.agentSessionStore,
@@ -920,18 +899,9 @@ test("codex agent session sends the current user id to the runner", async () => 
 
 test("codex agent session surfaces missing credential errors", async () => {
   const memory = createMemory();
-  memory.providers.push({
-    id: "provider_1",
-    userId: "user_1",
-    provider: "CODEX",
-    status: "CONNECTED",
-    authMode: "DEVICE_AUTH",
-    displayName: null,
-    lastVerifiedAt: null,
-    hasCredential: true,
-    createdAt: now(),
-    updatedAt: now()
-  });
+  memory.providers.push(
+    createAccount("provider_1", { authMode: "DEVICE_AUTH", provider: "CODEX" })
+  );
   const server = await createApiServer({
     agentSessionStore: memory.agentSessionStore,
     config,
@@ -1019,30 +989,28 @@ test("codex workspace diagnostics are scoped to workspace owner", async () => {
 
   assert.equal(response.statusCode, 200);
   assert.equal(response.json().checks[0].id, "workspace-codex-cli");
-  assert.deepEqual(calls[0], {
-    containerId: "container_1",
-    userId: "user_1"
-  });
+  assert.deepEqual(
+    response.json().checks.at(-1),
+    {
+      id: "codex-account",
+      label: "Codex account",
+      message: "Add an account for Codex under Accounts first.",
+      status: "ERROR"
+    }
+  );
+  assert.deepEqual(calls[0], { containerId: "container_1" });
 
   await server.close();
 });
 
 test("codex agent session allows only one active session per workspace", async () => {
   const memory = createMemory();
-  memory.providers.push({
-    id: "provider_1",
-    userId: "user_1",
-    provider: "CODEX",
-    status: "CONNECTED",
-    authMode: "DEVICE_AUTH",
-    displayName: null,
-    lastVerifiedAt: null,
-    hasCredential: true,
-    createdAt: now(),
-    updatedAt: now()
-  });
+  memory.providers.push(
+    createAccount("provider_1", { authMode: "DEVICE_AUTH", provider: "CODEX" })
+  );
   memory.sessions.push({
     id: "session_existing",
+    accountId: null,
     workspaceId: "workspace_1",
     provider: "CODEX",
     status: "RUNNING",
@@ -1082,20 +1050,12 @@ test("codex agent session allows only one active session per workspace", async (
 
 test("codex agent session clears stale running database sessions before starting", async () => {
   const memory = createMemory();
-  memory.providers.push({
-    id: "provider_1",
-    userId: "user_1",
-    provider: "CODEX",
-    status: "CONNECTED",
-    authMode: "DEVICE_AUTH",
-    displayName: null,
-    lastVerifiedAt: null,
-    hasCredential: true,
-    createdAt: now(),
-    updatedAt: now()
-  });
+  memory.providers.push(
+    createAccount("provider_1", { authMode: "DEVICE_AUTH", provider: "CODEX" })
+  );
   memory.sessions.push({
     id: "session_stale",
+    accountId: null,
     workspaceId: "workspace_1",
     provider: "CODEX",
     status: "RUNNING",
@@ -1155,18 +1115,31 @@ test("codex agent session clears stale running database sessions before starting
   await server.close();
 });
 
+const keyOf = (name: string) => ({
+  apiKey: `test-key-0123456789-${name}`,
+  modelProvider: "anthropic" as const
+});
+
+/** Each account with a key has one that ends with its id. */
 const startAgentServer = async (
-  encryptedBlob?: string
+  accounts: ProviderAccountRecord[],
+  storedSecret = config.authSecret
 ) => {
   const memory = createMemory();
+  memory.providers.push(...accounts);
   const calls: RunnerAgentSessionStartRequest[] = [];
+  const codexCalls: RunnerCodexSessionStartRequest[] = [];
   const server = await createApiServer({
     agentSessionStore: memory.agentSessionStore,
     config,
     providerStore: {
       ...memory.providerStore,
-      async getCredential() {
-        return encryptedBlob ? { encryptedBlob, storageMode: "DB_ENCRYPTED" } : null;
+      async getCredential(userId, accountId) {
+        assert.equal(userId, "user_1");
+        return {
+          encryptedBlob: encryptAgentCredential(keyOf(accountId), storedSecret),
+          storageMode: "DB_ENCRYPTED"
+        };
       }
     },
     runnerClient: {
@@ -1174,70 +1147,171 @@ const startAgentServer = async (
       async startAgentSession(request) {
         calls.push(request);
         return { processId: "process_1", status: "RUNNING" };
+      },
+      async startCodexSession(request) {
+        codexCalls.push(request);
+        return { processId: "process_1", status: "RUNNING" };
       }
     },
     userStore: memory.userStore,
     workspaceStore: memory.workspaceStore
   });
-  const post = async (path: string, provider?: string) =>
+  const post = async (path: string, payload?: object) =>
     server.inject({
       method: "POST",
       url: `/workspaces/workspace_1/agent-sessions${path}`,
       headers: { cookie: await authCookieFor("user_1") },
-      payload: provider ? { provider } : undefined
+      payload
     });
+  /** Stops the newest session, and resumes it. */
+  const resume = async (payload?: object) => {
+    const session = memory.sessions.at(-1);
+    assert.ok(session);
+    session.status = "STOPPED";
+    session.providerSessionId ??= "codex-conversation";
+    return post(`/${session.id}/resume`, payload);
+  };
 
-  return { calls, memory, post, server };
+  return { calls, codexCalls, memory, post, resume, server };
 };
 
-test("OpenCode starts with the stored key and resumes the same conversation", async () => {
-  const credential = { apiKey: "test-key-0123456789", modelProvider: "openai" as const };
-  const { calls, memory, post, server } = await startAgentServer(
-    encryptAgentCredential(credential, config.authSecret)
-  );
-  const created = await post("", "OPENCODE");
+test("a session starts with the chosen account and can continue with another one", async () => {
+  const { calls, memory, post, resume, server } = await startAgentServer([
+    createAccount("first", { provider: "CLAUDE" }),
+    createAccount("second", { provider: "CLAUDE" }),
+    createAccount("subscription", { authMode: "OAUTH_FILE", provider: "CLAUDE" })
+  ]);
+  const created = await post("", { accountId: "second", provider: "CLAUDE" });
 
   assert.equal(created.statusCode, 201);
+  assert.equal(created.json().agentSession.accountId, "second");
   assert.equal(created.body.includes("test-key"), false);
-  assert.deepEqual(calls[0]?.credential, credential);
+
+  assert.equal((await resume()).json().agentSession.accountId, "second");
+  await resume({ accountId: "subscription" });
+  assert.equal(memory.sessions[0]?.accountId, "subscription");
+  await resume({ accountId: null });
+  // Without an account it goes on with the sign-in of the workspace.
+  await resume();
+
+  assert.deepEqual(
+    calls.map(({ credential, loginProfile }) => [credential, loginProfile]),
+    [
+      [keyOf("second"), null],
+      [keyOf("second"), null],
+      [null, "subscription"],
+      [null, null],
+      [null, null]
+    ]
+  );
+  assert.equal(new Set(calls.map(({ providerSessionId }) => providerSessionId)).size, 1);
+
+  await server.close();
+});
+
+test("a session whose account was removed asks for another one", async () => {
+  const { calls, memory, post, resume, server } = await startAgentServer([
+    createAccount("first", { provider: "CLAUDE" }),
+    createAccount("second", { provider: "CLAUDE" })
+  ]);
+  await post("", { accountId: "first", provider: "CLAUDE" });
+  memory.providers.shift();
+
+  const refused = await resume();
+  assert.equal(refused.statusCode, 409);
+  assert.match(refused.json().error, /was removed/);
+  assert.equal(calls.length, 1);
+
+  assert.equal((await resume({ accountId: "second" })).json().agentSession.accountId, "second");
+  await server.close();
+});
+
+test("Codex continues with a login or with a key", async () => {
+  const { codexCalls, post, resume, server } = await startAgentServer([
+    createAccount("login", { authMode: "DEVICE_AUTH", loginId: null, provider: "CODEX" }),
+    createAccount("key", { provider: "CODEX" })
+  ]);
+  await post("", { provider: "CODEX" });
+  await resume({ accountId: "key" });
+
+  assert.deepEqual(
+    codexCalls.map(({ accountId, credential, resumeProviderSessionId }) => [
+      accountId,
+      credential,
+      resumeProviderSessionId
+    ]),
+    [
+      [null, null, undefined],
+      ["key", keyOf("key"), "codex-conversation"]
+    ]
+  );
+
+  await server.close();
+});
+
+test("OpenCode starts with the stored key and resumes the same conversation", async () => {
+  const { calls, memory, post, resume, server } = await startAgentServer([
+    createAccount("first", { provider: "OPENCODE" })
+  ]);
+
+  assert.equal((await post("", { provider: "OPENCODE" })).statusCode, 201);
+  assert.deepEqual(calls[0]?.credential, keyOf("first"));
   assert.match(calls[0]?.providerSessionId ?? "", /^ses_[0-9a-f]{32}$/);
+  assert.equal(memory.sessions[0]?.providerSessionId, calls[0]?.providerSessionId);
 
-  const session = memory.sessions[0];
-  assert.ok(session);
-  assert.equal(session.providerSessionId, calls[0]?.providerSessionId);
-  session.status = "STOPPED";
-
-  assert.equal((await post(`/${session.id}/resume`)).statusCode, 200);
+  assert.equal((await resume()).statusCode, 200);
   assert.equal(calls[1]?.providerSessionId, calls[0]?.providerSessionId);
 
   await server.close();
 });
 
-test("Claude Code starts without a stored key, OpenCode does not", async () => {
-  const { calls, post, server } = await startAgentServer();
-  const opencode = await post("", "OPENCODE");
+test("Claude Code starts without an account, OpenCode does not", async () => {
+  const { calls, post, server } = await startAgentServer([]);
+  const opencode = await post("", { provider: "OPENCODE" });
 
   assert.equal(opencode.statusCode, 409);
-  assert.equal(opencode.json().error, "OpenCode provider is not connected");
-  assert.equal((await post("", "CLAUDE")).statusCode, 201);
+  assert.equal(opencode.json().error, "Add an account for OpenCode under Accounts first.");
+  assert.equal((await post("", { provider: "CLAUDE" })).statusCode, 201);
   assert.equal(calls[0]?.credential, null);
 
   // One agent at a time, whichever it is.
-  const second = await post("", "CLAUDE");
+  const second = await post("", { provider: "CLAUDE" });
   assert.equal(second.statusCode, 409);
   assert.equal(second.json().error, "A Claude Code session is already running");
 
   await server.close();
 });
 
-test("a key stored under another AUTH_SECRET asks to reconnect", async () => {
+test("accounts that cannot be used are refused with a way out", async () => {
+  const { calls, memory, post, server } = await startAgentServer([
+    createAccount("codex", { provider: "CODEX" }),
+    createAccount("failed", { label: "Work", provider: "CLAUDE", status: "ERROR" }),
+    createAccount("foreign", { provider: "CLAUDE", userId: "user_2" })
+  ]);
+
+  for (const [accountId, status, error] of [
+    ["codex", 409, /was removed/],
+    ["foreign", 409, /was removed/],
+    ["missing", 409, /was removed/],
+    ["failed", 409, /"Work" is not connected/],
+    [5, 400, /must be a string or null/]
+  ] as const) {
+    const response = await post("", { accountId, provider: "CLAUDE" });
+    assert.equal(response.statusCode, status);
+    assert.match(response.json().error, error);
+  }
+
+  assert.equal(calls.length, 0);
+  assert.equal(memory.sessions.length, 0);
+  await server.close();
+});
+
+test("a key stored under another AUTH_SECRET asks for a new one", async () => {
   const { calls, post, server } = await startAgentServer(
-    encryptAgentCredential(
-      { apiKey: "test-key-0123456789", modelProvider: "anthropic" },
-      "another-secret-that-was-used-before"
-    )
+    [createAccount("first", { provider: "CLAUDE" })],
+    "another-secret-that-was-used-before"
   );
-  const response = await post("", "CLAUDE");
+  const response = await post("", { provider: "CLAUDE" });
 
   assert.equal(response.statusCode, 409);
   assert.match(response.json().error, /AUTH_SECRET changed/);

@@ -35,10 +35,11 @@ machine you control.
 | Notifications | Know when an agent finishes or needs an answer, [also on your phone](docs/notifications.md) |
 | Previews | Open a dev server running in a workspace, with live reload, after the same login |
 | Activity | Audit events for workspace, file, Git, preview and provider actions |
-| Codex | Sign in, then start, resume and stop sessions |
+| Accounts | [Several for each agent](docs/provider-auth.md), with API keys or subscriptions. Choose one for each session |
+| Codex | Start, resume and stop sessions with an OpenAI API key or a ChatGPT login |
 | Keys and network | API keys and the GitHub token [stay outside the workspace](docs/workspace-network.md), and you can limit which hosts it reaches |
 | GitHub | Personal access token for private clones, HTTPS push and pull requests |
-| Claude Code, OpenCode | Start, resume and stop sessions with your API key. Needs the [optional image](docs/provider-auth.md#claude-code) |
+| Claude Code, OpenCode | Start, resume and stop sessions. Needs the [optional image](docs/provider-auth.md#claude-code) |
 
 <p>
   <img alt="Dashboard with service health and setup steps" src="docs/assets/screenshots/dashboard.png" width="68%">
@@ -87,16 +88,16 @@ running behind a domain.
 
 ### Connect Codex
 
-Install the [Codex CLI](https://github.com/openai/codex) for the user that runs
-Sandpilot, open **Providers**, and select **Connect**. An existing login on the
-host is imported; otherwise Sandpilot starts a device login. Workspaces created
-after that can run Codex. Details: [Provider auth](docs/provider-auth.md).
+Open **Accounts** and add an OpenAI API key or a ChatGPT login. For a login, first
+install the [Codex CLI](https://github.com/openai/codex) for the user that runs
+Sandpilot. An existing login on the host is imported; otherwise Sandpilot starts a
+device login. Details: [Accounts](docs/provider-auth.md).
 
 ### Connect Claude Code or OpenCode
 
 They are not in the default workspace image. Run `pnpm workspace:image:build:agents`,
-create a new workspace, and connect an API key under **Providers**. You can also start
-Claude Code without a key and sign in inside the session. Claude Code is subject to
+create a new workspace, and add an API key under **Accounts**. For Claude Code you can also
+add a subscription and sign in inside the session. Claude Code is subject to
 [Anthropic's terms](docs/provider-auth.md#claude-code).
 
 ## How it fits together
@@ -130,7 +131,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 - [First run](docs/first-run.md)
 - [Install on Ubuntu](docs/install-ubuntu.md)
-- [Workspaces](docs/workspaces.md), [provider auth](docs/provider-auth.md),
+- [Workspaces](docs/workspaces.md), [accounts](docs/provider-auth.md),
   [keys and network](docs/workspace-network.md), [previews](docs/preview.md)
   and [notifications](docs/notifications.md)
 - [Security](docs/security.md) and [known limitations](docs/known-limitations.md)

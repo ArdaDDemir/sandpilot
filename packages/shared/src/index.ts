@@ -34,16 +34,26 @@ export type ProviderAuthMode =
   | "OAUTH_FILE"
   | "UNKNOWN";
 
+/**
+ * LOGIN means a subscription. Sandpilot stores the one of Codex. Claude Code keeps its
+ * own in each workspace.
+ */
+export type ProviderAccountKind = "API_KEY" | "LOGIN";
+
+export type ProviderAccount = {
+  id: string;
+  /** What the key belongs to, such as a model provider or a GitHub user. */
+  detail: string | null;
+  kind: ProviderAccountKind;
+  label: string;
+  status: ProviderStatus;
+};
+
 export type ProviderCard = {
   provider: ProviderKind;
   name: string;
   description: string;
-  helperText: string;
-  status: ProviderStatus;
-  authMode: ProviderAuthMode;
-  displayName: string | null;
-  lastVerifiedAt: string | null;
-  hasCredential: boolean;
+  accounts: ProviderAccount[];
 };
 
 export type AiProvider = ProviderKind;
@@ -54,13 +64,20 @@ export type ProvidersResponse = {
   providers: ProviderCard[];
 };
 
-export type ProviderConnectResponse = {
-  provider: ProviderCard;
+/** Adds an account, or gives an existing one a new key or login. */
+export type ProviderAccountRequest = {
+  kind?: ProviderAccountKind;
+  label?: string;
+  /** Used for OpenCode only. The other agents have a fixed one. */
+  modelProvider?: AgentModelProvider;
+  token?: string;
 };
 
-export type GitHubProviderConnectRequest = {
-  token: string;
+export type ProviderAccountResponse = {
+  account: ProviderAccount;
 };
+
+export const maxAccountLabelLength = 60;
 
 /** Model providers whose API keys Sandpilot can hand to an agent. */
 export const agentModelProviders = [
@@ -78,24 +95,11 @@ export type AgentCredential = {
   modelProvider: AgentModelProvider;
 };
 
-/** `modelProvider` is used for OpenCode only. Claude Code always uses Anthropic. */
-export type AgentProviderConnectRequest = {
-  modelProvider?: AgentModelProvider;
-  token: string;
-};
-
-export type ProviderDisconnectResponse = {
-  provider: ProviderCard;
-};
-
-export type ProviderActionResponse = ProviderConnectResponse;
-
 export type RpcErrorCode =
   | "RUNNER_UNAVAILABLE"
   | "RUNNER_UNREACHABLE"
   | "RUNNER_BAD_RESPONSE"
   | "CODEX_CLI_NOT_FOUND"
-  | "CODEX_CREDENTIAL_MOUNT_MISSING"
   | "CODEX_CREDENTIALS_NOT_FOUND"
   | "DOCKER_CONTAINER_NOT_FOUND"
   | "DOCKER_OPERATION_FAILED"
@@ -167,9 +171,15 @@ export type SystemDiagnosticsResponse = {
   runner: RunnerDiagnosticsResponse | null;
 };
 
-export type CodexAuthStartRequest = {
-  providerAccountId: string;
+export type CodexLogin = {
+  /** Null for a login from before accounts had their own directory. */
+  accountId: string | null;
   userId: string;
+};
+
+export type CodexAuthStartRequest = CodexLogin & {
+  /** Uses the login of the server when there is one. */
+  importLocal: boolean;
 };
 
 export type CodexAuthStartResponse = {
@@ -177,18 +187,9 @@ export type CodexAuthStartResponse = {
   message: string;
 };
 
-export type CodexAuthStatusRequest = {
-  providerAccountId: string;
-  userId: string;
-};
-
 export type CodexAuthStatusResponse = {
   status: "NOT_STARTED" | "PENDING" | "CONNECTED" | "ERROR" | "TIMEOUT" | "CANCELLED";
   message: string;
-};
-
-export type CodexAuthDisconnectRequest = {
-  userId: string;
 };
 
 export type CodexAuthDisconnectResponse = {
@@ -514,6 +515,8 @@ export type AgentSessionStatus =
 
 export type AgentSessionCard = {
   id: string;
+  /** Null without an account, and when it was removed. */
+  accountId: string | null;
   workspaceId: string;
   provider: AgentProvider;
   status: AgentSessionStatus;
@@ -545,7 +548,15 @@ export type AgentSessionEventsResponse = {
   events: AgentSessionEvent[];
 };
 
-export type AgentSessionCreateRequest = {
+/**
+ * Null starts Claude Code with the sign-in of the workspace. Without a value, Sandpilot
+ * takes the account of the session, or the first one.
+ */
+export type AgentSessionResumeRequest = {
+  accountId?: string | null;
+};
+
+export type AgentSessionCreateRequest = AgentSessionResumeRequest & {
   provider: AgentProvider;
 };
 
@@ -553,17 +564,20 @@ export type RunnerAgentSessionStartRequest = {
   agentSessionId: string;
   containerId: string;
   credential: AgentCredential | null;
+  /** Keeps the sign-in of a Claude account apart from the others in the workspace. */
+  loginProfile?: string | null;
   provider: TerminalAgentProvider;
   /** Chosen by the API. An existing conversation with this id is continued. */
   providerSessionId: string;
   workspaceId: string;
 };
 
-export type RunnerCodexSessionStartRequest = {
+/** Without a credential, Codex gets the stored login of the account. */
+export type RunnerCodexSessionStartRequest = CodexLogin & {
   agentSessionId: string;
   containerId: string;
+  credential: AgentCredential | null;
   resumeProviderSessionId?: string | null;
-  userId: string;
   workspaceId: string;
 };
 
@@ -574,7 +588,6 @@ export type RunnerAgentSessionStartResponse = {
 
 export type RunnerCodexWorkspaceDiagnosticsRequest = {
   containerId: string;
-  userId: string;
 };
 
 export type RunnerCodexWorkspaceDiagnosticsResponse = {
@@ -1005,31 +1018,25 @@ export const providerCatalog = [
   {
     provider: "CODEX",
     name: "Codex",
-    description: "Run Codex sessions in your workspaces with your own login.",
-    helperText: "Workspaces created after you connect can use this login."
+    description: "Use ChatGPT logins, OpenAI API keys, or both."
   },
   {
     provider: "CLAUDE",
     name: "Claude Code",
-    description: "Run Claude Code sessions in your workspaces.",
-    helperText:
-      "Connect an Anthropic API key, or start a session and sign in to your Claude account there."
+    description: "Use Claude subscriptions, Anthropic API keys, or both."
   },
   {
     provider: "OPENCODE",
     name: "OpenCode",
-    description: "Run OpenCode sessions with the model provider you choose.",
-    helperText: "Uses an API key, stored encrypted on this server."
+    description: "Use API keys of the model providers you choose."
   },
   {
     provider: "GITHUB",
     name: "GitHub",
-    description: "Clone private repositories, push over HTTPS and open pull requests.",
-    helperText: "Uses a personal access token, stored encrypted on this server."
+    description: "Clone private repositories, push over HTTPS and open pull requests."
   }
 ] as const satisfies ReadonlyArray<{
   provider: ProviderKind;
   name: string;
   description: string;
-  helperText: string;
 }>;

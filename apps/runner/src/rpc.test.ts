@@ -328,11 +328,13 @@ test("codex auth manager allows one active job per user", async () => {
   });
 
   const first = await manager.start({
-    providerAccountId: "provider_1",
+    accountId: null,
+    importLocal: true,
     userId: "user_1"
   });
   const second = await manager.start({
-    providerAccountId: "provider_1",
+    accountId: null,
+    importLocal: true,
     userId: "user_1"
   });
 
@@ -346,6 +348,45 @@ test("codex auth manager allows one active job per user", async () => {
   }
 
   children[0]?.kill();
+});
+
+test("sign-ins that start together do not disturb each other", async () => {
+  const children: FakeChildProcess[] = [];
+  const secretsRoot = await makeTempSecretsRoot();
+  const manager = new CodexAuthManager({
+    codexCliAvailable: async () => true,
+    localCodexHome: await mkdtemp(path.join(os.tmpdir(), "sandpilot-empty-codex-")),
+    secretsRoot,
+    spawnProcess() {
+      const child = new FakeChildProcess();
+      children.push(child);
+      return child;
+    }
+  });
+  const login = { accountId: "account_1", userId: "user_1" };
+  const start = () => manager.start({ ...login, importLocal: false });
+
+  const both = await Promise.all([start(), start()]);
+  assert.deepEqual(
+    both.map((response) => ("error" in response ? "ERROR" : response.status)),
+    ["PENDING", "PENDING"]
+  );
+  assert.equal(children.length, 1);
+
+  // The process of an earlier sign-in can end after the next one has started.
+  children[0]?.emit("error", new Error("failed"));
+  await start();
+  assert.equal(children.length, 2);
+  children[0]?.emit("exit", 1, null);
+  assert.equal((await manager.status(login)).status, "PENDING");
+  await manager.disconnect(login);
+
+  // Nothing may start for an account that was removed in the meantime.
+  const starting = start();
+  await manager.disconnect(login);
+  assert.equal("error" in (await starting), true);
+  assert.equal(children.length, 2);
+  assert.equal((await manager.status(login)).status, "NOT_STARTED");
 });
 
 test("codex auth manager spawns the resolved Codex command", async () => {
@@ -378,7 +419,8 @@ test("codex auth manager spawns the resolved Codex command", async () => {
   });
 
   await manager.start({
-    providerAccountId: "provider_1",
+    accountId: null,
+    importLocal: true,
     userId: "user_1"
   });
 
@@ -406,7 +448,8 @@ test("codex auth manager imports an existing local Codex login before device aut
   });
 
   const response = await manager.start({
-    providerAccountId: "provider_1",
+    accountId: null,
+    importLocal: true,
     userId: "user_1"
   });
 
@@ -415,6 +458,18 @@ test("codex auth manager imports an existing local Codex login before device aut
     message: "Imported existing local Codex login"
   });
   assert.equal(spawned, false);
+
+  // A second account must not become a copy of the first one.
+  const second = await manager.start({
+    accountId: "account_2",
+    importLocal: false,
+    userId: "user_1"
+  });
+  assert.equal("error" in second ? null : second.status, "PENDING");
+  assert.equal(spawned, true);
+  assert.equal((await manager.status({ accountId: null, userId: "user_1" })).status, "CONNECTED");
+  await manager.disconnect({ accountId: "account_2", userId: "user_1" });
+  assert.equal((await manager.status({ accountId: null, userId: "user_1" })).status, "CONNECTED");
 });
 
 test("codex auth manager sanitizes sensitive output", () => {
@@ -432,12 +487,14 @@ test("codex auth manager sanitizes sensitive output", () => {
   );
 });
 
-test("disconnect removes only that user's Codex secret directory", async () => {
+test("disconnect removes only the directory of that account", async () => {
   const secretsRoot = await makeTempSecretsRoot();
   const resolver = createSecretPathResolver({ secretsRoot });
   const firstUserDir = resolver.providerDir("user_1", "codex");
   const secondUserDir = resolver.providerDir("user_2", "codex");
+  const otherAccountDir = resolver.codexDir("user_1", "account_2");
   await mkdir(firstUserDir, { recursive: true });
+  await mkdir(otherAccountDir, { recursive: true });
   await mkdir(secondUserDir, { recursive: true });
   await writeFile(path.join(firstUserDir, "auth.json"), "{}");
   await writeFile(path.join(secondUserDir, "auth.json"), "{}");
@@ -450,10 +507,11 @@ test("disconnect removes only that user's Codex secret directory", async () => {
     }
   });
 
-  await manager.disconnect("user_1");
+  await manager.disconnect({ accountId: null, userId: "user_1" });
 
   await assert.rejects(access(firstUserDir));
   await assert.doesNotReject(access(secondUserDir));
+  await assert.doesNotReject(access(otherAccountDir));
 });
 
 test("secret path resolver prevents userId path traversal", async () => {

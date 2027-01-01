@@ -1,7 +1,7 @@
 import type {
   DiagnosticCheck,
   DiagnosticStatus,
-  ProviderSummary,
+  ProviderCard,
   SystemDiagnosticsResponse
 } from "@sandpilot/shared";
 
@@ -51,12 +51,38 @@ export const summarizeHealth = (
   });
 };
 
+const connectedAccounts = ({ accounts }: ProviderCard) =>
+  accounts.filter(({ status }) => status === "CONNECTED");
+
+/** Says which accounts of an agent are ready, or that there are none. */
+export const summarizeAccounts = (provider: ProviderCard) => {
+  const connected = connectedAccounts(provider);
+
+  if (connected.length === 0) {
+    return provider.accounts.length > 0 ? "Needs a new sign-in" : "No account yet";
+  }
+
+  return connected.length === 1 ? connected[0]!.label : `${connected.length} accounts`;
+};
+
+export const summarizeWorkspaces = (statuses: string[]) => {
+  const running = statuses.filter((status) => status === "RUNNING").length;
+
+  if (statuses.length === 0) {
+    return "You have no workspaces yet.";
+  }
+
+  return running === 0
+    ? "No workspace is running."
+    : `${running} of ${statuses.length} ${statuses.length === 1 ? "workspace is" : "workspaces are"} running.`;
+};
+
 export const buildSetupSteps = ({
   providers,
   services,
   workspaceCount
 }: {
-  providers: ProviderSummary[];
+  providers: ProviderCard[];
   services: ServiceHealth[];
   workspaceCount: number;
 }): SetupStep[] => [
@@ -68,10 +94,10 @@ export const buildSetupSteps = ({
     label: "Get every service working"
   },
   {
-    action: "Open providers",
-    detail: "Codex, Claude Code and OpenCode run in your workspaces with your own account.",
+    action: "Open accounts",
+    detail: "Codex, Claude Code and OpenCode run in your workspaces with your own accounts.",
     done: providers.some(
-      (item) => item.provider !== "GITHUB" && item.status === "CONNECTED"
+      (item) => item.provider !== "GITHUB" && connectedAccounts(item).length > 0
     ),
     href: "/settings/providers",
     label: "Connect a coding agent"

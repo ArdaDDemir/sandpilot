@@ -72,251 +72,77 @@ const userStore: AuthUserStore = {
   }
 };
 
-const toProviderRecord = (
-  account: Awaited<ReturnType<typeof prisma.providerAccount.findFirst>> & {
-    credential?: { id: string } | null;
-  }
-): ProviderAccountRecord => {
-  if (!account) {
-    throw new Error("Provider account was not found");
-  }
+const accountCredential = { credential: { select: { id: true, secretPath: true } } };
 
-  return {
-    id: account.id,
-    userId: account.userId,
-    provider: account.provider as AiProvider,
-    status: account.status,
-    authMode: account.authMode,
-    displayName: account.displayName,
-    lastVerifiedAt: account.lastVerifiedAt,
-    hasCredential: Boolean(account.credential),
-    createdAt: account.createdAt,
-    updatedAt: account.updatedAt
-  };
-};
+const toProviderRecord = (
+  account: Prisma.ProviderAccountGetPayload<{ include: typeof accountCredential }>
+): ProviderAccountRecord => ({
+  id: account.id,
+  userId: account.userId,
+  provider: account.provider as AiProvider,
+  status: account.status,
+  authMode: account.authMode,
+  displayName: account.displayName,
+  hasCredential: Boolean(account.credential),
+  label: account.label,
+  lastVerifiedAt: account.lastVerifiedAt,
+  loginId: account.credential?.secretPath ? null : account.id,
+  createdAt: account.createdAt,
+  updatedAt: account.updatedAt
+});
 
 const providerStore: ProviderAccountStore = {
-  async listForUser(userId): Promise<ProviderAccountRecord[]> {
+  async listForUser(userId) {
     const accounts = await prisma.providerAccount.findMany({
-      where: {
-        userId
-      },
-      include: {
-        credential: {
-          select: {
-            id: true
-          }
-        }
-      }
+      include: accountCredential,
+      orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+      where: { userId }
     });
 
     return accounts.map(toProviderRecord);
   },
-  async startConnect(userId, provider, authMode): Promise<ProviderAccountRecord> {
-    const account = await prisma.providerAccount.upsert({
-      where: {
-        userId_provider: {
-          userId,
-          provider
-        }
-      },
-      update: {
-        authMode,
-        status: "CONNECTING"
-      },
-      create: {
-        authMode,
-        provider,
-        status: "CONNECTING",
-        userId
-      },
-      include: {
-        credential: {
-          select: {
-            id: true
-          }
-        }
-      }
-    });
-
-    return toProviderRecord(account);
-  },
-  async disconnect(userId, provider): Promise<ProviderAccountRecord> {
-    const account = await prisma.$transaction(async (transaction) => {
-      const providerAccount = await transaction.providerAccount.upsert({
-        where: {
-          userId_provider: {
-            userId,
-            provider
-          }
-        },
-        update: {
-          status: "DISCONNECTED"
-        },
-        create: {
-          authMode: "UNKNOWN",
-          provider,
-          status: "DISCONNECTED",
-          userId
-        }
-      });
-
-      await transaction.providerCredential.deleteMany({
-        where: {
-          providerAccountId: providerAccount.id
-        }
-      });
-
-      return transaction.providerAccount.findUniqueOrThrow({
-        where: {
-          id: providerAccount.id
-        },
-        include: {
-          credential: {
-            select: {
-              id: true
-            }
-          }
-        }
-      });
-    });
-
-    return toProviderRecord(account);
-  },
-  async getCredential(userId, provider) {
-    const credential = await prisma.providerCredential.findFirst({
-      select: {
-        encryptedBlob: true,
-        storageMode: true
-      },
-      where: {
-        providerAccount: {
-          provider,
-          status: "CONNECTED",
-          userId
-        }
-      }
-    });
-
-    return credential
-      ? {
-          encryptedBlob: credential.encryptedBlob,
-          storageMode: credential.storageMode
-        }
-      : null;
-  },
-  async connectWithCredential(
-    userId,
-    provider,
-    authMode,
-    credential
-  ): Promise<ProviderAccountRecord> {
-    const account = await prisma.$transaction(async (transaction) => {
-      const providerAccount = await transaction.providerAccount.upsert({
-        where: {
-          userId_provider: {
-            userId,
-            provider
-          }
-        },
-        update: {
-          authMode,
-          displayName: credential.displayName,
-          lastVerifiedAt: new Date(),
-          status: "CONNECTED"
-        },
-        create: {
-          authMode,
-          displayName: credential.displayName,
-          lastVerifiedAt: new Date(),
-          provider,
-          status: "CONNECTED",
-          userId
-        }
-      });
-
-      await transaction.providerCredential.upsert({
-        where: {
-          providerAccountId: providerAccount.id
-        },
-        update: {
-          encryptedBlob: credential.encryptedBlob,
-          secretPath: null,
-          storageMode: credential.storageMode
-        },
-        create: {
-          encryptedBlob: credential.encryptedBlob,
-          providerAccountId: providerAccount.id,
-          secretPath: null,
-          storageMode: credential.storageMode
-        }
-      });
-
-      return transaction.providerAccount.findUniqueOrThrow({
-        where: {
-          id: providerAccount.id
-        },
-        include: {
-          credential: {
-            select: {
-              id: true
-            }
-          }
-        }
-      });
-    });
-
-    return toProviderRecord(account);
-  },
-  async updateStatus(userId, provider, status): Promise<ProviderAccountRecord> {
-    const account = await prisma.$transaction(async (transaction) => {
-      const updated = await transaction.providerAccount.update({
-        where: {
-          userId_provider: {
-            userId,
-            provider
-          }
-        },
+  async create(userId, { credential, ...account }) {
+    return toProviderRecord(
+      await prisma.providerAccount.create({
         data: {
-          lastVerifiedAt: status === "CONNECTED" ? new Date() : undefined,
-          status
-        }
-      });
-
-      if (provider === "CODEX" && status === "CONNECTED") {
-        await transaction.providerCredential.upsert({
-          where: {
-            providerAccountId: updated.id
-          },
-          update: {
-            encryptedBlob: "",
-            secretPath: null,
-            storageMode: "LOCAL_SECRET_DIR"
-          },
-          create: {
-            encryptedBlob: "",
-            providerAccountId: updated.id,
-            secretPath: null,
-            storageMode: "LOCAL_SECRET_DIR"
-          }
-        });
-      }
-
-      return transaction.providerAccount.findUniqueOrThrow({
-        where: {
-          id: updated.id
+          ...account,
+          credential: credential ? { create: credential } : undefined,
+          lastVerifiedAt: account.status === "CONNECTED" ? new Date() : null,
+          userId
         },
-        include: {
-          credential: {
-            select: {
-              id: true
-            }
-          }
-        }
-      });
-    });
+        include: accountCredential
+      })
+    );
+  },
+  async update(userId, accountId, { credential, ...changes }) {
+    const exists = await prisma.providerAccount.count({ where: { id: accountId, userId } });
 
-    return toProviderRecord(account);
+    if (!exists) {
+      return null;
+    }
+
+    return toProviderRecord(
+      await prisma.providerAccount.update({
+        data: {
+          ...changes,
+          credential: credential
+            ? { upsert: { create: credential, update: credential } }
+            : undefined,
+          lastVerifiedAt: changes.status === "CONNECTED" ? new Date() : undefined
+        },
+        include: accountCredential,
+        where: { id: accountId }
+      })
+    );
+  },
+  async remove(userId, accountId) {
+    await prisma.providerAccount.deleteMany({ where: { id: accountId, userId } });
+  },
+  async getCredential(userId, accountId) {
+    return prisma.providerCredential.findFirst({
+      select: { encryptedBlob: true, storageMode: true },
+      where: { providerAccount: { id: accountId, status: "CONNECTED", userId } }
+    });
   }
 };
 
@@ -533,6 +359,7 @@ const toAgentSessionRecord = (
 
   return {
     id: session.id,
+    accountId: session.providerAccountId,
     workspaceId: session.workspaceId,
     provider: session.provider as AgentProvider,
     status: session.status as AgentSessionStatus,
@@ -552,6 +379,7 @@ const agentSessionStore: AgentSessionStore = {
     const session = await prisma.agentSession.create({
       data: {
         provider: input.provider,
+        providerAccountId: input.accountId,
         status: "STARTING",
         workspaceId: input.workspaceId
       }
@@ -655,6 +483,7 @@ const agentSessionStore: AgentSessionStore = {
       data: {
         endedAt: data.endedAt,
         processId: data.processId,
+        providerAccountId: data.accountId,
         providerSessionId: data.providerSessionId,
         startedAt: data.startedAt,
         status

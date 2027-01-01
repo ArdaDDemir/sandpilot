@@ -61,8 +61,8 @@ The default workspace image contains only Codex. Claude Code and OpenCode need t
 from `pnpm workspace:image:build:agents`. Claude Code has its own [license
 terms](provider-auth.md#claude-code).
 
-Sandpilot connects API keys for them. To use a Claude subscription, sign in inside the
-session; that login stays in the one workspace.
+Sandpilot stores API keys for them. A Claude subscription needs a sign-in in every workspace
+that uses it, and removing the account does not delete those logins.
 
 ## Agent Transcripts Can Have Gaps
 
@@ -88,8 +88,8 @@ as a dev server, it stays until that ends or the workspace stops.
 
 ## Some Credentials Are Readable In The Workspace
 
-Any code in a workspace can read the Codex login, which is mounted for as long as the
-workspace exists, and logins that you make inside the workspace. Other keys stay outside,
+Any code in a workspace can read the ChatGPT logins of its Codex sessions and the logins that
+you make inside the workspace. API keys and the GitHub token stay outside,
 but code can use them while a session runs. See [Keys and workspace
 network](workspace-network.md).
 

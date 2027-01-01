@@ -1,11 +1,12 @@
 import Link from "next/link";
 import { BrandMark } from "./brand";
+import { Icon } from "./icons";
 import { LogoutButton } from "./logout-button";
 
 const navItems = [
   { href: "/dashboard", id: "dashboard", label: "Dashboard" },
   { href: "/workspaces", id: "workspaces", label: "Workspaces" },
-  { href: "/settings/providers", id: "providers", label: "Providers" },
+  { href: "/settings/providers", id: "accounts", label: "Accounts" },
   { href: "/system/diagnostics", id: "diagnostics", label: "Diagnostics" }
 ] as const;
 
@@ -29,6 +30,7 @@ export function AppShell({ active, children }: AppShellProps) {
               href={item.href}
               key={item.id}
             >
+              <Icon name={item.id} />
               {item.label}
             </Link>
           ))}

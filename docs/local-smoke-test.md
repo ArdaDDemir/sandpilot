@@ -106,11 +106,11 @@ codex.cmd --version
 codex.cmd login status
 ```
 
-If `codex.cmd login status` reports an existing login, Sandpilot Connect should
-import that local login into Sandpilot's user-scoped secret directory. If it is
+If `codex.cmd login status` reports an existing login, adding the first ChatGPT
+login under **Accounts** should import that local login into Sandpilot's user-scoped secret directory. If it is
 not logged in, run `codex.cmd login` first. If `codex.cmd login --device-auth`
-returns `403 Forbidden`, use the normal Codex CLI login flow and retry
-Sandpilot Connect.
+returns `403 Forbidden`, use the normal Codex CLI login flow and add
+the account again.
 
 ## 8. Create A Workspace
 

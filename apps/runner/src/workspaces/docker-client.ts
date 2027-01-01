@@ -20,7 +20,6 @@ export type DockerWorkspaceClient = {
     repoUrl: string;
   }): Promise<void>;
   createWorkspaceContainer(input: {
-    codexSecretHostDir?: string;
     image: string;
     names: WorkspaceDockerNames;
     workspaceId: string;
@@ -62,7 +61,6 @@ const mapContainerStatus = (inspect: Docker.ContainerInspectInfo): WorkspaceStat
 const dockerStatusCode = (error: unknown) =>
   (error as { statusCode?: number }).statusCode;
 
-const codexCredentialMountTarget = "/home/agent/.sandpilot/provider-auth/codex";
 
 const positiveNumber = (value: string | undefined) => {
   const parsed = Number(value);
@@ -154,7 +152,7 @@ export const createDockerWorkspaceClient = (
         throw new Error(message || "git clone failed");
       }
     },
-    async createWorkspaceContainer({ codexSecretHostDir, image, names, workspaceId }) {
+    async createWorkspaceContainer({ image, names, workspaceId }) {
       await docker.createVolume({
         Labels: {
           "sandpilot.kind": "workspace-volume",
@@ -170,15 +168,6 @@ export const createDockerWorkspaceClient = (
           Type: "volume"
         }
       ];
-
-      if (codexSecretHostDir) {
-        mounts.push({
-          ReadOnly: true,
-          Source: codexSecretHostDir,
-          Target: codexCredentialMountTarget,
-          Type: "bind"
-        });
-      }
 
       const networkOptions = network.containers.containerOptions();
       const container = await docker.createContainer({
