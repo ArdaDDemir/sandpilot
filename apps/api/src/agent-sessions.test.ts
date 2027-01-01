@@ -1441,6 +1441,32 @@ test("agents on different branches work next to each other, each in its own fold
   await server.close();
 });
 
+test("an agent does not continue in the folder of another session", async () => {
+  const { folders, runner } = createFolders();
+  const { calls, memory, post, resume, server } = await startAgentServer([], undefined, runner);
+
+  for (const branch of ["fix/a", "fix-a"]) {
+    folders.clear();
+    assert.equal((await post("", { branch, provider: "CLAUDE" })).statusCode, 201);
+    memory.sessions.forEach((session) => (session.status = "STOPPED"));
+  }
+
+  assert.deepEqual(Array.from(folders), [["fix-a", "fix-a"]]);
+  memory.sessions.reverse();
+
+  const refused = await resume();
+  assert.equal(refused.statusCode, 409);
+  assert.match(refused.json().error, /is on fix-a now.* Switch it to fix\/a in the Git tab/);
+  assert.equal(calls.length, 2);
+
+  // An agent can switch to a branch of its own.
+  folders.set("fix-a", "fix/a-again");
+  assert.equal((await resume()).statusCode, 200);
+  assert.equal(calls.at(-1)?.worktree, "fix-a");
+
+  await server.close();
+});
+
 test("a folder that was made for an agent goes when the agent does not start", async () => {
   const { folders, removed, runner } = createFolders();
   const { memory, post, server } = await startAgentServer([], undefined, {

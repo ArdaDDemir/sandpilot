@@ -346,7 +346,7 @@ export const registerAgentSessionRoutes = async (
   const restoreFolder = async (
     reply: FastifyReply,
     containerId: string,
-    { branchName, worktreePath }: AgentSessionRecord
+    { branchName, workspaceId, worktreePath }: AgentSessionRecord
   ) => {
     const name = worktreeNameOf(worktreePath);
 
@@ -361,9 +361,26 @@ export const registerAgentSessionRoutes = async (
       return null;
     }
 
-    return existing?.worktrees.some((folder) => folder.name === name)
-      ? true
-      : addFolder(reply, { branch: branchName, containerId, name });
+    const folder = existing?.worktrees.find((item) => item.name === name);
+
+    if (!folder) {
+      return addFolder(reply, { branch: branchName, containerId, name });
+    }
+
+    // Two branches can lead to the same name, such as "fix/a" and "fix-a".
+    const isOfAnother =
+      folder.branch !== branchName &&
+      (await agentSessionStore.listForWorkspace(workspaceId)).some(
+        (other) => other.worktreePath === worktreePath && other.branchName === folder.branch
+      );
+
+    return isOfAnother
+      ? refuse(
+          reply,
+          409,
+          `The folder of this session is on ${folder.branch} now, which another session uses. Switch it to ${branchName} in the Git tab, or start a new session on ${branchName}.`
+        )
+      : true;
   };
 
   /** A session that started without a task gets the name of its first one. */
