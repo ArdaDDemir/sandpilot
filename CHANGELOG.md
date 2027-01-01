@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- A demo video in the README.
+- A static site in `site/`. It is published to GitHub Pages only when Pages is turned on for
+  the repository. See [CONTRIBUTING.md](CONTRIBUTING.md#the-site).
+
 ## 0.1.0-alpha.9 - 2027-01-01
 
 ### Upgrading

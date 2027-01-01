@@ -35,5 +35,15 @@ export default tseslint.config(
         setTimeout: "readonly"
       }
     }
+  },
+  {
+    files: ["site/**"],
+    languageOptions: {
+      globals: {
+        document: "readonly",
+        navigator: "readonly",
+        setTimeout: "readonly"
+      }
+    }
   }
 );

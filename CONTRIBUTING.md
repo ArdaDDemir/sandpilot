@@ -50,6 +50,19 @@ Update docs when behavior changes. Useful places:
 - `docs/provider-auth.md` for provider auth.
 - `docs/preview.md` for preview behavior.
 
+## The site
+
+`site/` is a static page without a build step. Open it with any file server, for example
+`npx serve site`. `pnpm scripts:test` checks its links and commands.
+
+The **Site** workflow publishes it from `main`, but only after an owner turns on GitHub Pages
+with **GitHub Actions** as the source. To take it down, turn Pages off again.
+
+The demo is a recording of the real dashboard with a sample project and a scripted model. When
+you record a new one, say so next to it, and update the start times of the steps in
+`site/index.html`, `site/demo.mp4`, `site/demo-poster.webp` and the two files in
+`docs/assets/demo/`. `site/social.png` is also the image for **Settings > Social preview**.
+
 ## Reporting issues
 
 Use the GitHub issue templates and include:

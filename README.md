@@ -8,9 +8,14 @@
 </p>
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/screenshots/git-dark.png">
-  <img alt="Reviewing a change in a Sandpilot workspace" src="docs/assets/screenshots/git-light.png">
+  <source media="(prefers-reduced-motion: reduce)" srcset="docs/assets/demo/demo-still.webp">
+  <img alt="Demo: choose an agent and an account, give it a task, comment on the diff, open the preview and commit" src="docs/assets/demo/demo.webp">
 </picture>
+
+<p align="center">
+  <a href="site/demo.mp4?raw=true">Download the full video</a> (66 seconds, no sound). Recorded in the real app with a
+  sample project. The replies of the model are scripted.
+</p>
 
 Each Sandpilot workspace is a container with its own files, terminal and Git
 checkout. Start a Codex, Claude Code or OpenCode session in it, watch it work, edit files, review the
@@ -40,6 +45,11 @@ machine you control.
 | Keys and network | API keys and the GitHub token [stay outside the workspace](docs/workspace-network.md), and you can limit which hosts it reaches |
 | GitHub | Personal access token for private clones, HTTPS push and pull requests |
 | Claude Code, OpenCode | Start, resume and stop sessions. Needs the [optional image](docs/provider-auth.md#claude-code) |
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/screenshots/git-dark.png">
+  <img alt="Reviewing a change in a Sandpilot workspace" src="docs/assets/screenshots/git-light.png">
+</picture>
 
 <p>
   <img alt="Dashboard with service health and setup steps" src="docs/assets/screenshots/dashboard.png" width="68%">
