@@ -1,10 +1,20 @@
 # Provider Auth
 
-Provider auth lets users connect external accounts. Codex and GitHub work today; Claude Code and OpenCode are placeholders.
+Provider auth lets users connect the accounts that their workspaces use:
+
+| Provider | Credential | Where it is stored |
+| --- | --- | --- |
+| Codex | Login of the Codex CLI | Files in the secrets directory |
+| Claude Code | Anthropic API key, or no stored credential | Encrypted in the database |
+| OpenCode | API key of a model provider | Encrypted in the database |
+| GitHub | Personal access token | Encrypted in the database |
+
+Encryption uses a key derived from `AUTH_SECRET`. After changing it, connect Claude Code,
+OpenCode and GitHub again.
 
 ## Codex Device Auth
 
-Codex is the first real provider-auth flow. When a user clicks `Connect` for Codex:
+When a user clicks `Connect` for Codex:
 
 - The API creates or updates that user's `ProviderAccount` and sets it to `CONNECTING`.
 - The API asks the runner to start Codex auth for that user.
@@ -115,7 +125,48 @@ clone or push is in progress.
 
 OAuth app/device flows and SSH key management are future work.
 
-## Future Providers
+## Claude Code
 
-Claude Code and OpenCode currently show provider cards only. Credential capture
-and provider-specific auth flows are future work.
+Claude Code is not part of the default workspace image. Build the image that contains it,
+then create a new workspace:
+
+```bash
+pnpm workspace:image:build:agents
+```
+
+There are two ways to sign in:
+
+- Connect an Anthropic API key under **Providers**. Sandpilot checks the key with Anthropic
+  and passes it to Claude Code when a session starts.
+- Start a session without connecting anything, and sign in inside Claude Code. The login
+  stays in that workspace, and Sandpilot does not read or copy it.
+
+Sandpilot refuses Claude subscription tokens (`sk-ant-oat...`). Anthropic does not allow
+other products to store them.
+
+The first session in a workspace asks for a theme, whether to use the API key, and whether
+you trust the files in `/workspace`. Sandpilot does not answer for you: a trusted
+repository can run its own hooks and tools.
+
+Sandpilot does not set a permission mode. Claude Code can start in its own auto mode, where
+it works without asking before each step. The mode is shown below the prompt; press
+Shift+Tab to change it.
+
+Claude Code is software by Anthropic under its own terms. If you run it as part of a
+product or service for others, read Anthropic's [legal and compliance
+page](https://code.claude.com/docs/en/legal-and-compliance) first.
+
+## OpenCode
+
+OpenCode uses the same optional image. Choose a model provider (Anthropic, OpenAI, Google,
+OpenRouter or OpenCode Zen) and enter an API key for it. Sandpilot checks the key with the
+provider first.
+
+Sessions use only the provider you chose. They also ignore an `opencode.json` and plugins
+in the repository, because those could send your key to another server.
+
+## API Keys In Workspaces
+
+While a session runs, its API key is in the environment of the agent process. Other code in
+the workspace can read it. Use a key with a spending limit, and do not run untrusted code
+next to it. Keys are removed from the stored session output.

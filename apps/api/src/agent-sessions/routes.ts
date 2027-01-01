@@ -1,18 +1,26 @@
 import type { SessionCookieOptions } from "../auth/session.js";
+import { randomUUID } from "node:crypto";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import WebSocket from "ws";
-import type {
-  AgentSessionCard,
-  AgentSessionCreateRequest,
-  AgentSessionEventsResponse,
-  AgentSessionResponse,
-  AgentSessionsResponse,
-  AgentSessionServerMessage,
-  CodexWorkspaceDiagnosticsResponse
+import {
+  agentNames,
+  agentSessionNotRunningMessage,
+  type AgentCredential,
+  type AgentProvider,
+  type AgentSessionCard,
+  type AgentSessionCreateRequest,
+  type AgentSessionEventsResponse,
+  type AgentSessionResponse,
+  type AgentSessionsResponse,
+  type AgentSessionServerMessage,
+  type CodexWorkspaceDiagnosticsResponse,
+  type RpcResult,
+  type RunnerAgentSessionStartResponse
 } from "@sandpilot/shared";
 import { createAuthMiddleware } from "../auth/routes.js";
 import { getSessionCookie, verifySessionToken } from "../auth/session.js";
 import type { AuthUserStore } from "../auth/types.js";
+import { agentCredentialFor } from "../providers/agent-keys.js";
 import type { ProviderAccountStore } from "../providers/types.js";
 import { runnerAuthHeaders, type RunnerClient } from "../runner/client.js";
 import type { WorkspaceRecord, WorkspaceStore } from "../workspaces/types.js";
@@ -84,10 +92,10 @@ const parseCreateBody = (
 
   const provider = (body as { provider?: unknown }).provider;
 
-  if (provider !== "CODEX") {
+  if (provider !== "CODEX" && provider !== "CLAUDE" && provider !== "OPENCODE") {
     return {
       ok: false,
-      error: "Only CODEX agent sessions are supported"
+      error: "Provider must be CODEX, CLAUDE, or OPENCODE"
     };
   }
 
@@ -111,6 +119,93 @@ const hasConnectedCodexProvider = async (
       provider.status === "CONNECTED" &&
       provider.hasCredential
   );
+};
+
+type AgentAccess =
+  | { credential: AgentCredential | null; ok: true }
+  | { error: string; ok: false };
+
+/** Claude Code may run without a stored key: its own sign-in works in the terminal. */
+const agentAccessFor = async (
+  options: AgentSessionRouteOptions,
+  userId: string,
+  provider: AgentProvider
+): Promise<AgentAccess> => {
+  const name = agentNames[provider];
+
+  if (provider === "CODEX") {
+    return (await hasConnectedCodexProvider(options.providerStore, userId))
+      ? { credential: null, ok: true }
+      : { error: `${name} provider is not connected`, ok: false };
+  }
+
+  const credential = await agentCredentialFor(options, userId, provider);
+
+  if (credential === "unreadable") {
+    return {
+      error: `The stored ${name} key cannot be read because AUTH_SECRET changed. Disconnect ${name} in Providers, then connect it again.`,
+      ok: false
+    };
+  }
+
+  return credential || provider === "CLAUDE"
+    ? { credential, ok: true }
+    : { error: `${name} provider is not connected`, ok: false };
+};
+
+const newProviderSessionId = (provider: AgentProvider) => {
+  switch (provider) {
+    case "CLAUDE":
+      return randomUUID();
+    case "OPENCODE":
+      return `ses_${randomUUID().replaceAll("-", "")}`;
+    case "CODEX":
+      // Codex chooses its own id and prints it when a session ends.
+      return null;
+  }
+};
+
+const startOnRunner = async (
+  { runnerClient }: AgentSessionRouteOptions,
+  input: {
+    agentSessionId: string;
+    containerId: string;
+    credential: AgentCredential | null;
+    provider: AgentProvider;
+    providerSessionId: string | null;
+    userId: string;
+    workspaceId: string;
+  }
+): Promise<RpcResult<RunnerAgentSessionStartResponse>> => {
+  const { agentSessionId, containerId, provider, providerSessionId, workspaceId } = input;
+
+  if (provider === "CODEX" && runnerClient.startCodexSession) {
+    return runnerClient.startCodexSession({
+      agentSessionId,
+      containerId,
+      ...(providerSessionId ? { resumeProviderSessionId: providerSessionId } : {}),
+      userId: input.userId,
+      workspaceId
+    });
+  }
+
+  if (provider !== "CODEX" && providerSessionId && runnerClient.startAgentSession) {
+    return runnerClient.startAgentSession({
+      agentSessionId,
+      containerId,
+      credential: input.credential,
+      provider,
+      providerSessionId,
+      workspaceId
+    });
+  }
+
+  return {
+    error: {
+      code: "RUNNER_UNAVAILABLE",
+      message: `Runner ${agentNames[provider]} session RPC is not configured`
+    }
+  };
 };
 
 const reconcileWorkspaceStatus = async (
@@ -139,6 +234,9 @@ const reconcileWorkspaceStatus = async (
 
   return options.workspaceStore.updateStatus(workspace.id, inspected.status);
 };
+
+const alreadyRunningMessage = (session: AgentSessionRecord) =>
+  `${session.provider === "OPENCODE" ? "An" : "A"} ${agentNames[session.provider]} session is already running`;
 
 const reconcileActiveSession = async (
   options: AgentSessionRouteOptions,
@@ -272,6 +370,8 @@ export const registerAgentSessionRoutes = async (
         return undefined;
       }
 
+      const { provider } = parsed.value;
+      const agentName = agentNames[provider];
       const workspace = await options.workspaceStore.findForUser(
         userId,
         request.params.id
@@ -295,51 +395,44 @@ export const registerAgentSessionRoutes = async (
 
       if (reconciledWorkspace.status !== "RUNNING") {
         reply.code(409).send({
-          error: "Workspace must be running before starting Codex"
+          error: `Workspace must be running before starting ${agentName}`
         });
         return undefined;
       }
 
-      if (!(await hasConnectedCodexProvider(options.providerStore, userId))) {
+      const access = await agentAccessFor(options, userId, provider);
+
+      if (!access.ok) {
         reply.code(409).send({
-          error: "Codex provider is not connected"
+          error: access.error
         });
         return undefined;
       }
 
       const activeSession = await reconcileActiveSession(
         options,
-        await options.agentSessionStore.findActiveForWorkspace(
-          workspace.id,
-          parsed.value.provider
-        )
+        await options.agentSessionStore.findActiveForWorkspace(workspace.id)
       );
 
       if (activeSession) {
         reply.code(409).send({
-          error: "A Codex session is already running"
-        });
-        return undefined;
-      }
-
-      if (!options.runnerClient.startCodexSession) {
-        reply.code(502).send({
-          error: {
-            code: "RUNNER_UNAVAILABLE",
-            message: "Runner Codex session RPC is not configured"
-          }
+          error: alreadyRunningMessage(activeSession)
         });
         return undefined;
       }
 
       const session = await options.agentSessionStore.create({
-        provider: parsed.value.provider,
+        provider,
         workspaceId: reconciledWorkspace.id
       });
 
-      const runnerResponse = await options.runnerClient.startCodexSession({
+      const providerSessionId = newProviderSessionId(provider);
+      const runnerResponse = await startOnRunner(options, {
         agentSessionId: session.id,
         containerId: workspace.containerId,
+        credential: access.credential,
+        provider,
+        providerSessionId,
         userId,
         workspaceId: reconciledWorkspace.id
       });
@@ -359,13 +452,14 @@ export const registerAgentSessionRoutes = async (
         "RUNNING",
         {
           processId: runnerResponse.processId,
+          ...(providerSessionId ? { providerSessionId } : {}),
           startedAt: new Date()
         }
       );
 
       await options.workspaceStore.recordSystemEvent(
         reconciledWorkspace.id,
-        "Codex session started"
+        `${agentName} session started`
       );
 
       return reply.code(201).send({
@@ -417,16 +511,18 @@ export const registerAgentSessionRoutes = async (
         return undefined;
       }
 
+      const agentName = agentNames[session.provider];
+
       if (session.status === "RUNNING" || session.status === "STARTING") {
         reply.code(409).send({
-          error: "Codex session is already running"
+          error: `${agentName} session is already running`
         });
         return undefined;
       }
 
       if (!session.providerSessionId) {
         reply.code(409).send({
-          error: "Codex resume id is not available for this session"
+          error: `${agentName} resume id is not available for this session`
         });
         return undefined;
       }
@@ -435,47 +531,38 @@ export const registerAgentSessionRoutes = async (
 
       if (reconciledWorkspace.status !== "RUNNING") {
         reply.code(409).send({
-          error: "Workspace must be running before starting Codex"
+          error: `Workspace must be running before starting ${agentName}`
         });
         return undefined;
       }
 
-      if (!(await hasConnectedCodexProvider(options.providerStore, userId))) {
+      const access = await agentAccessFor(options, userId, session.provider);
+
+      if (!access.ok) {
         reply.code(409).send({
-          error: "Codex provider is not connected"
+          error: access.error
         });
         return undefined;
       }
 
       const activeSession = await reconcileActiveSession(
         options,
-        await options.agentSessionStore.findActiveForWorkspace(
-          workspace.id,
-          session.provider
-        )
+        await options.agentSessionStore.findActiveForWorkspace(workspace.id)
       );
 
       if (activeSession) {
         reply.code(409).send({
-          error: "A Codex session is already running"
+          error: alreadyRunningMessage(activeSession)
         });
         return undefined;
       }
 
-      if (!options.runnerClient.startCodexSession) {
-        reply.code(502).send({
-          error: {
-            code: "RUNNER_UNAVAILABLE",
-            message: "Runner Codex session RPC is not configured"
-          }
-        });
-        return undefined;
-      }
-
-      const runnerResponse = await options.runnerClient.startCodexSession({
+      const runnerResponse = await startOnRunner(options, {
         agentSessionId: session.id,
         containerId: workspace.containerId,
-        resumeProviderSessionId: session.providerSessionId,
+        credential: access.credential,
+        provider: session.provider,
+        providerSessionId: session.providerSessionId,
         userId,
         workspaceId: reconciledWorkspace.id
       });
@@ -502,7 +589,7 @@ export const registerAgentSessionRoutes = async (
 
       await options.workspaceStore.recordSystemEvent(
         reconciledWorkspace.id,
-        "Codex session resumed"
+        `${agentName} session resumed`
       );
 
       return {
@@ -630,7 +717,7 @@ export const registerAgentSessionRoutes = async (
 
       await options.workspaceStore.recordSystemEvent(
         workspace.id,
-        "Codex session stopped"
+        `${agentNames[session.provider]} session stopped`
       );
 
       return {
@@ -731,7 +818,9 @@ export const registerAgentSessionRoutes = async (
           workspaceId: workspace.id
         });
 
-        const providerSessionId = extractCodexProviderSessionId(data);
+        // Other agents run with an id that Sandpilot chose, whatever their output says.
+        const providerSessionId =
+          session.provider === "CODEX" ? extractCodexProviderSessionId(data) : null;
 
         if (
           providerSessionId &&
@@ -749,7 +838,7 @@ export const registerAgentSessionRoutes = async (
         if (
           message.type === "disconnected" ||
           (message.type === "error" &&
-            message.message === "Codex session is not running")
+            message.message === agentSessionNotRunningMessage)
         ) {
           markSessionStopped();
           return;

@@ -276,6 +276,9 @@ api.example.com {
 
 With Nginx, allow request bodies of at least 8 MB, or saving large files fails.
 
+Previews work under a path of the API at first. For live reload, give them a wildcard
+domain as described in [Preview domains](preview.md#preview-domains).
+
 Never proxy the runner port. Session cookies are marked `Secure` when
 `NEXT_PUBLIC_API_URL` uses `https`. Behind a proxy, the login limiter sees one
 client address for everyone, so it counts attempts per email address only. Add rate

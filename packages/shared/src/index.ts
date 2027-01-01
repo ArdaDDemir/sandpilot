@@ -62,6 +62,28 @@ export type GitHubProviderConnectRequest = {
   token: string;
 };
 
+/** Model providers whose API keys Sandpilot can hand to an agent. */
+export const agentModelProviders = [
+  { id: "anthropic", name: "Anthropic" },
+  { id: "openai", name: "OpenAI" },
+  { id: "google", name: "Google Gemini" },
+  { id: "openrouter", name: "OpenRouter" },
+  { id: "opencode", name: "OpenCode Zen" }
+] as const;
+
+export type AgentModelProvider = (typeof agentModelProviders)[number]["id"];
+
+export type AgentCredential = {
+  apiKey: string;
+  modelProvider: AgentModelProvider;
+};
+
+/** `modelProvider` is used for OpenCode only. Claude Code always uses Anthropic. */
+export type AgentProviderConnectRequest = {
+  modelProvider?: AgentModelProvider;
+  token: string;
+};
+
 export type ProviderDisconnectResponse = {
   provider: ProviderCard;
 };
@@ -79,6 +101,7 @@ export type RpcErrorCode =
   | "DOCKER_OPERATION_FAILED"
   | "WORKSPACE_DELETE_FAILED"
   | "GIT_CLONE_FAILED"
+  | "AGENT_CLI_NOT_FOUND"
   | "AGENT_SESSION_ALREADY_RUNNING"
   | "AGENT_SESSION_START_FAILED"
   | "WORKSPACE_NOT_RUNNING"
@@ -472,6 +495,17 @@ export type TerminalServerMessage =
 
 export type AgentProvider = "CODEX" | "CLAUDE" | "OPENCODE";
 
+/** Agents that need nothing but a terminal and, optionally, an API key. */
+export type TerminalAgentProvider = Exclude<AgentProvider, "CODEX">;
+
+export const agentNames: Record<AgentProvider, string> = {
+  CLAUDE: "Claude Code",
+  CODEX: "Codex",
+  OPENCODE: "OpenCode"
+};
+
+export const agentSessionNotRunningMessage = "Agent session is not running";
+
 export type AgentSessionStatus =
   | "STARTING"
   | "RUNNING"
@@ -512,7 +546,17 @@ export type AgentSessionEventsResponse = {
 };
 
 export type AgentSessionCreateRequest = {
-  provider: "CODEX";
+  provider: AgentProvider;
+};
+
+export type RunnerAgentSessionStartRequest = {
+  agentSessionId: string;
+  containerId: string;
+  credential: AgentCredential | null;
+  provider: TerminalAgentProvider;
+  /** Chosen by the API. An existing conversation with this id is continued. */
+  providerSessionId: string;
+  workspaceId: string;
 };
 
 export type RunnerCodexSessionStartRequest = {
@@ -523,7 +567,7 @@ export type RunnerCodexSessionStartRequest = {
   workspaceId: string;
 };
 
-export type RunnerCodexSessionStartResponse = {
+export type RunnerAgentSessionStartResponse = {
   status: "RUNNING";
   processId: string;
 };
@@ -781,7 +825,10 @@ export type PreviewPortCard = {
   internalPort: number;
   hostname: string | null;
   status: PreviewPortStatus;
+  /** The address of the app. */
   previewUrl: string;
+  /** Where the dashboard sends the browser, which signs it in to the preview first. */
+  openUrl: string;
   createdAt: string;
   updatedAt: string;
 };
@@ -851,13 +898,14 @@ export const providerCatalog = [
     provider: "CLAUDE",
     name: "Claude Code",
     description: "Run Claude Code sessions in your workspaces.",
-    helperText: "Planned. You can install and run it yourself in a workspace terminal."
+    helperText:
+      "Connect an Anthropic API key, or start a session and sign in to your Claude account there."
   },
   {
     provider: "OPENCODE",
     name: "OpenCode",
-    description: "Run OpenCode sessions in your workspaces.",
-    helperText: "Planned. You can install and run it yourself in a workspace terminal."
+    description: "Run OpenCode sessions with the model provider you choose.",
+    helperText: "Uses an API key, stored encrypted on this server."
   },
   {
     provider: "GITHUB",

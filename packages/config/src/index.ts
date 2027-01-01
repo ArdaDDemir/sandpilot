@@ -61,9 +61,24 @@ export const validateAuthSecret = (
   }
 };
 
+/**
+ * Browsers resolve every name under localhost to this machine, so previews get their
+ * own hostnames without any setup. "off" keeps them under an API path instead.
+ */
+export const resolvePreviewBaseDomain = (value: string, publicApiUrl: string) => {
+  const domain = value.trim();
+
+  if (domain.toLowerCase() === "off") {
+    return null;
+  }
+
+  return domain || (/^http:\/\/localhost(?::\d+)?\/*$/i.test(publicApiUrl) ? publicApiUrl : null);
+};
+
 export const getRuntimeConfig = (): RuntimeConfig => {
   const authSecret = readEnv("AUTH_SECRET", defaultAuthSecret);
   validateAuthSecret(authSecret);
+  const publicApiUrl = readEnv("NEXT_PUBLIC_API_URL", "http://localhost:4000");
 
   return {
     authSecret,
@@ -73,7 +88,10 @@ export const getRuntimeConfig = (): RuntimeConfig => {
       "DATABASE_URL",
       "postgresql://sandpilot:sandpilot@127.0.0.1:15432/sandpilot?schema=public"
     ),
-    previewBaseDomain: readEnv("PREVIEW_BASE_DOMAIN", "").trim() || null,
+    previewBaseDomain: resolvePreviewBaseDomain(
+      readEnv("PREVIEW_BASE_DOMAIN", ""),
+      publicApiUrl
+    ),
     sandpilotSecretsDir: readEnv("SANDPILOT_SECRETS_DIR", ".sandpilot/secrets"),
     workspaceImage: readEnv("SANDPILOT_WORKSPACE_IMAGE", "sandpilot-workspace:local"),
     apiHost: readEnv("API_HOST", "127.0.0.1"),
@@ -82,6 +100,6 @@ export const getRuntimeConfig = (): RuntimeConfig => {
     runnerPort: readPort("RUNNER_PORT", 4001),
     runnerUrl: readEnv("RUNNER_URL", "http://localhost:4001"),
     runnerToken: readEnv("RUNNER_TOKEN", "").trim() || deriveRunnerToken(authSecret),
-    publicApiUrl: readEnv("NEXT_PUBLIC_API_URL", "http://localhost:4000")
+    publicApiUrl
   };
 };

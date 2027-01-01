@@ -15,16 +15,16 @@ management, logout, and dashboard access control.
 
 Provider connection records, Codex auth through the runner, GitHub personal
 access token verification, and safe handling of provider credential metadata.
-Claude Code and OpenCode remain placeholder provider cards.
+API keys for Claude Code and OpenCode.
 
 ### Phase 3: Workspace Runner
 
 Docker-backed workspace creation, repository clone support, lifecycle tracking,
 start, stop, inspect, delete, and local diagnostics.
 
-### Phase 4: Codex Session
+### Phase 4: Agent Sessions
 
-Codex sessions inside running workspaces, stream replay, resume, stop,
+Codex, Claude Code and OpenCode sessions inside running workspaces, stream replay, resume, stop,
 diagnostics, and sanitized output.
 
 ### Phase 5: Git Diff
@@ -33,8 +33,8 @@ Workspace Git status, selected diffs, stage, unstage, commit, and push flows.
 
 ### Phase 6: Preview Ports
 
-Manual internal port exposure, authenticated local preview proxying, and
-production-domain URL generation hooks.
+Manual internal port exposure, and an authenticated proxy with a hostname for each
+preview, WebSockets and live reload.
 
 ### Phase 7: Audit Trail
 
@@ -57,8 +57,8 @@ Make the local/self-hosted alpha easier to trust and operate:
 
 ## Next
 
-- Claude Code sessions, using the same session model as Codex.
-- Preview domains served by the API, with WebSocket support.
+- Ending preview access when the user logs out.
+- Detecting listening ports, so that previews need no port number.
 
 ## Later Phases
 

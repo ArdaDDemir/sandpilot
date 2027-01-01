@@ -1,6 +1,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { deriveRunnerToken, getRuntimeConfig, validateAuthSecret } from "./index.js";
+import {
+  deriveRunnerToken,
+  getRuntimeConfig,
+  resolvePreviewBaseDomain,
+  validateAuthSecret
+} from "./index.js";
 
 const withEnv = (env: Record<string, string | undefined>, fn: () => void) => {
   const previous: Record<string, string | undefined> = {};
@@ -107,5 +112,19 @@ test("runtime config allows explicit API and runner bind hosts", () => {
       assert.equal(config.apiHost, "0.0.0.0");
       assert.equal(config.runnerHost, "10.0.0.5");
     }
+  );
+});
+
+test("previews get hostnames by default only where browsers resolve them", () => {
+  assert.equal(
+    resolvePreviewBaseDomain("", "http://localhost:4000"),
+    "http://localhost:4000"
+  );
+  assert.equal(resolvePreviewBaseDomain("", "http://127.0.0.1:4000"), null);
+  assert.equal(resolvePreviewBaseDomain("", "https://api.example.com"), null);
+  assert.equal(resolvePreviewBaseDomain("off", "http://localhost:4000"), null);
+  assert.equal(
+    resolvePreviewBaseDomain(" previews.example.com ", "https://api.example.com"),
+    "previews.example.com"
   );
 });

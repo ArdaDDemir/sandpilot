@@ -5,31 +5,100 @@ Sandpilot preview ports let a user expose a development server that is already r
 Exposing a port is manual. Start a server in the workspace:
 
 ```bash
-pnpm dev --host 0.0.0.0
+pnpm dev
 ```
 
 Then open the workspace Preview tab and expose the internal port, for example `3000`.
 
 ## How It Works
 
-Previews are served by the API under a path:
+Each preview has its own hostname, which the API serves:
 
 ```text
-http://localhost:4000/previews/<previewPortId>/
+http://<previewPortId>.localhost:4000/
 ```
 
-The API verifies the browser session and preview ownership, then asks the runner to fetch the path from inside the workspace container with Docker exec and `curl`. The container does not publish any port.
+The API checks the browser session and who owns the preview, then connects to the port
+from inside the workspace container with Docker exec. The container does not publish any
+port. All HTTP methods, streaming responses and WebSockets work, so dev servers such as
+Vite and Next.js can reload the page when a file changes.
 
-Limits of this approach:
+Dev servers often refuse unknown hosts, so the app sees `localhost:<port>` in the `Host`
+and `Origin` headers.
 
-- Apps must use relative asset URLs, or be configured with the preview path as their base path. Requests for `/assets/app.js` go to the API root and fail.
-- WebSockets are not proxied, so hot reload does not work in the preview.
-- A response can be at most 32 MB.
-- When the API address is plain HTTP and not a loopback address, previews run in a browser sandbox. Apps that need cookies or local storage fail there. Use HTTPS.
+Browsers keep the Sandpilot session away from preview hostnames. The dashboard therefore
+opens `/preview-sessions/<previewPortId>` on the API, which redirects to the preview with
+a token that is valid for 60 seconds. The preview exchanges it for its own cookie. That
+cookie works for 12 hours and for this preview only. Logging out of Sandpilot does not end
+it, but removing the preview does.
+
+If you open a preview address directly and are not signed in, the page links to the
+sign-in.
+
+Chrome, Edge and Firefox resolve every name under `localhost` to your machine. If your
+browser does not, set `PREVIEW_BASE_DOMAIN=off`.
 
 ## Preview Domains
 
-`PREVIEW_BASE_DOMAIN` is experimental. It changes the URLs that Sandpilot prints to `https://<previewPortId>.<domain>`, but the API does not serve those hostnames, and the browser does not send the session cookie to them. Leave it empty unless you run your own authenticating proxy that maps each hostname to `/previews/<previewPortId>/`.
+`PREVIEW_BASE_DOMAIN` decides where previews are served:
+
+| Value | Previews |
+| --- | --- |
+| empty | `<id>.localhost:<port>` if `NEXT_PUBLIC_API_URL` is `http://localhost:<port>`, otherwise the API path below |
+| `previews.example` | `https://<id>.previews.example/` |
+| `http://previews.example:4000` | The same over plain HTTP. Browsers then block the cookie in the dashboard frame, so use **Open** |
+| `off` | The API path below |
+
+To use a domain:
+
+1. Use a domain that is not below `COOKIE_DOMAIN`, ideally a separate one. Workspace code
+   can set cookies for the parent domain of its preview, and would share it with Sandpilot.
+2. Point a wildcard DNS record, `*.previews.example`, at the server.
+3. Get a wildcard TLS certificate. Let's Encrypt needs a DNS challenge for that.
+   Cloudflare's free certificate covers one level, so `*.example.com` but not
+   `*.previews.example.com`.
+4. Proxy the hostnames to the API port and keep the `Host` header.
+5. Set `PREVIEW_BASE_DOMAIN=previews.example` and restart Sandpilot.
+
+With Nginx:
+
+```nginx
+map $http_upgrade $connection_upgrade {
+  default upgrade;
+  ''      "";
+}
+
+server {
+  listen 443 ssl;
+  server_name *.previews.example;
+  ssl_certificate     /etc/letsencrypt/live/previews.example/fullchain.pem;
+  ssl_certificate_key /etc/letsencrypt/live/previews.example/privkey.pem;
+
+  location / {
+    proxy_pass http://127.0.0.1:4000;
+    proxy_http_version 1.1;
+    proxy_set_header Host $host;
+    proxy_set_header Upgrade $http_upgrade;
+    proxy_set_header Connection $connection_upgrade;
+    proxy_buffering off;
+    proxy_read_timeout 1h;
+  }
+}
+```
+
+To go back, set `PREVIEW_BASE_DOMAIN` to its old value and restart. No data changes.
+
+## Previews Under An API Path
+
+Without preview hostnames, previews are served at `/previews/<previewPortId>/` on the API.
+This mode is limited:
+
+- Apps must use relative asset URLs, or be configured with the preview path as their base
+  path. Requests for `/assets/app.js` go to the API root and fail.
+- Only `GET` requests work. WebSockets, and so live reload, do not.
+- A response can be at most 32 MB.
+- When the API address is plain HTTP and not a loopback address, previews run in a browser
+  sandbox. Apps that need cookies or local storage fail there. Use HTTPS.
 
 ## Security Notes
 
@@ -38,7 +107,10 @@ Limits of this approach:
 - Ports must be integers between `1` and `65535`.
 - Preview IDs are generated by the database and are difficult to guess.
 - The runner verifies that the workspace container is running and checks whether the internal port is listening.
-- A preview shares the origin of the API. The API refuses requests that preview pages make to any other API route, and drops response headers that affect the whole origin. This relies on the `Sec-Fetch-Site` header, which browsers send only to HTTPS and loopback addresses, so other addresses get the sandbox described above.
+- With preview hostnames, every preview is its own origin. Other sites and other previews
+  cannot send state-changing requests or open WebSockets to it. The workspace never
+  receives Sandpilot's cookies, and cannot set cookies with their names.
+- Under an API path, a preview shares the origin of the API. The API refuses requests that preview pages make to any other API route, and drops response headers that affect the whole origin. This relies on the `Sec-Fetch-Site` header, which browsers send only to HTTPS and loopback addresses, so other addresses get the sandbox described above.
 - The workspace container never receives the host Docker socket.
 
 ## Smoke Test

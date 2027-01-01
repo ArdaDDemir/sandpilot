@@ -138,7 +138,7 @@ For alpha deployments beyond a local laptop:
 - Set `CORS_ORIGIN` to the exact web origin.
 - Set `COOKIE_DOMAIN` when the dashboard and the API use different hostnames.
 - Use a long random `AUTH_SECRET`. Changing it later logs everyone out and makes
-  stored GitHub tokens unreadable, so reconnect GitHub afterwards.
+  stored GitHub tokens and API keys unreadable, so reconnect those providers afterwards.
 - Set `SANDPILOT_WORKSPACE_MEMORY_MB` and `SANDPILOT_WORKSPACE_CPUS` to stop one
   workspace from using the whole host. They apply to workspaces created later.
 - Set `SANDPILOT_SEED_EMAIL` and `SANDPILOT_SEED_PASSWORD` before seeding.
@@ -155,8 +155,8 @@ Public internet
               -> Docker daemon
 ```
 
-Previews are authenticated through the API. Leave `PREVIEW_BASE_DOMAIN` empty; see
-[Preview ports](preview.md).
+Previews are authenticated through the API. Live reload needs a wildcard domain; see
+[Preview domains](preview.md#preview-domains).
 
 ## Routine Checks
 

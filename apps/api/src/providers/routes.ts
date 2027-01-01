@@ -2,6 +2,7 @@ import type { SessionCookieOptions } from "../auth/session.js";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import {
   providerCatalog,
+  type AgentProviderConnectRequest,
   type AiProvider,
   type CodexAuthEvent,
   type GitHubProviderConnectRequest,
@@ -14,6 +15,12 @@ import { recordAuditEvent } from "../audit-events/record.js";
 import type { AuditEventStore } from "../audit-events/types.js";
 import { createAuthMiddleware } from "../auth/routes.js";
 import type { AuthUserStore } from "../auth/types.js";
+import {
+  encryptAgentCredential,
+  modelProviderName,
+  parseModelProvider,
+  verifyAgentKey
+} from "./agent-keys.js";
 import { encryptProviderCredential } from "./credentials.js";
 import { verifyGitHubToken } from "./github.js";
 import type { ProviderAccountRecord, ProviderAccountStore } from "./types.js";
@@ -92,11 +99,6 @@ const runnerUnreachableError = {
 const codexCliNotFoundError = {
   code: "CODEX_CLI_NOT_FOUND" as const,
   message: "Codex CLI is not installed or not available to the runner."
-};
-
-const providerNotImplementedError = {
-  code: "PROVIDER_NOT_IMPLEMENTED",
-  message: "This provider connection flow is not implemented yet."
 };
 
 const codexStatusToProviderStatus = (
@@ -251,10 +253,68 @@ export const registerProviderRoutes = async (
       }
 
       if (provider === "CLAUDE" || provider === "OPENCODE") {
-        reply.code(501).send({
-          error: providerNotImplementedError
+        if (!options.providerStore.connectWithCredential) {
+          reply.code(500).send({
+            error: "Provider credential store is not configured"
+          });
+          return undefined;
+        }
+
+        const body = (request.body ?? {}) as Partial<AgentProviderConnectRequest>;
+        const modelProvider = parseModelProvider(provider, body.modelProvider);
+
+        if (!modelProvider) {
+          reply.code(400).send({
+            error: {
+              code: "MODEL_PROVIDER_INVALID",
+              message: "Choose a supported model provider."
+            }
+          });
+          return undefined;
+        }
+
+        const credential = {
+          apiKey: typeof body.token === "string" ? body.token.trim() : "",
+          modelProvider
+        };
+        const verification = await verifyAgentKey(credential);
+
+        if (!verification.ok) {
+          reply.code(400).send({
+            error: {
+              code: verification.code,
+              message: verification.message
+            }
+          });
+          return undefined;
+        }
+
+        const account = await options.providerStore.connectWithCredential(
+          userId,
+          provider,
+          authModeForProvider(provider),
+          {
+            displayName: modelProviderName(modelProvider),
+            encryptedBlob: encryptAgentCredential(credential, options.authSecret),
+            storageMode: "DB_ENCRYPTED"
+          }
+        );
+        await recordAuditEvent(options.auditEventStore, request.log, {
+          action: "provider.connected",
+          metadata: {
+            authMode: authModeForProvider(provider),
+            modelProvider,
+            provider
+          },
+          subjectId: provider,
+          subjectType: "provider",
+          userId,
+          workspaceId: null
         });
-        return undefined;
+
+        return {
+          provider: toProviderSummary(provider, account)
+        };
       }
 
       if (provider === "GITHUB") {

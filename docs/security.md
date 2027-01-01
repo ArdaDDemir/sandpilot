@@ -59,7 +59,9 @@ When a workspace is created, the user's Codex secret directory may be mounted re
 
 When a Codex session starts, the runner copies those mounted auth files into a writable per-session `CODEX_HOME` under `/home/agent/.sandpilot/codex-home/<agentSessionId>` so the CLI can maintain its runtime state. Token contents are not logged or returned by the API.
 
-Any code in a workspace can read the Codex login mounted there, and can read a GitHub token while Git uses it. Use a fine-grained GitHub token, and do not run untrusted code next to your credentials.
+API keys for Claude Code and OpenCode, and GitHub tokens, are encrypted in the database with a key derived from `AUTH_SECRET`.
+
+Any code in a workspace can read the Codex login mounted there, the API key of a running agent session, and a GitHub token while Git uses it. Use a fine-grained GitHub token, and do not run untrusted code next to your credentials.
 
 Protect `SANDPILOT_SECRETS_DIR` with restrictive host permissions and regular backups appropriate for secrets.
 See [Alpha operations](operations.md) for backup and restore commands.
@@ -68,7 +70,7 @@ See [Alpha operations](operations.md) for backup and restore commands.
 
 Preview URLs may expose dev servers running inside workspaces. Those servers may include debug routes, environment-derived data, local cookies, or application state.
 
-Local preview URLs are proxied through the authenticated API. See [Preview ports](preview.md) for the limits of preview domains.
+Previews need a Sandpilot login. Each one has its own hostname, so the browser separates it from the dashboard, the API and other previews. Serve them from a domain that is not below `COOKIE_DOMAIN`. Without preview hostnames they share the origin of the API, with weaker separation. See [Preview ports](preview.md).
 
 ## File, Terminal, And Git Access
 
@@ -92,7 +94,7 @@ Current alpha limitations include:
 - No production-grade sandboxing.
 - No organization-wide audit feed, retention policy, export tooling, or
   byte-level terminal audit log.
-- Limited preview auth options.
+- Logging out does not end access to previews that are already open; see [Preview ports](preview.md).
 - No Kubernetes isolation.
 - No hardened multi-tenant scheduler.
 

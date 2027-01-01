@@ -508,27 +508,81 @@ test("codex connect marks provider connected when runner imports existing local 
   await server.close();
 });
 
-test("placeholder providers do not create fake connecting accounts", async () => {
+const connectAgent = async (provider: string, body: unknown, status = 200) => {
   const memory = createMemoryStores();
+  const requests: Array<{ headers: Headers; url: string }> = [];
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (async (url: string, init?: RequestInit) => {
+    requests.push({ headers: new Headers(init?.headers), url });
+    return new Response("{}", { status });
+  }) as typeof fetch;
   const server = await createApiServer({
+    auditEventStore: memory.auditEventStore,
     config,
     providerStore: memory.providerStore,
     userStore: memory.userStore
   });
 
-  const response = await server.inject({
-    method: "POST",
-    url: "/providers/claude/connect/start",
-    headers: {
-      cookie: await authCookieFor("user_1")
-    }
+  try {
+    const response = await server.inject({
+      body: body as object,
+      headers: { cookie: await authCookieFor("user_1") },
+      method: "POST",
+      url: `/providers/${provider}/connect/start`
+    });
+
+    return { memory, requests, response };
+  } finally {
+    globalThis.fetch = originalFetch;
+    await server.close();
+  }
+};
+
+test("agent keys are verified, stored, and never returned or logged", async () => {
+  const claude = await connectAgent("claude", { token: " test-key-0123456789 " });
+
+  assert.equal(claude.response.statusCode, 200);
+  assert.equal(claude.response.json().provider.status, "CONNECTED");
+  assert.equal(claude.requests[0]?.url, "https://api.anthropic.com/v1/models");
+  assert.equal(claude.requests[0]?.headers.get("x-api-key"), "test-key-0123456789");
+  assert.equal(claude.response.body.includes("test-key"), false);
+  assert.equal(JSON.stringify(claude.memory.auditEvents).includes("test-key"), false);
+
+  const opencode = await connectAgent("opencode", {
+    modelProvider: "openrouter",
+    token: "test-key-0123456789"
   });
 
-  assert.equal(response.statusCode, 501);
-  assert.equal(response.json().error.code, "PROVIDER_NOT_IMPLEMENTED");
-  assert.equal(memory.providerAccounts.length, 0);
+  assert.equal(opencode.response.json().provider.displayName, "OpenRouter");
+  assert.equal(opencode.requests[0]?.url, "https://openrouter.ai/api/v1/key");
+});
 
-  await server.close();
+test("agent keys that cannot be used are refused without storing anything", async () => {
+  const attempts = [
+    await connectAgent("claude", { token: "test-key-0123456789" }, 401),
+    await connectAgent("claude", { token: "test-key-0123456789" }, 500),
+    await connectAgent("claude", {}),
+    await connectAgent("claude", { token: "test-key-0123456789\nx: y" }),
+    await connectAgent("claude", { token: "sk-ant-oat01-subscription-token" }),
+    await connectAgent("opencode", { modelProvider: "other", token: "test-key-0123456789" })
+  ];
+
+  assert.deepEqual(
+    attempts.map(({ memory, requests, response }) => [
+      response.statusCode,
+      response.json().error.code,
+      requests.length,
+      memory.providerAccounts.length
+    ]),
+    [
+      [400, "API_KEY_INVALID", 1, 0],
+      [400, "MODEL_PROVIDER_UNREACHABLE", 1, 0],
+      [400, "API_KEY_INVALID", 0, 0],
+      [400, "API_KEY_INVALID", 0, 0],
+      [400, "API_KEY_INVALID", 0, 0],
+      [400, "MODEL_PROVIDER_INVALID", 0, 0]
+    ]
+  );
 });
 
 test("github connect verifies and stores a token-backed credential", async () => {

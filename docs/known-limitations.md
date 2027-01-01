@@ -22,9 +22,13 @@ The alpha runner talks to Docker on a single host. There is no Kubernetes schedu
 
 Workspace containers run as a non-root `agent` user and do not receive the host Docker socket. This is helpful, but it is not a complete security boundary. Do not run workloads from untrusted users.
 
-## Preview Auth Is Limited
+## Previews Depend On The Address
 
-Previews are proxied through the authenticated API under a path. `PREVIEW_BASE_DOMAIN` only changes the URLs that Sandpilot prints; the API does not serve those hostnames. Preview WebSockets, including hot reload, are not proxied, and apps that request assets from `/` may not load. A dev server inside a workspace may expose sensitive routes or debug data.
+Previews need a hostname each for live reload and absolute asset paths. That works on
+`localhost`, and elsewhere after setting `PREVIEW_BASE_DOMAIN` with wildcard DNS and a
+wildcard certificate. Otherwise previews run under an API path with [several
+limits](preview.md#previews-under-an-api-path). A dev server inside a workspace may expose
+sensitive routes or debug data.
 
 ## Codex Auth Requires External Login
 
@@ -51,9 +55,14 @@ Activity tab. The alpha does not yet provide organization-wide audit feeds,
 retention controls, export tooling, approval workflows, or byte-level terminal
 audit records.
 
-## Provider Coverage Is Incomplete
+## Claude Code And OpenCode Are Optional
 
-Only Codex and GitHub personal access tokens work. Claude Code and OpenCode provider cards are placeholders until dedicated credential flows are added.
+The default workspace image contains only Codex. Claude Code and OpenCode need the image
+from `pnpm workspace:image:build:agents`. Claude Code has its own [license
+terms](provider-auth.md#claude-code).
+
+Sandpilot connects API keys for them. To use a Claude subscription, sign in inside the
+session; that login stays in the one workspace.
 
 ## Agent Transcripts Can Have Gaps
 
@@ -70,6 +79,9 @@ as a dev server, it stays until that ends or the workspace stops.
 
 While Sandpilot clones or pushes, the token is passed to Git inside the container. Other processes of the same workspace user can read it during that time. Use a fine-grained token limited to the repositories you need.
 
-## Codex Credentials Are Readable In The Workspace
+## Agent Credentials Are Readable In The Workspace
 
-Codex needs its login inside the container, so any code in that workspace can read it. Do not run untrusted code in a workspace that has your Codex login mounted.
+Agents need their login or API key inside the container, so any code in that workspace can
+read it while a session runs. The Codex login is mounted for as long as the workspace
+exists. Do not run untrusted code next to credentials, and use API keys with a spending
+limit.

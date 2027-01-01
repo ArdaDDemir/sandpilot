@@ -557,10 +557,9 @@ const agentSessionStore: AgentSessionStore = {
 
     return toAgentSessionRecord(session);
   },
-  async findActiveForWorkspace(workspaceId, provider): Promise<AgentSessionRecord | null> {
+  async findActiveForWorkspace(workspaceId): Promise<AgentSessionRecord | null> {
     const session = await prisma.agentSession.findFirst({
       where: {
-        provider,
         status: {
           in: ["STARTING", "RUNNING"]
         },

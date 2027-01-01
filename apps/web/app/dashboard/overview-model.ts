@@ -68,10 +68,10 @@ export const buildSetupSteps = ({
     label: "Get every service working"
   },
   {
-    action: "Connect Codex",
-    detail: "Workspaces created afterwards can run Codex with your login.",
+    action: "Open providers",
+    detail: "Codex, Claude Code and OpenCode run in your workspaces with your own account.",
     done: providers.some(
-      (item) => item.provider === "CODEX" && item.status === "CONNECTED"
+      (item) => item.provider !== "GITHUB" && item.status === "CONNECTED"
     ),
     href: "/settings/providers",
     label: "Connect a coding agent"

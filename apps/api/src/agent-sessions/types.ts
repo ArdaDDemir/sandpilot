@@ -26,9 +26,9 @@ export type AgentSessionStore = {
     workspaceId: string;
     provider: AgentProvider;
   }): Promise<AgentSessionRecord>;
+  /** A workspace runs one agent at a time, whichever it is. */
   findActiveForWorkspace(
-    workspaceId: string,
-    provider: AgentProvider
+    workspaceId: string
   ): Promise<AgentSessionRecord | null>;
   findForWorkspace(
     workspaceId: string,
