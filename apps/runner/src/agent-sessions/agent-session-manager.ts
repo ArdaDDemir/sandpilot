@@ -17,6 +17,7 @@ import {
   type RunnerCodexWorkspaceDiagnosticsResponse
 } from "@sandpilot/shared";
 import { createSecretPathResolver } from "../secrets/secret-paths.js";
+import type { ModelAccess, OpenModelAccess } from "../workspace-network/workspace-network.js";
 import { createExecResizer } from "../terminal/exec-resizer.js";
 import { agentLaunchFor } from "./agent-commands.js";
 import { createAttentionDetector } from "./attention-detector.js";
@@ -136,6 +137,7 @@ export type DockerAgentSessionClient = {
 type AgentSessionManagerOptions = {
   attention?: { minimumWorkMs: number; quietMs: number };
   dockerClient: DockerAgentSessionClient;
+  openModelAccess?: OpenModelAccess;
   secretsRoot?: string;
 };
 
@@ -157,6 +159,8 @@ type LaunchInput = {
     >
   ) => Promise<AgentSessionProcess>;
   provider: AgentProvider;
+  /** Called once, when the session has ended or did not start. */
+  release?: () => void;
   workspaceId: string;
 };
 
@@ -172,6 +176,7 @@ export class AgentSessionManager {
   private readonly attention: AgentSessionManagerOptions["attention"];
   private readonly noticeListeners = new Set<(notice: AgentSessionNotice) => void>();
   private readonly dockerClient: DockerAgentSessionClient;
+  private readonly openModelAccess: AgentSessionManagerOptions["openModelAccess"];
   private readonly secretPaths: ReturnType<typeof createSecretPathResolver>;
   // Starts at the current time so that it keeps increasing after a restart.
   private lastSeq = Date.now() * 1000;
@@ -183,10 +188,12 @@ export class AgentSessionManager {
   constructor({
     attention,
     dockerClient,
+    openModelAccess,
     secretsRoot = ".sandpilot/secrets"
   }: AgentSessionManagerOptions) {
     this.attention = attention;
     this.dockerClient = dockerClient;
+    this.openModelAccess = openModelAccess;
     this.secretPaths = createSecretPathResolver({ secretsRoot });
   }
 
@@ -269,7 +276,7 @@ export class AgentSessionManager {
     });
   }
 
-  /** Starts or continues an agent that gets its API key from the environment. */
+  /** Starts or continues an agent. Its API key stays in the runner. */
   async start({
     agentSessionId,
     containerId,
@@ -279,7 +286,11 @@ export class AgentSessionManager {
     workspaceId
   }: RunnerAgentSessionStartRequest): Promise<RpcResult<RunnerAgentSessionStartResponse>> {
     return this.reserve(workspaceId, async () => {
-      const agentLaunch = agentLaunchFor(provider, providerSessionId, credential);
+      const agentLaunch = agentLaunchFor(
+        provider,
+        providerSessionId,
+        credential?.modelProvider ?? null
+      );
 
       if (!agentLaunch) {
         return startFailed(provider);
@@ -309,6 +320,27 @@ export class AgentSessionManager {
         };
       }
 
+      let access: ModelAccess | null = null;
+
+      if (credential) {
+        try {
+          if (!this.openModelAccess) {
+            throw new Error("Access to models is not configured.");
+          }
+
+          access = await this.openModelAccess(containerId, credential);
+        } catch (error) {
+          const failure = startFailed(provider);
+
+          return {
+            error: {
+              ...failure.error,
+              message: `${failure.error.message} ${error instanceof Error ? error.message : ""}`.trim()
+            }
+          };
+        }
+      }
+
       return this.launch({
         agentSessionId,
         apiKey: credential?.apiKey,
@@ -317,9 +349,10 @@ export class AgentSessionManager {
             ...handlers,
             command: agentLaunch.command,
             containerId,
-            env: agentLaunch.env
+            env: agentLaunch.env(access?.baseUrl ?? null)
           }),
         provider,
+        release: access?.release,
         workspaceId
       });
     });
@@ -355,6 +388,7 @@ export class AgentSessionManager {
     apiKey,
     open,
     provider,
+    release,
     workspaceId
   }: LaunchInput): Promise<RpcResult<RunnerAgentSessionStartResponse>> {
     const subscribers = new Set<(message: AgentSessionServerMessage) => void>();
@@ -385,6 +419,7 @@ export class AgentSessionManager {
       process = await open({
         onClose: () => {
           attention.stop();
+          release?.();
           publish({
             type: "disconnected",
             message: `${agentNames[provider]} session closed`
@@ -414,6 +449,7 @@ export class AgentSessionManager {
         workingDir: "/workspace"
       });
     } catch {
+      release?.();
       return startFailed(provider);
     }
 

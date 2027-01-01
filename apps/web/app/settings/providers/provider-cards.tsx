@@ -32,7 +32,7 @@ const keyForms: Record<
     placeholder: "sk-ant-api..."
   },
   GITHUB: {
-    help: "Used to clone and push over HTTPS and to open pull requests. Create a fine-grained token limited to the repositories you need, with Contents and Pull requests set to read and write. Code in a workspace can observe the token while Git runs.",
+    help: "Used to clone and push over HTTPS and to open pull requests. Create a fine-grained token limited to the repositories you need, with Contents and Pull requests set to read and write. The token stays outside your workspaces.",
     label: "Personal access token",
     placeholder: "github_pat_..."
   },
@@ -385,7 +385,8 @@ export function ProviderCards({ initialProviders }: ProviderCardsProps) {
               <p className="modal-status">{keyForms[keyProvider].help}</p>
               {keyProvider === "GITHUB" ? null : (
                 <p className="modal-status">
-                  Code in a workspace can read the key while a session runs.
+                  The key stays outside your workspaces. Code in a workspace can use it while a
+                  session runs, but cannot read it.
                 </p>
               )}
               {error ? (

@@ -7,6 +7,8 @@ export type RuntimeConfig = {
   databaseUrl: string;
   previewBaseDomain?: string | null;
   sandpilotSecretsDir: string;
+  /** Host names that new workspaces can reach. Empty means no limit. */
+  workspaceAllowedHosts?: string;
   workspaceImage: string;
   apiHost?: string;
   apiPort: number;
@@ -93,6 +95,7 @@ export const getRuntimeConfig = (): RuntimeConfig => {
       publicApiUrl
     ),
     sandpilotSecretsDir: readEnv("SANDPILOT_SECRETS_DIR", ".sandpilot/secrets"),
+    workspaceAllowedHosts: readEnv("SANDPILOT_WORKSPACE_ALLOWED_HOSTS", ""),
     workspaceImage: readEnv("SANDPILOT_WORKSPACE_IMAGE", "sandpilot-workspace:local"),
     apiHost: readEnv("API_HOST", "127.0.0.1"),
     apiPort: readPort("API_PORT", 4000),

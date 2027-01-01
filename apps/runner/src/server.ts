@@ -72,6 +72,11 @@ import {
   createTerminalService,
   type TerminalService
 } from "./terminal/terminal-service.js";
+import { parseAllowedHosts } from "./workspace-network/network-policy.js";
+import {
+  createWorkspaceNetwork,
+  type WorkspaceNetwork
+} from "./workspace-network/workspace-network.js";
 import { createDockerWorkspaceClient } from "./workspaces/docker-client.js";
 import { createDockerWorkspaceFileClient } from "./workspace-files/docker-file-client.js";
 import { createDockerWorkspaceGitClient } from "./workspace-git/docker-git-client.js";
@@ -113,7 +118,10 @@ type CreateRunnerServerOptions = {
   codexCliAvailable?: () => Promise<boolean>;
   runnerVersion?: string;
   secretsRoot?: string;
+  /** See SANDPILOT_WORKSPACE_ALLOWED_HOSTS. Empty means no limit. */
+  workspaceAllowedHosts?: string;
   workspaceImage?: string;
+  workspaceNetwork?: WorkspaceNetwork;
   workspaceLifecycleService?: WorkspaceLifecycleService;
   terminalService?: TerminalService;
   workspaceFileService?: WorkspaceFileService;
@@ -159,16 +167,24 @@ export const createRunnerServer = async (options: CreateRunnerServerOptions = {}
       }
     });
   }
+  const workspaceNetwork =
+    options.workspaceNetwork ??
+    createWorkspaceNetwork({
+      allowedHosts: parseAllowedHosts(options.workspaceAllowedHosts ?? ""),
+      log: server.log,
+      secretsRoot: options.secretsRoot ?? ".sandpilot/secrets"
+    });
   const agentSessionManager =
     options.agentSessionManager ??
     new AgentSessionManager({
       dockerClient: createDockerAgentSessionClient(),
+      openModelAccess: workspaceNetwork.openModelAccess,
       secretsRoot: options.secretsRoot ?? ".sandpilot/secrets"
     });
   const workspaceLifecycleService =
     options.workspaceLifecycleService ??
     createWorkspaceLifecycleService({
-      dockerClient: createDockerWorkspaceClient(),
+      dockerClient: createDockerWorkspaceClient(workspaceNetwork),
       image: options.workspaceImage ?? "sandpilot-workspace:local",
       secretsRoot: options.secretsRoot ?? ".sandpilot/secrets"
     });
@@ -190,7 +206,7 @@ export const createRunnerServer = async (options: CreateRunnerServerOptions = {}
   const workspaceGitService =
     options.workspaceGitService ??
     createWorkspaceGitService({
-      dockerClient: createDockerWorkspaceGitClient()
+      dockerClient: createDockerWorkspaceGitClient(workspaceNetwork.withGitHubAccess)
     });
   const openContainerPort = options.openContainerPort ?? createContainerPortOpener();
   const workspacePreviewService =
@@ -203,8 +219,17 @@ export const createRunnerServer = async (options: CreateRunnerServerOptions = {}
     createRunnerDiagnosticsService({
       codexCliAvailable: () => codexAuthManager.isCodexCliAvailable(),
       secretsRoot: codexAuthManager.secretsRoot,
-      workspaceImage: options.workspaceImage ?? "sandpilot-workspace:local"
+      workspaceImage: options.workspaceImage ?? "sandpilot-workspace:local",
+      workspaceNetworkStatus: workspaceNetwork.status
     });
+
+  server.addHook("onListen", async () => {
+    try {
+      await workspaceNetwork.resume();
+    } catch (error) {
+      server.log.warn({ error }, "failed to connect the network of running workspaces");
+    }
+  });
 
   server.get("/health", async (): Promise<RunnerHealthResponse> => {
     server.log.info({ rpc: "health" }, "runner health requested");

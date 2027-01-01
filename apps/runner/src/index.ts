@@ -6,6 +6,7 @@ const config = getRuntimeConfig();
 const server = await createRunnerServer({
   authToken: config.runnerToken,
   secretsRoot: config.sandpilotSecretsDir,
+  workspaceAllowedHosts: config.workspaceAllowedHosts,
   workspaceImage: config.workspaceImage
 });
 

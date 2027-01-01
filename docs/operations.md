@@ -142,6 +142,8 @@ For alpha deployments beyond a local laptop:
   Browsers with notifications have to open the Agent tab once.
 - Set `SANDPILOT_WORKSPACE_MEMORY_MB` and `SANDPILOT_WORKSPACE_CPUS` to stop one
   workspace from using the whole host. They apply to workspaces created later.
+- Set `SANDPILOT_WORKSPACE_ALLOWED_HOSTS` to limit which hosts new workspaces reach. See
+  [Keys and workspace network](workspace-network.md#limit-the-network).
 - Set `SANDPILOT_SEED_EMAIL` and `SANDPILOT_SEED_PASSWORD` before seeding.
 - Restrict `SANDPILOT_SECRETS_DIR` permissions to the service user.
 - Monitor disk usage for Docker volumes, images, and database backups.

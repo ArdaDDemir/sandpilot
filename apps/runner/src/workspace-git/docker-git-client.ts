@@ -1,6 +1,6 @@
 import Docker from "dockerode";
 import { PassThrough } from "node:stream";
-import { githubAuthEnv } from "./github-auth-env.js";
+import type { WithGitHubAccess } from "../workspace-network/workspace-network.js";
 import type { DockerWorkspaceGitClient } from "./git-service.js";
 
 type CommandResult = {
@@ -35,6 +35,7 @@ export const buildGitSwitchArgs = (branch: string, create: boolean) => [
 export const buildGitCurrentBranchArgs = () => ["branch", "--show-current"];
 
 export const createDockerWorkspaceGitClient = (
+  withGitHubAccess: WithGitHubAccess,
   docker = new Docker()
 ): DockerWorkspaceGitClient => {
   const waitForExitCode = async (exec: Docker.Exec) => {
@@ -210,11 +211,17 @@ export const createDockerWorkspaceGitClient = (
       return [unstaged, staged].filter(Boolean).join("\n");
     },
     async push({ branch, containerId, gitAuthHeader, remote }) {
+      const url = await runGit(containerId, ["remote", "get-url", "--push", remote]);
+
       return requireSuccessResult(
-        await runGit(
-          containerId,
-          buildGitPushArgs(remote, branch),
-          githubAuthEnv(gitAuthHeader)
+        await withGitHubAccess(
+          {
+            authHeader: gitAuthHeader,
+            containerId,
+            remoteUrl: url.exitCode === 0 ? url.stdout.trim() : null,
+            write: true
+          },
+          (env) => runGit(containerId, buildGitPushArgs(remote, branch), env)
         ),
         "Git push failed"
       );

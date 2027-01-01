@@ -16,7 +16,6 @@ import {
   buildGitCurrentBranchArgs
 } from "./docker-git-client.js";
 import { parseGitHubRemote, validateGitBranchName } from "@sandpilot/shared";
-import { githubAuthEnv } from "./github-auth-env.js";
 
 const unusedBranchMethods = {
   async branches(): Promise<never> {
@@ -75,13 +74,11 @@ test("git status parser keeps unusual file names intact and skips rename sources
   );
 });
 
-test("git credentials are scoped to github.com and omitted when absent", () => {
-  assert.deepEqual(githubAuthEnv(null), []);
-  assert.deepEqual(githubAuthEnv("Authorization: Basic abc"), [
-    "GIT_CONFIG_COUNT=1",
-    "GIT_CONFIG_KEY_0=http.https://github.com/.extraheader",
-    "GIT_CONFIG_VALUE_0=Authorization: Basic abc"
-  ]);
+test("git output shows GitHub instead of the address of the gateway", () => {
+  assert.equal(
+    sanitizeGitOutput("To http://127.0.0.1:47800/grant/a-B_9/octocat/app.git"),
+    "To https://github.com/octocat/app.git"
+  );
 });
 
 test("workspace git service reads status and diff through docker client", async () => {

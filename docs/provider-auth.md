@@ -121,8 +121,8 @@ pull request, and is not sent to other hosts.
 
 Create a fine-grained token limited to the repositories you need, with `Contents`
 set to read and write. Set `Pull requests` to read and write as well to open pull requests
-from the Git tab. Code running in the workspace can read the token while a clone or push is
-in progress.
+from the Git tab. The token stays in the runner; see
+[Keys and workspace network](workspace-network.md).
 
 OAuth app/device flows and SSH key management are future work.
 
@@ -138,15 +138,15 @@ pnpm workspace:image:build:agents
 There are two ways to sign in:
 
 - Connect an Anthropic API key under **Providers**. Sandpilot checks the key with Anthropic
-  and passes it to Claude Code when a session starts.
+  and adds it to the requests of Claude Code.
 - Start a session without connecting anything, and sign in inside Claude Code. The login
   stays in that workspace, and Sandpilot does not read or copy it.
 
 Sandpilot refuses Claude subscription tokens (`sk-ant-oat...`). Anthropic does not allow
 other products to store them.
 
-The first session in a workspace asks for a theme, whether to use the API key, and whether
-you trust the files in `/workspace`. Sandpilot does not answer for you: a trusted
+The first session in a workspace asks for a theme and whether you trust the files in
+`/workspace`. Sandpilot does not answer for you: a trusted
 repository can run its own hooks and tools.
 
 Sandpilot does not set a permission mode. Claude Code can start in its own auto mode, where
@@ -164,10 +164,10 @@ OpenRouter or OpenCode Zen) and enter an API key for it. Sandpilot checks the ke
 provider first.
 
 Sessions use only the provider you chose. They also ignore an `opencode.json` and plugins
-in the repository, because those could send your key to another server.
+in the repository, because those could send your prompts to another server.
 
 ## API Keys In Workspaces
 
-While a session runs, its API key is in the environment of the agent process. Other code in
-the workspace can read it. Use a key with a spending limit, and do not run untrusted code
-next to it. Keys are removed from the stored session output.
+Agents never receive their API key. The runner adds it to their requests, so code in the
+workspace cannot read it, but can use it while a session runs. Use a key with a spending
+limit. See [Keys and workspace network](workspace-network.md).

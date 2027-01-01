@@ -1,6 +1,7 @@
 import { mkdir } from "node:fs/promises";
 import Docker from "dockerode";
 import type { DiagnosticCheck, RunnerDiagnosticsResponse } from "@sandpilot/shared";
+import type { WorkspaceNetworkStatus } from "../workspace-network/workspace-network.js";
 
 export type DiagnosticsDockerClient = {
   getSystemUsage?(): Promise<{
@@ -24,6 +25,7 @@ type CreateRunnerDiagnosticsServiceOptions = {
   dockerClient?: DiagnosticsDockerClient;
   secretsRoot: string;
   workspaceImage: string;
+  workspaceNetworkStatus?: () => WorkspaceNetworkStatus;
 };
 
 const ok = (id: string, label: string, message: string): DiagnosticCheck => ({
@@ -63,6 +65,27 @@ const gib = 1024 * 1024 * 1024;
 const dockerUsageWarningBytes = 50 * gib;
 const workspaceContainerWarningCount = 10;
 const workspaceVolumeWarningCount = 20;
+
+const networkCheck = ({ allowedHosts, blockedHosts }: WorkspaceNetworkStatus) => {
+  if (allowedHosts === null) {
+    return ok(
+      "workspace-network",
+      "Workspace network",
+      "New workspaces can reach every address. Set SANDPILOT_WORKSPACE_ALLOWED_HOSTS to limit them."
+    );
+  }
+
+  const blocked =
+    blockedHosts.length > 0
+      ? ` Blocked since the runner started: ${blockedHosts.join(", ")}.`
+      : "";
+
+  return ok(
+    "workspace-network",
+    "Workspace network",
+    `New workspaces can reach ${allowedHosts} allowed host names.${blocked}`
+  );
+};
 
 const formatBytes = (value: number) => `${(value / gib).toFixed(1)} GB`;
 
@@ -133,7 +156,8 @@ export const createRunnerDiagnosticsService = ({
   codexCliAvailable,
   dockerClient = createDockerDiagnosticsClient(),
   secretsRoot,
-  workspaceImage
+  workspaceImage,
+  workspaceNetworkStatus
 }: CreateRunnerDiagnosticsServiceOptions): RunnerDiagnosticsService => {
   return {
     async getDiagnostics() {
@@ -291,6 +315,10 @@ export const createRunnerDiagnosticsService = ({
             "Set SANDPILOT_SECRETS_DIR to a writable local directory."
           )
         );
+      }
+
+      if (workspaceNetworkStatus) {
+        checks.push(networkCheck(workspaceNetworkStatus()));
       }
 
       const codexAvailable = await codexCliAvailable();
