@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { promptInputFor } from "./[id]/agent-input";
 import {
+  diffRowsFrom,
   isCommentOn,
   parseDiff,
   reviewPromptFor,
@@ -55,6 +56,38 @@ test("diff lines get the numbers of their file", () => {
     ]
   );
   assert.equal(parseDiff(diff).length, diff.split("\n").length - 1);
+});
+
+test("each file gets one row with its name instead of the header of Git", () => {
+  const rows = diffRowsFrom(
+    parseDiff(
+      [
+        diff.trimEnd(),
+        "diff --git a/old.ts b/new name.ts",
+        "similarity index 100%",
+        "rename from old.ts",
+        "rename to new name.ts",
+        "diff --git a/logo.png b/logo.png",
+        "index 111..222 100644",
+        "Binary files a/logo.png and b/logo.png differ"
+      ].join("\n")
+    )
+  );
+
+  assert.deepEqual(
+    rows.flatMap((row) => (row.kind === "file" ? [[row.path, row.note]] : [])),
+    [
+      ["src/app.ts", null],
+      ["gone.txt", "Deleted"],
+      ["my file.txt", null],
+      ["new name.ts", "Renamed"],
+      ["logo.png", null]
+    ]
+  );
+  assert.deepEqual(
+    rows.flatMap((row) => (row.kind === "meta" ? [row.text] : [])),
+    ["\\ No newline at end of file", "Binary files a/logo.png and b/logo.png differ"]
+  );
 });
 
 test("quoted paths are readable", () => {

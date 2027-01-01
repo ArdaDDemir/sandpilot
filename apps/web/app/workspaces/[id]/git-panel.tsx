@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type {
   GitChangedFile,
   WorkspaceGitCommandResult,
@@ -43,6 +43,7 @@ export function GitPanel({
   const [diff, setDiff] = useState<WorkspaceGitDiffResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [files, setFiles] = useState<GitChangedFile[]>([]);
+  const [loadFailed, setLoadFailed] = useState(false);
   const [loadingDiff, setLoadingDiff] = useState(false);
   const [loadingStatus, setLoadingStatus] = useState(true);
   const [commitMessage, setCommitMessage] = useState("");
@@ -52,14 +53,22 @@ export function GitPanel({
   const [pushRemote, setPushRemote] = useState("");
   const [revision, setRevision] = useState(0);
   const [selectedPath, setSelectedPath] = useState<string | null>(null);
+  const diffRequest = useRef(0);
 
   const unstagedPaths = useMemo(
     () => files.filter((file) => file.unstaged).map((file) => file.path),
     [files]
   );
 
+  const failLoad = (message: string) => {
+    setDiff(null);
+    setError(message);
+    setLoadFailed(true);
+  };
+
   const loadStatus = async () => {
     setError(null);
+    setLoadFailed(false);
     setLoadingStatus(true);
 
     try {
@@ -71,32 +80,27 @@ export function GitPanel({
         | { error?: string | { message?: string } };
 
       if (!response.ok) {
-        setError(errorMessageFrom(body, "Failed to load git status"));
-        return;
+        failLoad(errorMessageFrom(body, "Failed to load git status"));
+        return null;
       }
 
       const next = body as WorkspaceGitStatusResponse;
       setFiles(next.files);
-
-      if (next.files.length === 0) {
-        setDiff(null);
-        setSelectedPath(null);
-        return;
-      }
-
-      if (selectedPath && !next.files.some((file) => file.path === selectedPath)) {
-        setSelectedPath(null);
-        setDiff(null);
-      }
+      return next.files;
     } catch {
-      setError("Failed to load git status");
+      failLoad("Failed to load git status");
+      return null;
     } finally {
       setLoadingStatus(false);
     }
   };
 
   const loadDiff = async (path: string | null) => {
+    const request = ++diffRequest.current;
+    const isLatest = () => request === diffRequest.current;
+
     setError(null);
+    setLoadFailed(false);
     setLoadingDiff(true);
     setSelectedPath(path);
 
@@ -113,26 +117,44 @@ export function GitPanel({
         | WorkspaceGitDiffResponse
         | { error?: string | { message?: string } };
 
+      if (!isLatest()) {
+        return;
+      }
+
       if (!response.ok) {
-        setError(errorMessageFrom(body, "Failed to load git diff"));
+        failLoad(errorMessageFrom(body, "Failed to load git diff"));
         return;
       }
 
       setDiff(body as WorkspaceGitDiffResponse);
     } catch {
-      setError("Failed to load git diff");
+      if (isLatest()) {
+        failLoad("Failed to load git diff");
+      }
     } finally {
+      if (isLatest()) {
+        setLoadingDiff(false);
+      }
+    }
+  };
+
+  /** Shows the diff of the file, or of all files when that one has no changes. */
+  const loadChanges = async (path: string | null) => {
+    const changed = await loadStatus();
+
+    if (changed?.length) {
+      await loadDiff(changed.some((file) => file.path === path) ? path : null);
+    } else if (changed) {
+      diffRequest.current += 1;
+      setDiff(null);
       setLoadingDiff(false);
+      setSelectedPath(null);
     }
   };
 
   const reload = async () => {
     setRevision((current) => current + 1);
-    await loadStatus();
-
-    if (diff) {
-      await loadDiff(selectedPath);
-    }
+    await loadChanges(selectedPath);
   };
 
   const formatCommandResult = (
@@ -199,7 +221,7 @@ export function GitPanel({
   };
 
   useEffect(() => {
-    void loadStatus();
+    void loadChanges(null);
   }, [workspaceId]);
 
   return (
@@ -414,15 +436,19 @@ export function GitPanel({
       <div className="git-diff-panel">
         <div className="files-toolbar">
           <div>
-            <h2>{selectedPath ?? "Diff"}</h2>
+            <h2>{selectedPath ?? "All changes"}</h2>
             <p>
-              {loadingDiff
+              {loadingDiff || loadingStatus
                 ? "Loading diff..."
                 : diff?.path
                   ? "Selected file"
                   : diff
-                    ? "All tracked changes"
-                    : "Select a changed file"}
+                    ? files.some((file) => file.status === "untracked")
+                      ? "Choose a new file in the list to see it"
+                      : "Every changed file"
+                    : loadFailed
+                      ? "Not loaded"
+                      : "Nothing to review"}
             </p>
           </div>
           {comments.length > 0 ? (
@@ -450,6 +476,8 @@ export function GitPanel({
             <DiffViewer
               comments={comments}
               diff={diff.diff}
+              fileNamed={diff.path !== null}
+              key={diff.path}
               onChange={onCommentsChange}
             />
           ) : (
@@ -460,8 +488,18 @@ export function GitPanel({
           )
         ) : (
           <div className="file-placeholder">
-            <h2>Review changes</h2>
-            <p>Choose a file to inspect its unified diff.</p>
+            <h2>
+              {loadingDiff || loadingStatus
+                ? "Loading changes"
+                : loadFailed
+                  ? "The changes did not load"
+                  : "No changes"}
+            </h2>
+            <p>
+              {loadFailed
+                ? "Choose Refresh to try again."
+                : "What you or an agent change in this workspace appears here."}
+            </p>
           </div>
         )}
       </div>

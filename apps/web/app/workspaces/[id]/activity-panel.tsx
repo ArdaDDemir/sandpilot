@@ -2,18 +2,18 @@
 
 import { useEffect, useState } from "react";
 import type { AuditEventCard, AuditEventsResponse } from "@sandpilot/shared";
-import { buildAuditEventView } from "./audit-activity-model";
+import { buildAuditEventView, groupByDay } from "./audit-activity-model";
 import { apiUrl, errorMessageFrom } from "../../api";
 
 type ActivityPanelProps = {
   workspaceId: string;
 };
 
-const formatEventTime = (createdAt: string) =>
-  new Intl.DateTimeFormat(undefined, {
-    dateStyle: "medium",
-    timeStyle: "short"
-  }).format(new Date(createdAt));
+const formatDay = (createdAt: string) =>
+  new Intl.DateTimeFormat(undefined, { dateStyle: "long" }).format(new Date(createdAt));
+
+const formatTime = (createdAt: string) =>
+  new Intl.DateTimeFormat(undefined, { timeStyle: "short" }).format(new Date(createdAt));
 
 export function ActivityPanel({ workspaceId }: ActivityPanelProps) {
   const [auditEvents, setAuditEvents] = useState<AuditEventCard[]>([]);
@@ -79,33 +79,34 @@ export function ActivityPanel({ workspaceId }: ActivityPanelProps) {
             </p>
           </div>
         ) : (
-          auditEvents.map((event) => {
-            const view = buildAuditEventView(event);
+          groupByDay(auditEvents, formatDay).map(({ day, events }) => (
+            <section className="activity-day" key={day}>
+              <h3>{day}</h3>
+              <ol>
+                {events.map((event) => {
+                  const view = buildAuditEventView(event);
 
-            return (
-              <article className="activity-event" key={event.id}>
-                <div className="activity-event-main">
-                  <span className="activity-dot" aria-hidden="true" />
-                  <div>
-                    <h3>{view.title}</h3>
-                    <p>{view.subject}</p>
-                  </div>
-                </div>
-                <time dateTime={event.createdAt}>{formatEventTime(event.createdAt)}</time>
+                  return (
+                    <li className="activity-event" key={event.id} title={view.subject}>
+                      <time dateTime={event.createdAt}>{formatTime(event.createdAt)}</time>
+                      <strong>{view.title}</strong>
 
-                {view.metadataEntries.length > 0 ? (
-                  <dl className="activity-metadata">
-                    {view.metadataEntries.map((entry) => (
-                      <div key={entry.label}>
-                        <dt>{entry.label}</dt>
-                        <dd>{entry.value}</dd>
-                      </div>
-                    ))}
-                  </dl>
-                ) : null}
-              </article>
-            );
-          })
+                      {view.metadataEntries.length > 0 ? (
+                        <dl className="activity-metadata">
+                          {view.metadataEntries.map((entry) => (
+                            <div key={entry.label}>
+                              <dt>{entry.label}</dt>
+                              <dd>{entry.value}</dd>
+                            </div>
+                          ))}
+                        </dl>
+                      ) : null}
+                    </li>
+                  );
+                })}
+              </ol>
+            </section>
+          ))
         )}
       </div>
     </section>

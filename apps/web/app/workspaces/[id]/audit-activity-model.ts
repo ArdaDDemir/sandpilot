@@ -11,6 +11,32 @@ export type AuditEventView = {
   title: string;
 };
 
+export type AuditEventDay = {
+  day: string;
+  events: AuditEventCard[];
+};
+
+/** The events come newest first, and so do the days. */
+export const groupByDay = (
+  events: AuditEventCard[],
+  dayOf: (createdAt: string) => string
+): AuditEventDay[] => {
+  const days: AuditEventDay[] = [];
+
+  for (const event of events) {
+    const day = dayOf(event.createdAt);
+    const latest = days.at(-1);
+
+    if (latest?.day === day) {
+      latest.events.push(event);
+    } else {
+      days.push({ day, events: [event] });
+    }
+  }
+
+  return days;
+};
+
 const actionTitles: Record<string, string> = {
   "provider.connect_started": "Provider connection started",
   "provider.connected": "Provider connected",

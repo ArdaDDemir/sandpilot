@@ -1,5 +1,3 @@
-import { contours } from "./chart-contours";
-
 // Navigation fixes have five letters. These ones are the course of a change.
 const fixes = [
   { name: "CLONE", x: 150, y: 905 },
@@ -10,7 +8,7 @@ const fixes = [
 
 const ticks = Array.from({ length: 36 }, (_, index) => index * 10);
 
-/** A sectional chart. It only decorates the pages without a dashboard. */
+/** The course on top of the relief. It only decorates the pages without a dashboard. */
 export function Chart() {
   return (
     <svg
@@ -19,11 +17,6 @@ export function Chart() {
       preserveAspectRatio="xMidYMid slice"
       viewBox="0 0 900 1000"
     >
-      <g className="chart-terrain">
-        {contours.map((path) => (
-          <path d={path} key={path.slice(0, 24)} />
-        ))}
-      </g>
       <path
         className="chart-grid"
         d="M0 250H900M0 500H900M0 750H900M225 0V1000M450 0V1000M675 0V1000"

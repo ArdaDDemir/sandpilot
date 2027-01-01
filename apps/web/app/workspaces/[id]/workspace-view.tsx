@@ -76,6 +76,18 @@ export function WorkspaceView({
       navigator.serviceWorker?.removeEventListener("message", answerServiceWorker);
   }, []);
 
+  // On a narrow screen the open tab can be outside the row.
+  useEffect(() => {
+    const tab = document.getElementById(`tab-${activeTab}`);
+    const row = tab?.parentElement;
+
+    if (tab && row) {
+      const { left, right } = tab.getBoundingClientRect();
+      const visible = row.getBoundingClientRect();
+      row.scrollLeft += Math.max(0, right - visible.right) + Math.min(0, left - visible.left);
+    }
+  }, [activeTab]);
+
   const sendComments = () => {
     setPrompt((current) =>
       [current.trim(), reviewPromptFor(comments)].filter(Boolean).join("\n\n")
@@ -151,6 +163,30 @@ export function WorkspaceView({
             />
           </>
         }
+        tabs={
+          <div
+            aria-label="Workspace tools"
+            className="tabs"
+            onKeyDown={moveTab}
+            role="tablist"
+          >
+            {tabs.map((tab) => (
+              <button
+                aria-controls="workspace-tool"
+                aria-selected={activeTab === tab}
+                id={`tab-${tab}`}
+                key={tab}
+                onClick={() => selectTab(tab)}
+                role="tab"
+                tabIndex={activeTab === tab ? 0 : -1}
+                type="button"
+              >
+                <Icon name={tab} />
+                {tabLabels[tab]}
+              </button>
+            ))}
+          </div>
+        }
         title={workspace.name}
       >
         <dl className="facts">
@@ -186,29 +222,6 @@ export function WorkspaceView({
           {error}
         </p>
       ) : null}
-
-      <div
-        aria-label="Workspace tools"
-        className="tabs"
-        onKeyDown={moveTab}
-        role="tablist"
-      >
-        {tabs.map((tab) => (
-          <button
-            aria-controls="workspace-tool"
-            aria-selected={activeTab === tab}
-            id={`tab-${tab}`}
-            key={tab}
-            onClick={() => selectTab(tab)}
-            role="tab"
-            tabIndex={activeTab === tab ? 0 : -1}
-            type="button"
-          >
-            <Icon name={tab} />
-            {tabLabels[tab]}
-          </button>
-        ))}
-      </div>
 
       <div aria-labelledby={`tab-${activeTab}`} id="workspace-tool" role="tabpanel">
         {isRunning && opened.terminal ? (

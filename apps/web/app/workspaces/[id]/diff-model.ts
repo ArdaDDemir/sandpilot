@@ -95,6 +95,53 @@ export const parseDiff = (diff: string): DiffLine[] => {
   return result;
 };
 
+const fileHeaderPattern =
+  /^(?:diff --git |index |--- |\+\+\+ |new file mode |deleted file mode |similarity index |rename (?:from|to) )/;
+
+const fileNoteFrom = (header: string[]) => {
+  const has = (start: string) => header.some((text) => text.startsWith(start));
+
+  return has("new file mode")
+    ? "New file"
+    : has("deleted file mode")
+      ? "Deleted"
+      : has("rename from")
+        ? "Renamed"
+        : null;
+};
+
+export type DiffRow = DiffLine | { kind: "file"; note: string | null; path: string };
+
+/** Replaces the header that Git prints for each file by one row with its name. */
+export const diffRowsFrom = (lines: DiffLine[]): DiffRow[] => {
+  const rows: DiffRow[] = [];
+
+  for (let index = 0; index < lines.length; index += 1) {
+    const line = lines[index]!;
+
+    if (line.kind !== "meta" || !line.text.startsWith("diff --git ")) {
+      rows.push(line);
+      continue;
+    }
+
+    let end = index + 1;
+    while (lines[end]?.kind === "meta" && !lines[end]!.text.startsWith("diff --git ")) {
+      end += 1;
+    }
+
+    const header = lines.slice(index, end);
+    const path =
+      [...header].reverse().find((item) => item.path)?.path ??
+      unquote(line.text.replace(/^.* (?="?b\/)/, "")).replace(/^b\//, "");
+
+    rows.push({ kind: "file", note: fileNoteFrom(header.map(({ text }) => text)), path });
+    rows.push(...header.filter(({ text }) => !fileHeaderPattern.test(text)));
+    index = end - 1;
+  }
+
+  return rows;
+};
+
 /** The same line of the same file, also after the diff was loaded again. */
 export const isCommentOn = (comment: DiffComment, line: DiffLine) =>
   comment.path === line.path &&
