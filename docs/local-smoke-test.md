@@ -164,6 +164,12 @@ printf "hello from sandpilot\n" > smoke.txt
 
 Open the Git tab. `smoke.txt` should appear as changed, and the diff viewer should show the edited line.
 
+## 12. Start Two Agents
+
+This needs an account under **Accounts**. In the Agent tab, start one session in the project
+folder and another one with **Its own branch**. Both should work at the same time, and the
+Git tab should show a **Folder** list with the new branch.
+
 ## GitHub Actions CI
 
 CI runs typecheck, lint, all unit tests, the build, and Prisma validation on

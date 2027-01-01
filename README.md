@@ -18,9 +18,9 @@
 </p>
 
 Each Sandpilot workspace is a container with its own files, terminal and Git
-checkout. Start a Codex, Claude Code or OpenCode session in it, watch it work, edit files, review the
-diff, preview the running app, then commit and push. Everything runs on a
-machine you control.
+checkout. Start Codex, Claude Code or OpenCode sessions in it, each on a branch of its own.
+Answer their questions in a chat, review the diff, preview the running app, then commit and
+open a pull request. Everything runs on a machine you control.
 
 > [!WARNING]
 > Sandpilot is alpha software for a single trusted operator. Workspaces run
@@ -33,17 +33,20 @@ machine you control.
 | Area | Status |
 | --- | --- |
 | Workspaces | Create, clone, start, stop and delete Docker-backed workspaces |
+| Agents | [Several at once](docs/workspaces.md#agent-sessions), each on its own branch in its own folder |
+| Chat | Messages and steps of each agent, with buttons to answer its questions |
+| GitHub issues | Choose an issue as the task. The pull request closes it |
 | Terminal | Full shell in the browser, as a non-root user |
 | Files | Browse and edit text files up to 1 MB |
 | Git | Branches, diff, stage, commit, push and GitHub pull requests |
 | Review | Comment on lines of a diff and send the comments to the agent |
-| Notifications | Know when an agent finishes or needs an answer, [also on your phone](docs/notifications.md) |
+| Notifications | Know when an agent finishes or has a question, [also on your phone](docs/notifications.md) |
 | Previews | Open a dev server running in a workspace, with live reload, after the same login |
 | Activity | Audit events for workspace, file, Git, preview and provider actions |
 | Accounts | [Several for each agent](docs/provider-auth.md), with API keys or subscriptions. Choose one for each session |
 | Codex | Start, resume and stop sessions with an OpenAI API key or a ChatGPT login |
 | Keys and network | API keys and the GitHub token [stay outside the workspace](docs/workspace-network.md), and you can limit which hosts it reaches |
-| GitHub | Personal access token for private clones, HTTPS push and pull requests |
+| GitHub | Personal access token for private clones, HTTPS push, issues and pull requests |
 | Claude Code, OpenCode | Start, resume and stop sessions. Needs the [optional image](docs/provider-auth.md#claude-code) |
 
 <picture>

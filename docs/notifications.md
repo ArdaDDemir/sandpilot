@@ -23,8 +23,8 @@ Open the dashboard over HTTPS, then:
   work only in the installed app there, so turn them on after opening it from the home
   screen.
 
-On touch screens, the Agent tab shows keys that phone keyboards do not have, such as Esc,
-Tab and the arrows, to answer questions of an agent.
+Questions of an agent have a button for each answer. In the **Terminal** view of a session you
+also find keys that phone keyboards do not have, such as Esc, Tab and the arrows.
 
 The app has no offline mode, because everything in it lives on the server.
 
@@ -32,11 +32,14 @@ The app has no offline mode, because everything in it lives on the server.
 
 | Notification | Reason |
 | --- | --- |
+| *Agent* has a question for you | The screen of the agent shows a question |
 | *Agent* is waiting for you | The agent printed output for at least 3 seconds and then nothing for 5 seconds |
 | *Agent* session ended | The agent exited by itself. Stopping a session or a workspace in the dashboard is not reported |
 
-Agents have no common signal for "finished" or "needs an answer", so Sandpilot watches
-whether the terminal is still changing. An agent that prints nothing for 5 seconds while
+A notification opens the session it is about.
+
+Agents have no common signal for "finished", so Sandpilot watches whether the terminal is
+still changing. When it stops, Sandpilot looks for a question on the screen. An agent that prints nothing for 5 seconds while
 it works causes an early notification, and answers that take less than 3 seconds cause
 none. Nothing is sent for the session that is open in front of you.
 
@@ -44,8 +47,8 @@ Notifications that happen while the API is down or not connected to the runner a
 
 ## Privacy
 
-A notification contains the name of the agent and the name of the workspace. It never
-contains prompts, code or output. It travels through the push service of your browser,
+A notification contains the name of the agent, the workspace and the branch. It never
+contains tasks, code or output. It travels through the push service of your browser,
 which is run by Google, Mozilla, Apple or Microsoft. The text is encrypted for your browser, so that service
 sees only when a notification is sent, its size, and the address of your server.
 

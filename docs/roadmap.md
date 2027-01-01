@@ -52,6 +52,11 @@ phone.
 API keys and the GitHub token stay outside the workspace, and a list of allowed hosts can
 limit its network.
 
+### Phase 10: Several Agents
+
+Several accounts for each agent, sessions side by side on branches of their own, a chat with
+buttons for the questions of an agent, and tasks from GitHub issues.
+
 ## Current Phase: Alpha Hardening
 
 Make the local/self-hosted alpha easier to trust and operate:

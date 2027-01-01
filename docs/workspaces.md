@@ -1,6 +1,6 @@
 # Workspaces
 
-Sandpilot workspaces run inside isolated Docker containers created by the runner. The image is a general development environment with Git, Node.js, Python and the Codex CLI.
+Sandpilot workspaces run inside isolated Docker containers created by the runner. The image is a general development environment with Git, Node.js, Python and the Codex CLI. One workspace can run [several agents](#agent-sessions) next to each other.
 
 ## Image
 
@@ -119,6 +119,8 @@ PUT /workspaces/:id/files/write
 
 The API verifies the user session and workspace ownership before proxying to the runner. The runner normalizes every requested path under `/workspace`, rejects traversal such as `../secret`, and runs file operations inside the known workspace container as `agent`.
 
+The **Folder** list chooses between the project folder and the folders of [agents with their own branch](#folders-and-branches).
+
 The editor is intentionally small:
 
 - directories can be browsed one level at a time;
@@ -141,9 +143,11 @@ POST /workspaces/:id/git/unstage
 POST /workspaces/:id/git/commit
 POST /workspaces/:id/git/push
 POST /workspaces/:id/git/pull-request
+GET /workspaces/:id/git/worktrees
+DELETE /workspaces/:id/git/worktrees/:name?force=
 ```
 
-The API verifies the user session and workspace ownership before proxying to the runner. The runner executes Git inside the known workspace container as `agent`, with `/workspace` as the working directory.
+The API verifies the user session and workspace ownership before proxying to the runner. The runner executes Git inside the known workspace container as `agent`. The working directory is `/workspace`, or the folder of an agent when the request names one in `worktree`.
 
 Status uses:
 
@@ -162,7 +166,7 @@ A new file is compared with an empty one when it is selected, because Git leaves
 
 ### Comments for the agent
 
-Select a line number in the diff to comment on that line. **Send comments to the agent** writes all comments into the prompt box of the Agent tab, with file, line number and the line itself. Nothing is sent until you select **Send** there. Comments are kept in the page and are gone after a reload.
+Select a line number in the diff to comment on that line. **Send comments to the agent** writes all comments into the message field of the session that works in this folder, with file, line number and the line itself. Without one, they become the task of a new session. Nothing is sent until you select **Send** or **Start session** there. Comments are kept in the page and are gone after a reload.
 
 ### Branches and pull requests
 
@@ -204,7 +208,7 @@ pnpm dev
 
 Then they expose the internal port through Sandpilot. The API persists a `PreviewPort` row and verifies workspace ownership before proxying preview traffic. The runner checks that the container is running and whether the internal port is listening.
 
-Each preview has its own hostname, by default:
+All agents of a workspace share its ports. Each preview has its own hostname, by default:
 
 ```text
 http://<previewPortId>.localhost:4000/
@@ -233,22 +237,111 @@ counts.
 
 ## Agent Sessions
 
-The Agent tab starts Codex, Claude Code or OpenCode with the account that you choose there. The API verifies that:
+The Agent tab starts Codex, Claude Code or OpenCode with the account that you choose there.
+Several sessions can run at once. The list shows which one works, has a question or waits
+for you.
 
-- the browser session is authenticated;
-- the workspace and the account belong to the current user;
-- the account is connected;
-- there is no other active session of that agent in the workspace.
+### Folders and branches
 
-The API creates an `AgentSession` row, which remembers the account, then asks the runner to start the agent as `agent` in `/workspace`. If the agent is not in the workspace image or a login is missing, the API returns a typed error without credential contents.
+A session works in one of two places:
 
-Codex runs with its own directory for each session:
+- **Project folder.** `/workspace`, with the branch that is checked out there. One session at
+  a time can run there.
+- **Its own branch.** A [Git worktree](https://git-scm.com/docs/git-worktree) in
+  `/workspace/.sandpilot/worktrees/<name>`. Choose a branch that exists, or enter a new name.
+  A new branch starts at the last commit of the project folder.
+
+A new folder contains only files that Git tracks. Install packages there again, or let the
+agent do it. For ignored files that every folder needs, such as `.env`, put a
+`.worktreeinclude` file into the project folder. It uses the syntax of `.gitignore`:
 
 ```text
-CODEX_HOME=/home/agent/.sandpilot/codex-home/<agentSessionId>
+.env
+.env.local
 ```
 
-Output and input are proxied through authenticated WebSockets. Sanitized Codex output is also recorded in `TerminalEvent` for session history replay, and the API captures Codex's `codex resume <id>` value so stopped sessions can be resumed from the workspace UI.
+Files that match and that Git ignores are copied into each new folder. Claude Code reads the
+same file for its own worktrees.
+
+A folder separates files and nothing else. The agents of a workspace share its processes,
+ports and home directory, so two dev servers need different ports. They also share its
+[memory limit](#resource-limits). For more separation, create another workspace.
+
+The Git and Files tabs have a **Folder** list. **Review changes** opens the Git tab with the
+folder of that session. To bring the work of an agent into the project folder, commit it in
+the Git tab and merge the branch in the Terminal tab:
+
+```bash
+git merge <branch>
+```
+
+**Remove folder** deletes the folder of a stopped session, and asks again if something is not
+committed. The branch and the conversation stay, and **Resume** creates the folder again.
+
+### Chat and terminal
+
+The chat shows what the agent says, and its steps with their output and changes. What you
+write is typed into the agent, so its own commands work too, such as `/model`. **Interrupt**
+stops what it is doing. **Terminal** shows the interface of the agent itself. Both views
+belong to the same session, and you can change between them at any time.
+
+When an agent asks something, the chat shows the question with a button for each answer.
+Sandpilot reads the question from the screen of the agent and presses the keys of your
+answer. Signing in and some settings pages need the terminal, and the chat says so.
+
+The conversation is read from the files that the agent keeps in the workspace:
+
+| Agent | Conversation |
+| --- | --- |
+| Codex | `/home/agent/.sandpilot/codex-home/<agentSessionId>/sessions` |
+| Claude Code | `/home/agent/.claude/projects` |
+| OpenCode | `/home/agent/.local/share/opencode/opencode.db` |
+
+Sandpilot does not store it. The database has the start of the first task as the name of the
+session, the number of the issue, and the terminal output that a browser received, without
+credentials.
+
+### Start from a GitHub issue
+
+**Choose a GitHub issue** lists the open issues of the repository that `origin` points to.
+Search for words or use the [search terms of
+GitHub](https://docs.github.com/en/search-github/searching-on-github/searching-issues-and-pull-requests),
+such as `label:bug`. The issue becomes the task, which you can edit before you start. Comments
+on the issue are not included.
+
+When you push the branch and open a pull request in the Git tab, the title of the session and
+`Closes #<number>` are already filled in.
+
+Public repositories work without a GitHub account, but GitHub then allows few requests. For
+private ones, see [GitHub](provider-auth.md#github). Anyone can write an issue in a public
+repository, so read [Tasks from issues](security.md#tasks-from-issues) first.
+
+### When an agent ends
+
+Stopping a session ends the agent. So does stopping or restarting Sandpilot. **Resume**
+starts it again with the same conversation, in the same folder and on the same branch.
+
+If the runner is killed or crashes, its agents go on without it. They end when the next agent
+starts in that workspace.
+
+### API
+
+The API verifies that the workspace and the account belong to the user, that the account is
+connected, and that the folder is free. Then it asks the runner to start the agent as the user
+`agent`.
+
+```text
+GET    /workspaces/:id/agent-sessions
+POST   /workspaces/:id/agent-sessions
+GET    /workspaces/:id/agent-sessions/:sessionId/messages?cursor=
+POST   /workspaces/:id/agent-sessions/:sessionId/prompt
+POST   /workspaces/:id/agent-sessions/:sessionId/answer
+POST   /workspaces/:id/agent-sessions/:sessionId/stop
+POST   /workspaces/:id/agent-sessions/:sessionId/resume
+GET    /workspaces/:id/agent-sessions/:sessionId/events
+GET    /workspaces/:id/agent-sessions/:sessionId/stream    (WebSocket)
+GET    /workspaces/:id/github/issues?query=&page=
+```
 
 ## Smoke Test
 
