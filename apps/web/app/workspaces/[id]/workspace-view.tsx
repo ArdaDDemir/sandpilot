@@ -110,10 +110,16 @@ export function WorkspaceView({
       }
     };
 
-    navigator.serviceWorker?.addEventListener("message", answerServiceWorker);
+    // The address of a session can also be pasted into the open page.
+    const openAddress = () => open(window.location.hash);
 
-    return () =>
+    navigator.serviceWorker?.addEventListener("message", answerServiceWorker);
+    window.addEventListener("hashchange", openAddress);
+
+    return () => {
       navigator.serviceWorker?.removeEventListener("message", answerServiceWorker);
+      window.removeEventListener("hashchange", openAddress);
+    };
   }, []);
 
   // On a narrow screen the open tab can be outside the row.
