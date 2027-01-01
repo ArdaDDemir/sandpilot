@@ -13,7 +13,7 @@
 </picture>
 
 <p align="center">
-  <a href="site/demo.mp4">Full video</a> (66 seconds, no sound). Recorded in the real app with a
+  <a href="site/demo.mp4?raw=true">Download the full video</a> (66 seconds, no sound). Recorded in the real app with a
   sample project. The replies of the model are scripted.
 </p>
 
