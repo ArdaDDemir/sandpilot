@@ -415,6 +415,105 @@ video {
   font-weight: 700;
 }
 
+/* Each agent is a route of its own. The ones that are not flown yet are dashed. */
+.tracks {
+  display: grid;
+  grid-template-columns: auto minmax(3rem, 1fr) minmax(0, 26rem) minmax(3rem, 1fr) auto;
+  align-items: center;
+  margin-top: 0.5rem;
+}
+
+.tracks ul {
+  position: relative;
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* The lines meet the middle of each row, so the rows have the same height. */
+.tracks li {
+  position: relative;
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-content: center;
+  align-items: center;
+  height: 5rem;
+  margin: 0.6rem 0;
+  padding: 0 1.1rem;
+  border-radius: 6px;
+  background: var(--panel);
+  box-shadow: var(--lift);
+  line-height: 1.35;
+}
+
+.track-end {
+  position: relative;
+  font-weight: 700;
+}
+
+.track-end::before {
+  display: block;
+  width: 1.7rem;
+  height: 1.5rem;
+  background: var(--magenta);
+  clip-path: polygon(50% 0, 100% 100%, 0 100%);
+  content: "";
+}
+
+.track-end span {
+  position: absolute;
+  top: calc(100% + 0.35rem);
+  left: 0;
+  white-space: nowrap;
+}
+
+.track-end:last-child span {
+  right: 0;
+  left: auto;
+}
+
+/* As high as the rows, and up to the side of the triangle. */
+.track-lines {
+  width: calc(100% + 0.4rem);
+  height: 0;
+  min-height: 100%;
+  margin-left: -0.4rem;
+  fill: none;
+}
+
+.track-planned {
+  margin: 0 -0.4rem 0 0;
+}
+
+.track-lines path {
+  stroke: var(--magenta);
+  stroke-width: 3.5;
+  vector-effect: non-scaling-stroke;
+}
+
+.track-planned path {
+  stroke-dasharray: 9 7;
+}
+
+.track-state {
+  grid-column: 2;
+  justify-self: start;
+  padding-left: 0.6rem;
+  border-left: 5px solid;
+  color: var(--blue);
+  font-size: 0.9rem;
+  line-height: 1.1;
+}
+
+.track-asks {
+  color: var(--amber);
+}
+
+.track-works {
+  color: var(--green);
+}
+
 /* Sections */
 
 /* A strip of the chart at night. */
@@ -441,6 +540,7 @@ footer :focus-visible {
 }
 
 .agents,
+.branches,
 .keys,
 .phone,
 .install {
@@ -716,6 +816,57 @@ footer p {
 }
 
 @media (max-width: 64rem) {
+  /* The routes go down the page, and each agent leaves the same line. */
+  .tracks {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0.5rem;
+    max-width: 34rem;
+  }
+
+  .track-lines {
+    display: none;
+  }
+
+  .track-end {
+    display: flex;
+    align-items: center;
+    gap: 0.8rem;
+  }
+
+  .track-end span {
+    position: static;
+  }
+
+  .tracks ul {
+    padding-left: 2.5rem;
+  }
+
+  .tracks li::before,
+  .tracks li::after {
+    position: absolute;
+    left: -1.78rem;
+    border: 0 solid var(--magenta);
+    content: "";
+  }
+
+  .tracks li::before {
+    top: -0.9rem;
+    width: 1.78rem;
+    height: 3.4rem;
+    border-width: 0 0 3.5px 3.5px;
+    border-radius: 0 0 0 10px;
+  }
+
+  .tracks li::after {
+    top: 1.5rem;
+    bottom: -0.9rem;
+    border-left-width: 3.5px;
+  }
+
+  .tracks li:last-child::after {
+    border-left-style: dashed;
+  }
+
   .phone {
     grid-template-columns: 21rem 1fr;
   }

@@ -10,7 +10,7 @@
     <title>Sandpilot: self-hosted workspaces for coding agents</title>
     <meta
       name="description"
-      content="Run Codex, Claude Code and OpenCode in separate Docker workspaces on your own machine, and manage them from your browser."
+      content="Run Codex, Claude Code and OpenCode side by side in Docker workspaces on your own machine, and manage them from your browser."
     />
     <meta name="theme-color" content="#14294a" media="(prefers-color-scheme: light)" />
     <meta name="theme-color" content="#0b1422" media="(prefers-color-scheme: dark)" />
@@ -109,8 +109,8 @@
         <div class="hero-text">
           <h1>Your coding agents, on your own machine</h1>
           <p>
-            Sandpilot gives Codex, Claude Code and OpenCode a Docker workspace each. Start them, answer
-            them and review their changes from your browser.
+            Sandpilot runs Codex, Claude Code and OpenCode side by side in Docker workspaces. Start them,
+            answer them and review their changes from your browser.
           </p>
           <p class="actions">
             <a class="button" href="#install">Install Sandpilot</a>
@@ -120,7 +120,7 @@
       </section>
 
       <section class="demo" id="demo" aria-labelledby="demo-title">
-        <h2 id="demo-title">One change, from task to commit</h2>
+        <h2 id="demo-title">From an issue to a pull request</h2>
         <div class="demo-body">
           <video
             controls
@@ -136,19 +136,55 @@
           </video>
           <ol class="route" aria-label="Steps in the video">
             <li><a href="demo.mp4#t=0" data-start="0">Your workspaces, accounts and services on one page</a></li>
-            <li><a href="demo.mp4#t=3.33" data-start="3.33">Choose an agent and one of your accounts</a></li>
-            <li><a href="demo.mp4#t=11.36" data-start="11.36">Describe the task. The agent works in its own container</a></li>
-            <li><a href="demo.mp4#t=21.14" data-start="21.14">It asks before it changes a file</a></li>
-            <li><a href="demo.mp4#t=30.16" data-start="30.16">Read the diff, and comment on a line</a></li>
-            <li><a href="demo.mp4#t=38.95" data-start="38.95">Your comments go back to the agent as one prompt</a></li>
-            <li><a href="demo.mp4#t=49.66" data-start="49.66">Open the running app beside your work</a></li>
-            <li><a href="demo.mp4#t=55.34" data-start="55.34">Commit when you are happy with it</a></li>
+            <li><a href="demo.mp4#t=3.22" data-start="3.22">Start an agent from a GitHub issue</a></li>
+            <li><a href="demo.mp4#t=15.88" data-start="15.88">Start a second one beside it, on a branch of its own</a></li>
+            <li><a href="demo.mp4#t=26.24" data-start="26.24">Answer their questions in a chat</a></li>
+            <li><a href="demo.mp4#t=39.75" data-start="39.75">Read the diff, and comment on a line</a></li>
+            <li><a href="demo.mp4#t=48.19" data-start="48.19">Your comments go back to the agent as one message</a></li>
+            <li><a href="demo.mp4#t=58.63" data-start="58.63">Open the running app beside your work</a></li>
+            <li><a href="demo.mp4#t=65.19" data-start="65.19">Commit, and open a pull request that closes the issue</a></li>
           </ol>
         </div>
         <p class="note">
-          69 seconds, no sound. Recorded in the real app with a sample project. The replies of the
-          model are scripted.
+          78 seconds, no sound. Recorded in the real app with a sample project and sample issues. The
+          replies of the model are scripted.
         </p>
+      </section>
+
+      <section class="branches" aria-labelledby="branches-title">
+        <h2 id="branches-title">Several agents, one project</h2>
+        <p>
+          Give each agent a branch and a folder of its own, so that their changes do not mix. Start them
+          with a task or a GitHub issue, answer their questions in a chat, and open a pull request for the
+          work you want to keep.
+        </p>
+        <div class="tracks">
+          <p class="track-end"><span>Your project</span></p>
+          <svg aria-hidden="true" class="track-lines" preserveAspectRatio="none" viewBox="0 0 100 300">
+            <path d="M0 150C60 150 40 50 100 50M0 150H100M0 150C60 150 40 250 100 250" />
+          </svg>
+          <ul>
+            <li>
+              <span aria-hidden="true" class="sign sign-claude">CC</span>
+              <strong>Show the minutes until departure</strong>
+              <span class="track-state track-asks">Has a question</span>
+            </li>
+            <li>
+              <span aria-hidden="true" class="sign">CX</span>
+              <strong>Make the gate bold</strong>
+              <span class="track-state track-works">Working</span>
+            </li>
+            <li>
+              <span aria-hidden="true" class="sign sign-opencode">OC</span>
+              <strong>Explain the data in the README</strong>
+              <span class="track-state">Waiting for you</span>
+            </li>
+          </ul>
+          <svg aria-hidden="true" class="track-lines track-planned" preserveAspectRatio="none" viewBox="0 0 100 300">
+            <path d="M0 50C60 50 40 150 100 150M0 150H100M0 250C60 250 40 150 100 150" />
+          </svg>
+          <p class="track-end"><span>Merged by you</span></p>
+        </div>
       </section>
 
       <section class="agents" aria-labelledby="agents-title">
@@ -213,7 +249,7 @@
       <section class="phone" aria-labelledby="phone-title">
         <div class="phone-view">
           <img
-            alt="A Claude Code session on a phone, with buttons for Escape, Tab, arrows and Enter under the terminal"
+            alt="A question of Claude Code on a phone, with a button for each answer"
             height="1560"
             loading="lazy"
             src="phone.webp"
@@ -224,7 +260,7 @@
           <h2 id="phone-title">Leave your desk while it works</h2>
           <p>
             Sessions keep running when you close the page. Sandpilot can notify you when an agent
-            finishes or needs an answer, and you can reply from your phone.
+            finishes or has a question, and you can answer with a tap.
           </p>
           <p>
             The phone needs to reach Sandpilot over HTTPS on your private network.

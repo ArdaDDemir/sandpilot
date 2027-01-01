@@ -9,12 +9,12 @@
 
 <picture>
   <source media="(prefers-reduced-motion: reduce)" srcset="docs/assets/demo/demo-still.webp">
-  <img alt="Demo: choose an agent and an account, give it a task, comment on the diff, open the preview and commit" src="docs/assets/demo/demo.webp">
+  <img alt="Demo: start an agent from a GitHub issue and another one beside it, answer a question in the chat, comment on the diff, open the preview and prepare the pull request" src="docs/assets/demo/demo.webp">
 </picture>
 
 <p align="center">
-  <a href="site/demo.mp4?raw=true">Download the full video</a> (69 seconds, no sound). Recorded in the real app with a
-  sample project. The replies of the model are scripted.
+  <a href="site/demo.mp4?raw=true">Download the full video</a> (78 seconds, no sound). Recorded in the real app with a
+  sample project and sample issues. The replies of the model are scripted.
 </p>
 
 Each Sandpilot workspace is a container with its own files, terminal and Git
@@ -50,13 +50,16 @@ open a pull request. Everything runs on a machine you control.
 | Claude Code, OpenCode | Start, resume and stop sessions. Needs the [optional image](docs/provider-auth.md#claude-code) |
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/screenshots/git-dark.webp">
-  <img alt="Reviewing a change in a Sandpilot workspace" src="docs/assets/screenshots/git-light.webp">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/screenshots/agents-dark.webp">
+  <img alt="Three agents in one workspace. Claude Code asks a question, with a button for each answer" src="docs/assets/screenshots/agents-light.webp">
 </picture>
 
 <p>
-  <img alt="Dashboard with service health and setup steps" src="docs/assets/screenshots/dashboard.webp" width="68%">
-  <img alt="Workspaces on a phone" src="docs/assets/screenshots/workspaces-mobile.webp" width="22%">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/screenshots/git-dark.webp">
+    <img alt="The changes of an agent, with a comment on a line" src="docs/assets/screenshots/git-light.webp" width="68%">
+  </picture>
+  <img alt="The same question on a phone" src="docs/assets/screenshots/agent-mobile.webp" width="22%">
 </p>
 
 ## Quick start
