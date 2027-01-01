@@ -70,6 +70,17 @@ Agent output is stored while a browser shows the session. The runner keeps the l
 output messages and delivers them on the next connection. Anything older that nobody
 watched is not stored.
 
+## Notifications Are A Guess
+
+Sandpilot notices that an agent stopped printing, not why. See [when a notification is
+sent](notifications.md#when-a-notification-is-sent). Push notifications need HTTPS, or a
+dashboard on `localhost`.
+
+## Pull Requests Need GitHub
+
+The Git tab opens pull requests only on github.com. GitHub Enterprise Server, GitLab and
+other hosts are not supported. Review comments on GitHub are not shown in Sandpilot.
+
 ## Closed Terminals Keep Running Commands
 
 Closing a terminal ends its shell if the shell is idle. If it still runs something, such

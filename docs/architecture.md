@@ -27,8 +27,8 @@ configuration, and database access.
 ## Infrastructure
 
 Docker Compose runs PostgreSQL, which stores users, provider accounts, encrypted
-provider credentials, workspaces, agent sessions, terminal events, audit events, and
-preview ports. It is published on `127.0.0.1` only.
+provider credentials, workspaces, agent sessions, terminal events, audit events,
+preview ports, and push subscriptions. It is published on `127.0.0.1` only.
 
 Workspace execution uses the `sandpilot-workspace:local` Docker image. Each
 workspace receives a Docker volume mounted at `/workspace` and runs commands as
@@ -70,7 +70,10 @@ The current alpha includes:
 - Codex, Claude Code and OpenCode sessions with stream replay, resume, stop, diagnostics, and
   sanitized terminal output.
 - Workspace file list, read, and write operations under `/workspace`.
-- Git status, diff, stage, unstage, commit, and push operations.
+- Git status, diff, branch, stage, unstage, commit, and push operations, and GitHub pull
+  requests opened by the API.
+- Web Push notifications. The runner watches agent output and reports over a WebSocket to
+  the API, which sends the notification.
 - Manual preview-port exposure through an authenticated proxy with a hostname for each
   preview. It reaches the container through a WebSocket to the runner and Docker exec.
 - Workspace audit events and an Activity tab for recent provider, workspace,

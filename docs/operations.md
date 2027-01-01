@@ -139,6 +139,7 @@ For alpha deployments beyond a local laptop:
 - Set `COOKIE_DOMAIN` when the dashboard and the API use different hostnames.
 - Use a long random `AUTH_SECRET`. Changing it later logs everyone out and makes
   stored GitHub tokens and API keys unreadable, so reconnect those providers afterwards.
+  Browsers with notifications have to open the Agent tab once.
 - Set `SANDPILOT_WORKSPACE_MEMORY_MB` and `SANDPILOT_WORKSPACE_CPUS` to stop one
   workspace from using the whole host. They apply to workspaces created later.
 - Set `SANDPILOT_SEED_EMAIL` and `SANDPILOT_SEED_PASSWORD` before seeding.

@@ -7,6 +7,7 @@ import {
   agentNames,
   agentSessionNotRunningMessage,
   type AgentProvider,
+  type AgentSessionNotice,
   type AgentSessionServerMessage,
   type DiagnosticCheck,
   type RpcResult,
@@ -18,6 +19,7 @@ import {
 import { createSecretPathResolver } from "../secrets/secret-paths.js";
 import { createExecResizer } from "../terminal/exec-resizer.js";
 import { agentLaunchFor } from "./agent-commands.js";
+import { createAttentionDetector } from "./attention-detector.js";
 
 const legacyCredentialMountTarget = "/home/agent/.codex";
 const credentialMountTarget = "/home/agent/.sandpilot/provider-auth/codex";
@@ -132,6 +134,7 @@ export type DockerAgentSessionClient = {
 };
 
 type AgentSessionManagerOptions = {
+  attention?: { minimumWorkMs: number; quietMs: number };
   dockerClient: DockerAgentSessionClient;
   secretsRoot?: string;
 };
@@ -158,6 +161,7 @@ type LaunchInput = {
 };
 
 type ActiveSession = {
+  attention: ReturnType<typeof createAttentionDetector>;
   outputBuffer: AgentSessionServerMessage[];
   process: AgentSessionProcess;
   subscribers: Set<(message: AgentSessionServerMessage) => void>;
@@ -165,6 +169,8 @@ type ActiveSession = {
 };
 
 export class AgentSessionManager {
+  private readonly attention: AgentSessionManagerOptions["attention"];
+  private readonly noticeListeners = new Set<(notice: AgentSessionNotice) => void>();
   private readonly dockerClient: DockerAgentSessionClient;
   private readonly secretPaths: ReturnType<typeof createSecretPathResolver>;
   // Starts at the current time so that it keeps increasing after a restart.
@@ -175,15 +181,32 @@ export class AgentSessionManager {
   private readonly startingWorkspaces = new Set<string>();
 
   constructor({
+    attention,
     dockerClient,
     secretsRoot = ".sandpilot/secrets"
   }: AgentSessionManagerOptions) {
+    this.attention = attention;
     this.dockerClient = dockerClient;
     this.secretPaths = createSecretPathResolver({ secretsRoot });
   }
 
   has(agentSessionId: string) {
     return this.sessions.has(agentSessionId);
+  }
+
+  /** Reports what happens in every session, whether or not a browser shows it. */
+  onNotice(listener: (notice: AgentSessionNotice) => void) {
+    this.noticeListeners.add(listener);
+
+    return () => {
+      this.noticeListeners.delete(listener);
+    };
+  }
+
+  private notify(agentSessionId: string, type: AgentSessionNotice["type"]) {
+    for (const listener of this.noticeListeners) {
+      listener({ agentSessionId, type });
+    }
   }
 
   /** Starts Codex, which signs in with the files mounted into the workspace. */
@@ -336,6 +359,10 @@ export class AgentSessionManager {
   }: LaunchInput): Promise<RpcResult<RunnerAgentSessionStartResponse>> {
     const subscribers = new Set<(message: AgentSessionServerMessage) => void>();
     const outputBuffer: AgentSessionServerMessage[] = [];
+    const attention = createAttentionDetector({
+      ...this.attention,
+      onAttention: () => this.notify(agentSessionId, "attention")
+    });
     const publish = (original: AgentSessionServerMessage) => {
       let message = original;
 
@@ -357,6 +384,7 @@ export class AgentSessionManager {
     try {
       process = await open({
         onClose: () => {
+          attention.stop();
           publish({
             type: "disconnected",
             message: `${agentNames[provider]} session closed`
@@ -366,6 +394,7 @@ export class AgentSessionManager {
           if (this.sessions.get(agentSessionId)?.subscribers === subscribers) {
             this.sessions.delete(agentSessionId);
             this.sessionByWorkspace.delete(workspaceId);
+            this.notify(agentSessionId, "ended");
           }
         },
         onData: (data) => {
@@ -375,6 +404,7 @@ export class AgentSessionManager {
             return;
           }
 
+          attention.output();
           publish({
             type: "output",
             data: sanitizedData
@@ -388,6 +418,7 @@ export class AgentSessionManager {
     }
 
     this.sessions.set(agentSessionId, {
+      attention,
       outputBuffer,
       process,
       subscribers,
@@ -409,9 +440,11 @@ export class AgentSessionManager {
     const session = this.sessions.get(agentSessionId);
 
     if (session) {
-      session.process.close();
+      session.attention.stop();
+      // Removed first, because a session that ends by itself is reported.
       this.sessions.delete(agentSessionId);
       this.sessionByWorkspace.delete(session.workspaceId);
+      session.process.close();
     }
 
     return {
@@ -455,7 +488,10 @@ export class AgentSessionManager {
   }
 
   write(agentSessionId: string, data: string) {
-    this.sessions.get(agentSessionId)?.process.write(data);
+    const session = this.sessions.get(agentSessionId);
+
+    session?.attention.input(data);
+    session?.process.write(data);
   }
 
   resize(agentSessionId: string, cols: number, rows: number) {

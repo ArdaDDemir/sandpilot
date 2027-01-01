@@ -6,7 +6,8 @@ import "./styles.css";
 
 export const metadata: Metadata = {
   title: { default: "Sandpilot", template: "%s | Sandpilot" },
-  description: "Self-hosted workspaces for coding agents"
+  description: "Self-hosted workspaces for coding agents",
+  appleWebApp: { capable: true, statusBarStyle: "default", title: "Sandpilot" }
 };
 
 export const viewport: Viewport = {

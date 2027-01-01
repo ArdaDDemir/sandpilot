@@ -585,6 +585,22 @@ export type CodexWorkspaceDiagnosticsResponse = {
   checks: DiagnosticCheck[];
 };
 
+/** "attention" means that the agent finished or waits for an answer. */
+export type AgentSessionNotice = {
+  agentSessionId: string;
+  type: "attention" | "ended";
+};
+
+export type NotificationConfigResponse = {
+  /** The VAPID key that a browser needs to subscribe. */
+  publicKey: string;
+};
+
+export type NotificationTestResponse = {
+  failed: number;
+  sent: number;
+};
+
 export type RunnerAgentSessionStopRequest = {
   agentSessionId: string;
 };
@@ -713,6 +729,52 @@ export type WorkspaceGitPushResponse = WorkspaceGitCommandResult & {
   branch: string;
 };
 
+export type GitHubRepository = {
+  name: string;
+  owner: string;
+};
+
+export type WorkspaceGitBranchesRequest = {
+  containerId: string;
+};
+
+export type WorkspaceGitBranchesResponse = {
+  /** Local branches, and those of origin that have no local copy yet. */
+  branches: string[];
+  /** Null while no branch is checked out. */
+  current: string | null;
+  /** Null unless origin is a repository on github.com. */
+  github: GitHubRepository | null;
+};
+
+export type WorkspaceGitSwitchRequest = {
+  branch: string;
+  containerId: string;
+  create: boolean;
+};
+
+export type WorkspaceGitSwitchResponse = WorkspaceGitCommandResult & {
+  branch: string;
+};
+
+export type WorkspacePullRequestResponse = {
+  /** True when the branch already had an open pull request. */
+  existing: boolean;
+  number: number;
+  url: string;
+};
+
+const gitHubRemotePattern =
+  /^(?:https?:\/\/(?:[^@/\s]+@)?github\.com\/|ssh:\/\/git@github\.com(?::22)?\/|git@github\.com:)([A-Za-z0-9-]{1,39})\/([A-Za-z0-9._-]{1,100}?)(?:\.git)?\/?$/i;
+
+/** Returns only the owner and the name, because a remote URL can contain a password. */
+export const parseGitHubRemote = (remoteUrl: string): GitHubRepository | null => {
+  const match = gitHubRemotePattern.exec(remoteUrl.trim());
+  const [, owner, name] = match ?? [];
+
+  return owner && name && name !== "." && name !== ".." ? { name, owner } : null;
+};
+
 export const validateGitPathList = (
   value: unknown
 ): { ok: true; paths: string[] } | { ok: false; error: string } => {
@@ -817,6 +879,58 @@ export const validateOptionalGitRef = (
   };
 };
 
+export const validateGitBranchName = (
+  value: unknown
+): { ok: true; branch: string } | { ok: false; error: string } => {
+  const ref = validateOptionalGitRef(value, "");
+
+  if (!ref.ok || !ref.value) {
+    return {
+      ok: false,
+      error: "Use letters, numbers, dots, dashes, underscores and slashes in the branch name"
+    };
+  }
+
+  const isInvalid =
+    ref.value === "HEAD" ||
+    ref.value.endsWith(".") ||
+    ref.value
+      .split("/")
+      .some((part) => !part || part.startsWith(".") || part.endsWith(".lock"));
+
+  return isInvalid
+    ? { ok: false, error: "Git does not allow this branch name" }
+    : { ok: true, branch: ref.value };
+};
+
+export const validatePullRequestInput = (
+  value: unknown
+):
+  | { ok: true; base: string; body: string; draft: boolean; title: string }
+  | { ok: false; error: string } => {
+  const input = (value && typeof value === "object" ? value : {}) as {
+    base?: unknown;
+    body?: unknown;
+    draft?: unknown;
+    title?: unknown;
+  };
+  const title = typeof input.title === "string" ? input.title.trim() : "";
+  const body = typeof input.body === "string" ? input.body.trim() : "";
+  const base = validateGitBranchName(input.base);
+
+  if (!title || title.length > 250 || /[\r\n\0]/.test(title)) {
+    return { ok: false, error: "Pull request title must be one line of 1 to 250 characters" };
+  }
+
+  if (body.length > 20_000) {
+    return { ok: false, error: "Pull request description must be 20,000 characters or fewer" };
+  }
+
+  return base.ok
+    ? { ok: true, base: base.branch, body, draft: input.draft === true, title }
+    : { ok: false, error: `Target branch: ${base.error}` };
+};
+
 export type PreviewPortStatus = "STARTING" | "RUNNING" | "STOPPED" | "ERROR";
 
 export type PreviewPortCard = {
@@ -910,7 +1024,7 @@ export const providerCatalog = [
   {
     provider: "GITHUB",
     name: "GitHub",
-    description: "Clone private repositories and push over HTTPS.",
+    description: "Clone private repositories, push over HTTPS and open pull requests.",
     helperText: "Uses a personal access token, stored encrypted on this server."
   }
 ] as const satisfies ReadonlyArray<{

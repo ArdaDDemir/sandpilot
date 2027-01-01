@@ -9,6 +9,10 @@ import type {
 import { createSessionToken, sessionCookieName } from "./auth/session.js";
 import type { AuthUserRecord } from "./auth/types.js";
 import { encryptProviderCredential } from "./providers/credentials.js";
+import {
+  openPullRequest,
+  type OpenPullRequestInput
+} from "./providers/github-pull-request.js";
 import type { RunnerClient } from "./runner/client.js";
 import type { WorkspaceRecord, WorkspaceStore } from "./workspaces/types.js";
 
@@ -543,4 +547,218 @@ test("workspace git routes return typed runner errors", async () => {
   assert.equal(response.json().error.code, "INVALID_FILE_PATH");
 
   await server.close();
+});
+
+const openPullRequestServer = async ({
+  current = "feat/login",
+  github = { name: "repo", owner: "example" } as { name: string; owner: string } | null,
+  token = "test-token" as string | null
+} = {}) => {
+  const memory = createMemory();
+  const opened: OpenPullRequestInput[] = [];
+  const pushed: unknown[] = [];
+  const unused = async (): Promise<never> => {
+    throw new Error("not used");
+  };
+  const server = await createApiServer({
+    auditEventStore: memory.auditEventStore,
+    config,
+    async openPullRequest(input) {
+      opened.push(input);
+      return {
+        existing: false,
+        number: 7,
+        ok: true,
+        url: "https://github.com/example/repo/pull/7"
+      };
+    },
+    providerStore: {
+      disconnect: unused,
+      async getCredential() {
+        return token
+          ? {
+              encryptedBlob: encryptProviderCredential(token, config.authSecret),
+              storageMode: "DB_ENCRYPTED" as const
+            }
+          : null;
+      },
+      listForUser: unused,
+      startConnect: unused,
+      updateStatus: unused
+    },
+    runnerClient: {
+      ...runnerClient,
+      async getWorkspaceGitBranches() {
+        return { branches: ["main", current], current, github };
+      },
+      async pushWorkspaceGit(request) {
+        pushed.push({ ...request, gitAuthHeader: Boolean(request.gitAuthHeader) });
+        return {
+          branch: request.branch ?? "",
+          exitCode: 0,
+          remote: "origin",
+          stderr: "",
+          stdout: ""
+        };
+      },
+      async switchWorkspaceGitBranch(request) {
+        return { branch: request.branch, exitCode: 0, stderr: "", stdout: "" };
+      }
+    },
+    userStore: memory.userStore,
+    workspaceStore: memory.workspaceStore
+  });
+  const post = async (path: string, payload: object, userId = "user_1") =>
+    server.inject({
+      headers: { cookie: await authCookieFor(userId) },
+      method: "POST",
+      payload,
+      url: `/workspaces/workspace_1/git/${path}`
+    });
+
+  return { memory, opened, post, pushed, server };
+};
+
+test("a pull request pushes the current branch and keeps the token in the API", async () => {
+  const { memory, opened, post, pushed, server } = await openPullRequestServer();
+  const response = await post("pull-request", {
+    base: "main",
+    body: "Details",
+    draft: true,
+    title: "Add login"
+  });
+
+  assert.equal(response.statusCode, 200);
+  assert.deepEqual(response.json(), {
+    existing: false,
+    number: 7,
+    url: "https://github.com/example/repo/pull/7"
+  });
+  assert.deepEqual(pushed, [
+    {
+      branch: "feat/login",
+      containerId: "container_1",
+      gitAuthHeader: true,
+      remote: "origin"
+    }
+  ]);
+  assert.deepEqual(opened, [
+    {
+      base: "main",
+      body: "Details",
+      draft: true,
+      head: "feat/login",
+      repository: { name: "repo", owner: "example" },
+      title: "Add login",
+      token: "test-token"
+    }
+  ]);
+  assert.equal(memory.auditEvents[0]?.action, "workspace.git_pull_request_opened");
+  assert.equal(JSON.stringify(memory.auditEvents).includes("test-token"), false);
+
+  await server.close();
+});
+
+test("a pull request is refused before anything is pushed", async () => {
+  const input = { base: "main", title: "Add login" };
+
+  for (const [options, payload, status, user] of [
+    [{}, { ...input, title: " " }, 400],
+    [{}, { ...input, base: "--all" }, 400],
+    [{ current: "main" }, input, 400],
+    [{ github: null }, input, 400],
+    [{ token: null }, input, 409],
+    [{}, input, 404, "user_2"]
+  ] as const) {
+    const { opened, post, pushed, server } = await openPullRequestServer(options);
+    const response = await post("pull-request", payload, user);
+
+    assert.equal(response.statusCode, status, response.body);
+    assert.deepEqual([opened, pushed], [[], []]);
+    await server.close();
+  }
+});
+
+test("branches are created and switched with an audit event", async () => {
+  const { memory, post, server } = await openPullRequestServer();
+
+  assert.equal((await post("switch", { branch: "-x", create: true })).statusCode, 400);
+  assert.equal((await post("switch", { branch: "feat/a", create: true })).statusCode, 200);
+  assert.equal((await post("switch", { branch: "main" })).statusCode, 200);
+  assert.equal((await post("switch", { branch: "main" }, "user_2")).statusCode, 404);
+  assert.deepEqual(
+    memory.auditEvents.map(({ action, metadata }) => [action, metadata]),
+    [
+      ["workspace.git_branch_created", { branch: "feat/a" }],
+      ["workspace.git_branch_switched", { branch: "main" }]
+    ]
+  );
+
+  await server.close();
+});
+
+test("GitHub answers are translated for the dashboard", async () => {
+  const input: OpenPullRequestInput = {
+    base: "main",
+    body: "",
+    draft: false,
+    head: "feat/login",
+    repository: { name: "repo", owner: "example" },
+    title: "Add login",
+    token: "test-token"
+  };
+  const pull = { html_url: "https://github.com/example/repo/pull/7", number: 7 };
+  const answer = (...responses: Array<[number, unknown]>) => {
+    const urls: string[] = [];
+    const fetchImpl = (async (url: string) => {
+      const [status, body] = responses[urls.length] ?? [500, {}];
+      urls.push(url);
+      return Response.json(body, { status });
+    }) as unknown as typeof fetch;
+
+    return { result: openPullRequest(input, fetchImpl), urls };
+  };
+  const created = answer([201, pull]);
+
+  assert.deepEqual(await created.result, {
+    existing: false,
+    number: 7,
+    ok: true,
+    url: pull.html_url
+  });
+  assert.deepEqual(created.urls, ["https://api.github.com/repos/example/repo/pulls"]);
+
+  const existing = answer([422, { message: "Validation Failed" }], [200, [pull]]);
+  assert.deepEqual(await existing.result, {
+    existing: true,
+    number: 7,
+    ok: true,
+    url: pull.html_url
+  });
+  assert.equal(
+    existing.urls[1],
+    "https://api.github.com/repos/example/repo/pulls?head=example%3Afeat%2Flogin&state=open"
+  );
+
+  for (const [responses, message] of [
+    [[[401, {}]], /Reconnect GitHub/],
+    [[[403, {}]], /Pull requests: write/],
+    [[[404, {}]], /example\/repo/],
+    [[[422, { errors: [{ message: "No commits between main and feat/login" }] }], [200, []]], /No commits/],
+    [[[422, { errors: [{ code: "invalid", field: "base" }] }], [200, []]], /base branch/],
+    [[[201, { html_url: "javascript:alert(1)", number: 1 }]], /unexpected/],
+    [[[503, null]], /HTTP 503/]
+  ] as Array<[Array<[number, unknown]>, RegExp]>) {
+    const result = await answer(...responses).result;
+    assert.equal(result.ok, false);
+    assert.match(result.ok ? "" : result.message, message);
+  }
+
+  const offline = await openPullRequest(input, async () => {
+    throw new Error("test-token");
+  });
+  assert.deepEqual(offline, {
+    message: "GitHub could not be reached from the API service.",
+    ok: false
+  });
 });

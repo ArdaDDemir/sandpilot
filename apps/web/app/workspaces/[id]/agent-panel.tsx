@@ -15,9 +15,13 @@ import {
   type DiagnosticCheck
 } from "@sandpilot/shared";
 import { apiSocketUrl, apiUrl } from "../../api";
+import { NotificationControl } from "../../notification-control";
 import { terminalOptions } from "../../terminal-theme";
+import { promptInputFor, terminalKeys } from "./agent-input";
 
 type AgentPanelProps = {
+  onPromptChange: (prompt: string) => void;
+  prompt: string;
   workspaceId: string;
 };
 
@@ -48,14 +52,16 @@ const statusLabelFor = (session: AgentSessionCard) =>
         ? "Error"
         : "Closed";
 
-export function AgentPanel({ workspaceId }: AgentPanelProps) {
+// Agents that read a prompt and Enter at once can take both for pasted text.
+const submitDelayMs = 150;
+
+export function AgentPanel({ onPromptChange, prompt, workspaceId }: AgentPanelProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const fitTerminalRef = useRef<() => void>(() => undefined);
   const socketRef = useRef<WebSocket | null>(null);
   const terminalRef = useRef<Terminal | null>(null);
   const [agent, setAgent] = useState<AgentProvider>("CODEX");
   const [error, setError] = useState<string | null>(null);
-  const [input, setInput] = useState("");
   const [pending, setPending] = useState(false);
   const [diagnostics, setDiagnostics] = useState<DiagnosticCheck[]>([]);
   const [sessions, setSessions] = useState<AgentSessionCard[]>([]);
@@ -470,18 +476,32 @@ export function AgentPanel({ workspaceId }: AgentPanelProps) {
     }
   };
 
+  const sendKeys = (data: string) => {
+    if (socketRef.current?.readyState === WebSocket.OPEN) {
+      socketRef.current.send(JSON.stringify({ type: "input", data }));
+    }
+  };
+
   const sendPrompt = () => {
-    if (!input.trim() || socketRef.current?.readyState !== WebSocket.OPEN) {
+    const socket = socketRef.current;
+
+    if (!prompt.trim() || socket?.readyState !== WebSocket.OPEN) {
       return;
     }
 
-    socketRef.current.send(
-      JSON.stringify({
-        type: "input",
-        data: `${input}\r`
-      })
+    sendKeys(
+      promptInputFor(
+        prompt.trim(),
+        terminalRef.current?.modes.bracketedPasteMode ?? false
+      )
     );
-    setInput("");
+    window.setTimeout(() => {
+      // The user may have opened another session in the meantime.
+      if (socketRef.current === socket) {
+        sendKeys("\r");
+      }
+    }, submitDelayMs);
+    onPromptChange("");
   };
 
   const canResume =
@@ -524,6 +544,8 @@ export function AgentPanel({ workspaceId }: AgentPanelProps) {
               <p className="agent-session-empty">Sessions you start appear here.</p>
             )}
           </div>
+
+          <NotificationControl />
         </aside>
 
         <div className="agent-session-main">
@@ -583,16 +605,31 @@ export function AgentPanel({ workspaceId }: AgentPanelProps) {
 
           <div className="terminal-surface" ref={containerRef} />
 
+          <div aria-label="Terminal keys" className="terminal-keys" role="group">
+            {terminalKeys.map((key) => (
+              <button
+                aria-label={key.name}
+                className="tiny-button"
+                disabled={!socketReady}
+                key={key.label}
+                onClick={() => sendKeys(key.data)}
+                type="button"
+              >
+                {key.label}
+              </button>
+            ))}
+          </div>
+
           <div className="agent-input-row">
             <textarea
               aria-label={`${activeName} prompt`}
-              onChange={(event) => setInput(event.target.value)}
+              onChange={(event) => onPromptChange(event.target.value)}
               placeholder={`Describe a task for ${activeName}`}
-              rows={2}
-              value={input}
+              rows={Math.min(10, Math.max(2, prompt.split("\n").length))}
+              value={prompt}
             />
             <button
-              disabled={!input.trim() || !socketReady}
+              disabled={!prompt.trim() || !socketReady}
               onClick={sendPrompt}
               type="button"
             >

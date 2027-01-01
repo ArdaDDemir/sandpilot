@@ -26,6 +26,12 @@ export const buildGitPushArgs = (remote: string, branch: string) => [
   branch
 ];
 
+export const buildGitSwitchArgs = (branch: string, create: boolean) => [
+  "switch",
+  ...(create ? ["--create"] : []),
+  branch
+];
+
 export const buildGitCurrentBranchArgs = () => ["branch", "--show-current"];
 
 export const createDockerWorkspaceGitClient = (
@@ -111,7 +117,61 @@ export const createDockerWorkspaceGitClient = (
     return path ? ["--", path] : [];
   };
 
+  /** Git leaves new files out of a diff until they are staged. */
+  const untrackedDiff = async (containerId: string, path: string) => {
+    const untracked = requireSuccess(
+      await runGit(containerId, [
+        "ls-files",
+        "--others",
+        "--exclude-standard",
+        "-z",
+        "--",
+        `:(literal)${path}`
+      ]),
+      "Git diff failed"
+    );
+
+    if (untracked !== `${path}\0`) {
+      return "";
+    }
+
+    const result = await runGit(containerId, [
+      "diff",
+      "--no-index",
+      "--",
+      "/dev/null",
+      path
+    ]);
+
+    // With --no-index, 1 means that the files differ.
+    return result.exitCode === 1 ? result.stdout : requireSuccess(result, "Git diff failed");
+  };
+
   return {
+    async branches({ containerId }) {
+      return requireSuccess(
+        await runGit(containerId, [
+          "for-each-ref",
+          "--count=500",
+          "--sort=-committerdate",
+          "--format=%(refname)",
+          "refs/heads",
+          "refs/remotes/origin"
+        ]),
+        "Git branch list failed"
+      );
+    },
+    async remoteUrl({ containerId, remote }) {
+      const result = await runGit(containerId, ["remote", "get-url", remote]);
+
+      return result.exitCode === 0 ? result.stdout.trim() : null;
+    },
+    async switchBranch({ branch, containerId, create }) {
+      return requireSuccessResult(
+        await runGit(containerId, buildGitSwitchArgs(branch, create)),
+        "Git switch failed"
+      );
+    },
     async commit({ containerId, message }) {
       await requireSuccess(
         await runGit(containerId, ["config", "--get", "user.name"]),
@@ -142,6 +202,10 @@ export const createDockerWorkspaceGitClient = (
         await runGit(containerId, ["diff", "--cached", ...diffArgs(path)]),
         "Git staged diff failed"
       );
+
+      if (!unstaged && !staged && path) {
+        return untrackedDiff(containerId, path);
+      }
 
       return [unstaged, staged].filter(Boolean).join("\n");
     },
