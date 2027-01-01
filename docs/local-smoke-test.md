@@ -196,5 +196,6 @@ pnpm smoke:workspace
 
 This logs in as the seeded user, creates a Docker workspace, checks the tools inside
 it, creates a small Git repository, verifies Git status, starts a small web server,
-fetches it through an authenticated preview, and stops the workspace. The stopped
-workspace stays until you delete it in the dashboard.
+fetches it through an authenticated preview, and stops the workspace. If the image contains
+Claude Code, it also starts it on a branch of its own, answers its first question and removes
+the folder. The stopped workspace stays until you delete it in the dashboard.
