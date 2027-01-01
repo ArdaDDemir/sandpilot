@@ -1,5 +1,31 @@
 # Changelog
 
+## Unreleased
+
+### Upgrading
+
+- Run `pnpm install`, `pnpm db:migrate:deploy` and `pnpm build`.
+- The migration adds the table `PushSubscription` and changes nothing else. Version
+  alpha.6 runs with it, so going back needs no database change. To remove it as well, drop
+  the table and delete its row from `_prisma_migrations`.
+- To open pull requests, the GitHub token needs `Pull requests: write`. Cloning and pushing
+  work as before without it.
+
+### Added
+
+- Notifications when an agent finishes, needs an answer or stops, also with the dashboard
+  closed. See [Notifications and phone use](docs/notifications.md).
+- The dashboard can be installed on phones and computers. Touch screens get the terminal
+  keys that agents ask for.
+- Create and switch branches, and open a pull request on GitHub, in the Git tab.
+- Comments on lines of a diff, which become one prompt for the agent.
+- The Git tab shows the content of new files before they are staged.
+
+### Changed
+
+- Prompts with several lines reach the agent as one prompt.
+- On phones, the Git and Agent tabs show the diff and the terminal before the forms.
+
 ## 0.1.0-alpha.6 - 2027-01-01
 
 ### Upgrading

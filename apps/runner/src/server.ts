@@ -30,6 +30,8 @@ import type {
   WorkspaceFilesListResponse,
   WorkspaceFileWriteRequest,
   WorkspaceFileWriteResponse,
+  WorkspaceGitBranchesRequest,
+  WorkspaceGitBranchesResponse,
   WorkspaceGitDiffRequest,
   WorkspaceGitDiffResponse,
   WorkspaceGitCommitRequest,
@@ -40,6 +42,8 @@ import type {
   WorkspaceGitStageResponse,
   WorkspaceGitStatusRequest,
   WorkspaceGitStatusResponse,
+  WorkspaceGitSwitchRequest,
+  WorkspaceGitSwitchResponse,
   WorkspaceGitUnstageRequest,
   WorkspaceGitUnstageResponse,
   WorkspaceDeleteRequest,
@@ -483,6 +487,16 @@ export const createRunnerServer = async (options: CreateRunnerServerOptions = {}
     }
   );
 
+  server.get("/rpc/agent-sessions/notices", { websocket: true }, (socket) => {
+    const unsubscribe = agentSessionManager.onNotice((notice) => {
+      if (socket.readyState === socket.OPEN) {
+        socket.send(JSON.stringify(notice));
+      }
+    });
+
+    socket.on("close", unsubscribe);
+  });
+
   server.get<{ Querystring: { agentSessionId?: string } }>(
     "/rpc/agent-sessions/stream",
     {
@@ -728,6 +742,41 @@ export const createRunnerServer = async (options: CreateRunnerServerOptions = {}
         request.body.remote,
         request.body.branch,
         request.body.gitAuthHeader
+      );
+    }
+  );
+
+  server.post<{ Body: WorkspaceGitBranchesRequest }>(
+    "/rpc/workspaces/git/branches",
+    async (request): Promise<RpcResult<WorkspaceGitBranchesResponse>> => {
+      request.log.info(
+        {
+          containerId: request.body.containerId,
+          rpc: "workspaces.git.branches"
+        },
+        "runner workspace git branches requested"
+      );
+
+      return workspaceGitService.branches(request.body.containerId);
+    }
+  );
+
+  server.post<{ Body: WorkspaceGitSwitchRequest }>(
+    "/rpc/workspaces/git/switch",
+    async (request): Promise<RpcResult<WorkspaceGitSwitchResponse>> => {
+      request.log.info(
+        {
+          containerId: request.body.containerId,
+          create: request.body.create,
+          rpc: "workspaces.git.switch"
+        },
+        "runner workspace git switch requested"
+      );
+
+      return workspaceGitService.switchBranch(
+        request.body.containerId,
+        request.body.branch,
+        request.body.create === true
       );
     }
   );

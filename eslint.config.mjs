@@ -24,5 +24,16 @@ export default tseslint.config(
     rules: {
       "@typescript-eslint/consistent-type-imports": "error"
     }
+  },
+  {
+    files: ["**/public/sw.js"],
+    languageOptions: {
+      globals: {
+        MessageChannel: "readonly",
+        URL: "readonly",
+        self: "readonly",
+        setTimeout: "readonly"
+      }
+    }
   }
 );

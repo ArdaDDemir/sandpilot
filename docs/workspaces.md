@@ -133,10 +133,13 @@ The workspace detail page includes a Git tab for reviewing and publishing agent 
 ```text
 GET /workspaces/:id/git/status
 GET /workspaces/:id/git/diff?path=
+GET /workspaces/:id/git/branches
+POST /workspaces/:id/git/switch
 POST /workspaces/:id/git/stage
 POST /workspaces/:id/git/unstage
 POST /workspaces/:id/git/commit
 POST /workspaces/:id/git/push
+POST /workspaces/:id/git/pull-request
 ```
 
 The API verifies the user session and workspace ownership before proxying to the runner. The runner executes Git inside the known workspace container as `agent`, with `/workspace` as the working directory.
@@ -153,6 +156,18 @@ Diff uses argv-based Git commands for unstaged and staged tracked changes:
 git diff
 git diff --cached
 ```
+
+A new file is compared with an empty one when it is selected, because Git leaves untracked files out of a diff.
+
+### Comments for the agent
+
+Select a line number in the diff to comment on that line. **Send comments to the agent** writes all comments into the prompt box of the Agent tab, with file, line number and the line itself. Nothing is sent until you select **Send** there. Comments are kept in the page and are gone after a reload.
+
+### Branches and pull requests
+
+The Git tab switches branches with `git switch <branch>` and creates them with `git switch --create <branch>`. Git refuses a switch that would overwrite uncommitted changes.
+
+**Push and open pull request** pushes the current branch to `origin` and then opens a pull request with the connected GitHub token. It needs an `origin` on github.com. The dashboard shows which repository that is; check it, because code in the workspace can change the remote. The API calls GitHub, so this step does not pass the token to the workspace. If the branch already has an open pull request, the push updates it.
 
 Stage and unstage pass normalized paths after `--`:
 

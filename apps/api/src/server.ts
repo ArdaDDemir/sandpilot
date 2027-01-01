@@ -11,6 +11,18 @@ import type { AgentSessionStore } from "./agent-sessions/types.js";
 import { registerOriginGuard } from "./auth/origin-guard.js";
 import { registerAuthRoutes } from "./auth/routes.js";
 import type { AuthUserStore } from "./auth/types.js";
+import {
+  createAgentNoticeHandler,
+  type SubscribeToAgentNotices
+} from "./notifications/agent-notices.js";
+import {
+  createPushSender,
+  createWebPushDelivery,
+  type DeliverPush
+} from "./notifications/push-sender.js";
+import { registerNotificationRoutes } from "./notifications/routes.js";
+import type { PushSubscriptionStore } from "./notifications/types.js";
+import { deriveVapidKeys } from "./notifications/vapid.js";
 import { previewDomainFor } from "./preview-ports/preview-domain.js";
 import { createPreviewProxy } from "./preview-ports/preview-proxy.js";
 import {
@@ -19,6 +31,7 @@ import {
 } from "./preview-ports/preview-tunnel.js";
 import { registerPreviewPortRoutes } from "./preview-ports/routes.js";
 import type { PreviewPortStore } from "./preview-ports/types.js";
+import type { OpenPullRequest } from "./providers/github-pull-request.js";
 import { registerProviderRoutes } from "./providers/routes.js";
 import type { ProviderAccountStore } from "./providers/types.js";
 import { createRunnerClient, type RunnerClient } from "./runner/client.js";
@@ -33,11 +46,16 @@ export type CreateApiServerOptions = {
   auditEventStore?: AuditEventStore;
   agentSessionStore?: AgentSessionStore;
   config: RuntimeConfig;
+  deliverPush?: DeliverPush;
   diagnosticChecks?: ApiDiagnosticChecks;
   openPreviewTunnel?: OpenPreviewTunnel;
+  openPullRequest?: OpenPullRequest;
   previewPortStore?: PreviewPortStore;
   providerStore?: ProviderAccountStore;
+  pushSubscriptionStore?: PushSubscriptionStore;
   runnerClient?: RunnerClient;
+  /** Without it, agents run but nobody is notified. */
+  subscribeToAgentNotices?: SubscribeToAgentNotices;
   userStore: AuthUserStore;
   workspaceStore?: WorkspaceStore;
 };
@@ -151,21 +169,39 @@ const createDefaultPreviewPortStore = (): PreviewPortStore => {
   };
 };
 
+const createDefaultPushSubscriptionStore = (): PushSubscriptionStore => {
+  return {
+    async delete() {
+      throw new Error("Push subscription store is not configured");
+    },
+    async listForUser() {
+      throw new Error("Push subscription store is not configured");
+    },
+    async save() {
+      throw new Error("Push subscription store is not configured");
+    }
+  };
+};
+
 export const createApiServer = async ({
   auditEventStore = createDefaultAuditEventStore(),
   agentSessionStore = createDefaultAgentSessionStore(),
   config,
+  deliverPush,
   diagnosticChecks,
   openPreviewTunnel = createRunnerPreviewTunnel(
     config.runnerUrl ?? `http://localhost:${config.runnerPort}`,
     config.runnerToken
   ),
+  openPullRequest,
   previewPortStore = createDefaultPreviewPortStore(),
   providerStore = createDefaultProviderStore(),
+  pushSubscriptionStore = createDefaultPushSubscriptionStore(),
   runnerClient = createRunnerClient(
     config.runnerUrl ?? `http://localhost:${config.runnerPort}`,
     config.runnerToken
   ),
+  subscribeToAgentNotices,
   userStore,
   workspaceStore = createDefaultWorkspaceStore()
 }: CreateApiServerOptions) => {
@@ -282,12 +318,46 @@ export const createApiServer = async ({
   await registerWorkspaceGitRoutes(server, {
     auditEventStore,
     authSecret: config.authSecret,
+    openPullRequest,
     sessionCookie,
     providerStore,
     runnerClient,
     userStore,
     workspaceStore
   });
+
+  const vapid = deriveVapidKeys(config.authSecret);
+  const sendPush = createPushSender({
+    deliver: deliverPush ?? createWebPushDelivery(vapid, config.corsOrigin),
+    log: server.log,
+    store: pushSubscriptionStore
+  });
+
+  await registerNotificationRoutes(server, {
+    authSecret: config.authSecret,
+    pushSubscriptionStore,
+    sendPush,
+    sessionCookie,
+    userStore,
+    vapidPublicKey: vapid.publicKey
+  });
+
+  if (subscribeToAgentNotices) {
+    const unsubscribe = subscribeToAgentNotices(
+      createAgentNoticeHandler({
+        findSubject: async (agentSessionId) =>
+          (await agentSessionStore.findNoticeSubject?.(agentSessionId)) ?? null,
+        log: server.log,
+        markSessionStopped: (agentSessionId) =>
+          agentSessionStore.updateStatus(agentSessionId, "STOPPED", {
+            endedAt: new Date()
+          }),
+        sendPush
+      }),
+      server.log
+    );
+    server.addHook("preClose", async () => unsubscribe());
+  }
 
   await registerPreviewPortRoutes(server, {
     auditEventStore,

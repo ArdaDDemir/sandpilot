@@ -10,6 +10,8 @@ import type {
   AgentSessionStore
 } from "./agent-sessions/types.js";
 import type { AuthUserRecord, AuthUserStore } from "./auth/types.js";
+import { createRunnerNoticeSubscription } from "./notifications/agent-notices.js";
+import type { PushSubscriptionStore } from "./notifications/types.js";
 import type {
   PreviewPortRecord,
   PreviewPortStore,
@@ -579,6 +581,29 @@ const agentSessionStore: AgentSessionStore = {
 
     return session ? toAgentSessionRecord(session) : null;
   },
+  async findNoticeSubject(agentSessionId) {
+    const session = await prisma.agentSession.findUnique({
+      select: {
+        provider: true,
+        workspace: {
+          select: { id: true, name: true, status: true, userId: true }
+        }
+      },
+      where: {
+        id: agentSessionId
+      }
+    });
+
+    return session
+      ? {
+          provider: session.provider as AgentProvider,
+          userId: session.workspace.userId,
+          workspaceId: session.workspace.id,
+          workspaceName: session.workspace.name,
+          workspaceStatus: session.workspace.status as WorkspaceStatus
+        }
+      : null;
+  },
   async listForWorkspace(workspaceId): Promise<AgentSessionRecord[]> {
     const sessions = await prisma.agentSession.findMany({
       orderBy: {
@@ -742,6 +767,44 @@ const previewPortStore: PreviewPortStore = {
   }
 };
 
+const pushSubscriptionStore: PushSubscriptionStore = {
+  async delete(userId, endpoint) {
+    await prisma.pushSubscription.deleteMany({
+      where: {
+        endpoint,
+        userId
+      }
+    });
+  },
+  async listForUser(userId) {
+    return prisma.pushSubscription.findMany({
+      select: {
+        auth: true,
+        endpoint: true,
+        p256dh: true
+      },
+      where: {
+        userId
+      }
+    });
+  },
+  async save(userId, subscription) {
+    await prisma.pushSubscription.upsert({
+      create: {
+        ...subscription,
+        userId
+      },
+      update: {
+        ...subscription,
+        userId
+      },
+      where: {
+        endpoint: subscription.endpoint
+      }
+    });
+  }
+};
+
 const server = await createApiServer({
   auditEventStore,
   agentSessionStore,
@@ -753,6 +816,11 @@ const server = await createApiServer({
   },
   previewPortStore,
   providerStore,
+  pushSubscriptionStore,
+  subscribeToAgentNotices: createRunnerNoticeSubscription(
+    config.runnerUrl,
+    config.runnerToken
+  ),
   userStore,
   workspaceStore
 });

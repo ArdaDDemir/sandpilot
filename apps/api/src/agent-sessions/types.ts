@@ -1,4 +1,5 @@
 import type { AgentProvider, AgentSessionStatus } from "@sandpilot/shared";
+import type { NoticeSubject } from "../notifications/types.js";
 
 export type AgentSessionRecord = {
   id: string;
@@ -34,6 +35,7 @@ export type AgentSessionStore = {
     workspaceId: string,
     agentSessionId: string
   ): Promise<AgentSessionRecord | null>;
+  findNoticeSubject?(agentSessionId: string): Promise<NoticeSubject | null>;
   listForWorkspace(workspaceId: string): Promise<AgentSessionRecord[]>;
   listEventsForSession?(
     workspaceId: string,

@@ -7,6 +7,7 @@ import { canStart, runLifecycleAction } from "../lifecycle";
 import { WorkspaceStatusLabel } from "../status";
 import { ActivityPanel } from "./activity-panel";
 import { AgentPanel } from "./agent-panel";
+import { reviewPromptFor, type DiffComment } from "./diff-model";
 import { DeleteWorkspaceButton } from "./delete-workspace-button";
 import { FilesPanel } from "./files-panel";
 import { GitPanel } from "./git-panel";
@@ -37,6 +38,9 @@ export function WorkspaceView({
   const [activeTab, setActiveTab] = useState<WorkspaceTab>("terminal");
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Kept here, because the Git and agent panels are removed when another tab opens.
+  const [comments, setComments] = useState<DiffComment[]>([]);
+  const [prompt, setPrompt] = useState("");
   const isRunning = workspace.status === "RUNNING";
   // These panels hold a live shell and unsaved edits, so they stay mounted once opened.
   const [opened, setOpened] = useState({ files: false, terminal: true });
@@ -48,7 +52,36 @@ export function WorkspaceView({
       setActiveTab(fromHash);
       setOpened({ files: fromHash === "files", terminal: fromHash === "terminal" });
     }
+
+    // The service worker asks which tab is open, and opens the one of a notification.
+    const answerServiceWorker = (event: MessageEvent) => {
+      const { hash, type } = (event.data ?? {}) as { hash?: unknown; type?: unknown };
+
+      if (type === "watching") {
+        event.ports[0]?.postMessage(window.location.hash === hash);
+        return;
+      }
+
+      const tab = typeof hash === "string" ? hash.slice(1) : "";
+
+      if (type === "open" && isTab(tab)) {
+        selectTab(tab);
+      }
+    };
+
+    navigator.serviceWorker?.addEventListener("message", answerServiceWorker);
+
+    return () =>
+      navigator.serviceWorker?.removeEventListener("message", answerServiceWorker);
   }, []);
+
+  const sendComments = () => {
+    setPrompt((current) =>
+      [current.trim(), reviewPromptFor(comments)].filter(Boolean).join("\n\n")
+    );
+    setComments([]);
+    selectTab("agent");
+  };
 
   const selectTab = (tab: WorkspaceTab) => {
     setActiveTab(tab);
@@ -132,7 +165,7 @@ export function WorkspaceView({
           </div>
           {workspace.defaultBranch ? (
             <div>
-              <dt>Branch</dt>
+              <dt>Default branch</dt>
               <dd>{workspace.defaultBranch}</dd>
             </div>
           ) : null}
@@ -192,7 +225,25 @@ export function WorkspaceView({
         {activeTab === "activity" ? (
           <ActivityPanel workspaceId={workspace.id} />
         ) : isRunning ? (
-          <WorkspaceTool tab={activeTab} workspaceId={workspace.id} />
+          <>
+            {activeTab === "agent" ? (
+              <AgentPanel
+                onPromptChange={setPrompt}
+                prompt={prompt}
+                workspaceId={workspace.id}
+              />
+            ) : null}
+            {activeTab === "git" ? (
+              <GitPanel
+                comments={comments}
+                defaultBranch={workspace.defaultBranch}
+                onCommentsChange={setComments}
+                onSendComments={sendComments}
+                workspaceId={workspace.id}
+              />
+            ) : null}
+            {activeTab === "preview" ? <PreviewPanel workspaceId={workspace.id} /> : null}
+          </>
         ) : (
           <div className="empty">
             <h2>{workspace.containerId ? "This workspace is stopped" : "No container"}</h2>
@@ -207,23 +258,4 @@ export function WorkspaceView({
       </div>
     </>
   );
-}
-
-function WorkspaceTool({
-  tab,
-  workspaceId
-}: {
-  tab: WorkspaceTab;
-  workspaceId: string;
-}) {
-  switch (tab) {
-    case "agent":
-      return <AgentPanel workspaceId={workspaceId} />;
-    case "git":
-      return <GitPanel workspaceId={workspaceId} />;
-    case "preview":
-      return <PreviewPanel workspaceId={workspaceId} />;
-    default:
-      return null;
-  }
 }

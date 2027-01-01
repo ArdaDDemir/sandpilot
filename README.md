@@ -30,11 +30,13 @@ machine you control.
 | Workspaces | Create, clone, start, stop and delete Docker-backed workspaces |
 | Terminal | Full shell in the browser, as a non-root user |
 | Files | Browse and edit text files up to 1 MB |
-| Git | Status, diff, stage, commit and push |
+| Git | Branches, diff, stage, commit, push and GitHub pull requests |
+| Review | Comment on lines of a diff and send the comments to the agent |
+| Notifications | Know when an agent finishes or needs an answer, [also on your phone](docs/notifications.md) |
 | Previews | Open a dev server running in a workspace, with live reload, after the same login |
 | Activity | Audit events for workspace, file, Git, preview and provider actions |
 | Codex | Sign in, then start, resume and stop sessions |
-| GitHub | Personal access token for private clones and HTTPS push |
+| GitHub | Personal access token for private clones, HTTPS push and pull requests |
 | Claude Code, OpenCode | Start, resume and stop sessions with your API key. Needs the [optional image](docs/provider-auth.md#claude-code) |
 
 <p>
@@ -127,7 +129,8 @@ See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 - [First run](docs/first-run.md)
 - [Install on Ubuntu](docs/install-ubuntu.md)
-- [Workspaces](docs/workspaces.md), [provider auth](docs/provider-auth.md) and [previews](docs/preview.md)
+- [Workspaces](docs/workspaces.md), [provider auth](docs/provider-auth.md), [previews](docs/preview.md)
+  and [notifications](docs/notifications.md)
 - [Security](docs/security.md) and [known limitations](docs/known-limitations.md)
 - [Operations: backup, restore and cleanup](docs/operations.md)
 - [Roadmap](docs/roadmap.md) and [changelog](CHANGELOG.md)

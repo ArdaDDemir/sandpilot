@@ -18,7 +18,10 @@ const actionTitles: Record<string, string> = {
   "workspace.created": "Workspace created",
   "workspace.deleted": "Workspace deleted",
   "workspace.file_saved": "File saved",
+  "workspace.git_branch_created": "Git branch created",
+  "workspace.git_branch_switched": "Git branch switched",
   "workspace.git_committed": "Git commit created",
+  "workspace.git_pull_request_opened": "Pull request opened",
   "workspace.git_pushed": "Git branch pushed",
   "workspace.git_staged": "Git paths staged",
   "workspace.git_unstaged": "Git paths unstaged",
@@ -36,6 +39,7 @@ const metadataLabels: Record<string, string> = {
   path: "Path",
   pathCount: "Path count",
   provider: "Provider",
+  pullRequest: "Pull request",
   remote: "Remote",
   repoUrl: "Repository",
   size: "Size"

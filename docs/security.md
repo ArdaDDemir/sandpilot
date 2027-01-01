@@ -66,6 +66,10 @@ Any code in a workspace can read the Codex login mounted there, the API key of a
 Protect `SANDPILOT_SECRETS_DIR` with restrictive host permissions and regular backups appropriate for secrets.
 See [Alpha operations](operations.md) for backup and restore commands.
 
+## Notifications
+
+Notifications leave your server through the push service of the browser. They contain the agent name and the workspace name, encrypted for the browser, and never agent output. The API sends requests only to the push services of Chrome, Firefox, Safari and Edge, so an account cannot point it at other hosts. See [Notifications](notifications.md#privacy).
+
 ## Preview Ports
 
 Preview URLs may expose dev servers running inside workspaces. Those servers may include debug routes, environment-derived data, local cookies, or application state.

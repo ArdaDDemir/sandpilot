@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   createWorkspaceGitService,
+  parseGitBranchRefs,
   parseGitStatusPorcelain,
   sanitizeGitOutput,
   type DockerWorkspaceGitClient
@@ -10,10 +11,24 @@ import {
   buildGitCommitArgs,
   buildGitPushArgs,
   buildGitStageArgs,
+  buildGitSwitchArgs,
   buildGitUnstageArgs,
   buildGitCurrentBranchArgs
 } from "./docker-git-client.js";
+import { parseGitHubRemote, validateGitBranchName } from "@sandpilot/shared";
 import { githubAuthEnv } from "./github-auth-env.js";
+
+const unusedBranchMethods = {
+  async branches(): Promise<never> {
+    throw new Error("not used");
+  },
+  async remoteUrl(): Promise<never> {
+    throw new Error("not used");
+  },
+  async switchBranch(): Promise<never> {
+    throw new Error("not used");
+  }
+};
 
 test("git status parser returns staged and unstaged file state", () => {
   assert.deepEqual(
@@ -72,6 +87,7 @@ test("git credentials are scoped to github.com and omitted when absent", () => {
 test("workspace git service reads status and diff through docker client", async () => {
   const calls: unknown[] = [];
   const client: DockerWorkspaceGitClient = {
+    ...unusedBranchMethods,
     async commit() {
       throw new Error("not used");
     },
@@ -122,6 +138,7 @@ test("workspace git service reads status and diff through docker client", async 
 test("workspace git service rejects dangerous diff paths before docker calls", async () => {
   let called = false;
   const client: DockerWorkspaceGitClient = {
+    ...unusedBranchMethods,
     async commit() {
       throw new Error("not used");
     },
@@ -164,6 +181,7 @@ test("workspace git service stages and unstages normalized paths", async () => {
     stderr: ""
   };
   const client: DockerWorkspaceGitClient = {
+    ...unusedBranchMethods,
     async commit() {
       throw new Error("not used");
     },
@@ -213,6 +231,7 @@ test("workspace git service stages and unstages normalized paths", async () => {
 test("workspace git service rejects dangerous stage paths before docker calls", async () => {
   let called = false;
   const client: DockerWorkspaceGitClient = {
+    ...unusedBranchMethods,
     async commit() {
       throw new Error("not used");
     },
@@ -254,6 +273,7 @@ test("workspace git service rejects dangerous stage paths before docker calls", 
 test("workspace git service validates commit messages", async () => {
   const service = createWorkspaceGitService({
     dockerClient: {
+      ...unusedBranchMethods,
       async commit() {
         throw new Error("not used");
       },
@@ -295,6 +315,7 @@ test("workspace git service defaults push branch from current branch", async () 
   };
   const service = createWorkspaceGitService({
     dockerClient: {
+      ...unusedBranchMethods,
       async commit() {
         throw new Error("not used");
       },
@@ -348,6 +369,7 @@ test("workspace git service defaults push branch from current branch", async () 
 test("workspace git service reports missing git identity clearly", async () => {
   const service = createWorkspaceGitService({
     dockerClient: {
+      ...unusedBranchMethods,
       async commit() {
         throw new Error("Author identity unknown\nunable to auto-detect email address");
       },
@@ -399,4 +421,121 @@ test("git output sanitizer redacts URL credentials", () => {
     sanitizeGitOutput("fatal: https://user:secret@example.com/repo.git failed"),
     "fatal: https://[redacted]@example.com/repo.git failed"
   );
+});
+
+test("branch list merges local and remote names", () => {
+  assert.deepEqual(
+    parseGitBranchRefs(
+      [
+        "refs/heads/main",
+        "refs/heads/origin/odd",
+        "refs/remotes/origin/HEAD",
+        "refs/remotes/origin/main",
+        "refs/remotes/origin/feat/login",
+        ""
+      ].join("\n")
+    ),
+    ["main", "origin/odd", "feat/login"]
+  );
+});
+
+test("GitHub remotes are recognised without keeping credentials", () => {
+  const repository = { name: "my.repo", owner: "example" };
+
+  for (const remote of [
+    "https://github.com/example/my.repo.git",
+    "https://github.com/example/my.repo/",
+    "https://user:password@github.com/example/my.repo",
+    "git@github.com:example/my.repo.git",
+    "ssh://git@github.com/example/my.repo.git"
+  ]) {
+    assert.deepEqual(parseGitHubRemote(remote), repository, remote);
+  }
+
+  for (const remote of [
+    "https://gitlab.com/example/repo.git",
+    "https://github.com.example.org/example/repo",
+    "https://example.org/github.com/example/repo",
+    "https://example.org/@github.com/example/repo",
+    "https://github.com/example/..",
+    "https://github.com/example/repo/extra"
+  ]) {
+    assert.equal(parseGitHubRemote(remote), null, remote);
+  }
+});
+
+test("branch names that Git refuses are rejected early", () => {
+  for (const name of ["feat/login", "fix-1.2", "a_b"]) {
+    assert.deepEqual(validateGitBranchName(name), { branch: name, ok: true });
+  }
+
+  for (const name of [
+    "",
+    "-c",
+    "HEAD",
+    "a..b",
+    "a b",
+    "/a",
+    "a/",
+    "a//b",
+    ".a",
+    "a/.b",
+    "a.",
+    "a.lock",
+    "a\nb",
+    "a;b",
+    null
+  ]) {
+    assert.equal(validateGitBranchName(name).ok, false, String(name));
+  }
+});
+
+test("workspace git service lists and switches branches", async () => {
+  const switched: unknown[] = [];
+  const unused = async (): Promise<never> => {
+    throw new Error("not used");
+  };
+  const service = createWorkspaceGitService({
+    dockerClient: {
+      async branches() {
+        return "refs/heads/main\n";
+      },
+      commit: unused,
+      async currentBranch() {
+        return "main\n";
+      },
+      diff: unused,
+      push: unused,
+      async remoteUrl({ remote }) {
+        assert.equal(remote, "origin");
+        return "https://user:password@github.com/example/repo.git";
+      },
+      stage: unused,
+      status: unused,
+      async switchBranch(input) {
+        switched.push(input);
+        return { exitCode: 0, stderr: "Switched to a new branch", stdout: "" };
+      },
+      unstage: unused
+    }
+  });
+
+  assert.deepEqual(await service.branches("container_1"), {
+    branches: ["main"],
+    current: "main",
+    github: { name: "repo", owner: "example" }
+  });
+  assert.equal("error" in (await service.switchBranch("container_1", "--detach", false)), true);
+  assert.deepEqual(switched, []);
+  assert.deepEqual(await service.switchBranch("container_1", " feat/a ", true), {
+    branch: "feat/a",
+    exitCode: 0,
+    stderr: "Switched to a new branch",
+    stdout: ""
+  });
+  assert.deepEqual(switched, [
+    { branch: "feat/a", containerId: "container_1", create: true }
+  ]);
+  assert.deepEqual(buildGitSwitchArgs("feat/a", true), ["switch", "--create", "feat/a"]);
+  assert.deepEqual(buildGitSwitchArgs("main", false), ["switch", "main"]);
 });

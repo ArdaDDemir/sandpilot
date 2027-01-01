@@ -1,22 +1,30 @@
 import type {
   GitChangedFile,
   RpcResult,
+  WorkspaceGitBranchesResponse,
   WorkspaceGitCommandResult,
   WorkspaceGitCommitResponse,
   WorkspaceGitDiffResponse,
   WorkspaceGitPushResponse,
   WorkspaceGitStageResponse,
   WorkspaceGitStatusResponse,
+  WorkspaceGitSwitchResponse,
   WorkspaceGitUnstageResponse
 } from "@sandpilot/shared";
 import {
   parseGitBranchName,
+  parseGitHubRemote,
+  validateGitBranchName,
   validateGitCommitMessage,
   validateOptionalGitRef
 } from "@sandpilot/shared";
 import { normalizeWorkspacePath } from "../workspace-files/file-paths.js";
 
 export type DockerWorkspaceGitClient = {
+  /** Output of `git for-each-ref` with full reference names. */
+  branches(input: {
+    containerId: string;
+  }): Promise<string>;
   commit(input: {
     containerId: string;
     message: string;
@@ -34,6 +42,11 @@ export type DockerWorkspaceGitClient = {
     gitAuthHeader?: string | null;
     remote: string;
   }): Promise<WorkspaceGitCommandResult>;
+  /** Null when there is no such remote. */
+  remoteUrl(input: {
+    containerId: string;
+    remote: string;
+  }): Promise<string | null>;
   stage(input: {
     containerId: string;
     paths: string[];
@@ -41,6 +54,11 @@ export type DockerWorkspaceGitClient = {
   status(input: {
     containerId: string;
   }): Promise<string>;
+  switchBranch(input: {
+    branch: string;
+    containerId: string;
+    create: boolean;
+  }): Promise<WorkspaceGitCommandResult>;
   unstage(input: {
     containerId: string;
     paths: string[];
@@ -48,6 +66,7 @@ export type DockerWorkspaceGitClient = {
 };
 
 export type WorkspaceGitService = {
+  branches(containerId: string): Promise<RpcResult<WorkspaceGitBranchesResponse>>;
   commit(
     containerId: string,
     message: string
@@ -67,6 +86,11 @@ export type WorkspaceGitService = {
     paths: string[]
   ): Promise<RpcResult<WorkspaceGitStageResponse>>;
   status(containerId: string): Promise<RpcResult<WorkspaceGitStatusResponse>>;
+  switchBranch(
+    containerId: string,
+    branch: string,
+    create: boolean
+  ): Promise<RpcResult<WorkspaceGitSwitchResponse>>;
   unstage(
     containerId: string,
     paths: string[]
@@ -132,6 +156,23 @@ export const parseGitStatusPorcelain = (output: string): GitChangedFile[] => {
   return files;
 };
 
+/** Takes full names, because a local branch can be called origin/main as well. */
+export const parseGitBranchRefs = (output: string): string[] => {
+  const names = output.split("\n").flatMap((line) => {
+    const ref = line.trim();
+
+    if (ref.startsWith("refs/heads/")) {
+      return [ref.slice("refs/heads/".length)];
+    }
+
+    return ref.startsWith("refs/remotes/origin/") && ref !== "refs/remotes/origin/HEAD"
+      ? [ref.slice("refs/remotes/origin/".length)]
+      : [];
+  });
+
+  return Array.from(new Set(names));
+};
+
 export const sanitizeGitOutput = (output: string) => {
   return output
     .replace(/\b(https?:\/\/)([^:\s/@]+):([^@\s]+)@/giu, "$1[redacted]@")
@@ -149,6 +190,10 @@ const gitErrorMessage = (error: unknown) => {
     /git user\.(name|email) is not configured/iu.test(message)
   ) {
     return "Git user.name and user.email are not configured. Configure them inside the workspace before committing.";
+  }
+
+  if (/not a git repository/iu.test(message)) {
+    return "This workspace has no Git repository. Run git init or git clone in the terminal.";
   }
 
   if (/could not read Username/iu.test(message)) {
@@ -213,6 +258,47 @@ export const createWorkspaceGitService = ({
   dockerClient: DockerWorkspaceGitClient;
 }): WorkspaceGitService => {
   return {
+    async branches(containerId) {
+      try {
+        const [refs, current, remoteUrl] = await Promise.all([
+          dockerClient.branches({ containerId }),
+          dockerClient.currentBranch({ containerId }),
+          dockerClient.remoteUrl({ containerId, remote: "origin" })
+        ]);
+
+        return {
+          branches: parseGitBranchRefs(refs),
+          current: parseGitBranchName(current),
+          github: remoteUrl ? parseGitHubRemote(remoteUrl) : null
+        };
+      } catch (error) {
+        return gitOperationError(error);
+      }
+    },
+    async switchBranch(containerId, inputBranch, create) {
+      const validated = validateGitBranchName(inputBranch);
+
+      if (!validated.ok) {
+        return invalidGitInput(validated.error);
+      }
+
+      try {
+        const result = await dockerClient.switchBranch({
+          branch: validated.branch,
+          containerId,
+          create
+        });
+
+        return {
+          branch: validated.branch,
+          exitCode: result.exitCode,
+          stderr: sanitizeGitOutput(result.stderr),
+          stdout: sanitizeGitOutput(result.stdout)
+        };
+      } catch (error) {
+        return gitOperationError(error);
+      }
+    },
     async commit(containerId, inputMessage) {
       const validated = validateGitCommitMessage(inputMessage);
 

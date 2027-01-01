@@ -32,7 +32,7 @@ const keyForms: Record<
     placeholder: "sk-ant-api..."
   },
   GITHUB: {
-    help: "Used to clone and push over HTTPS. Create a fine-grained token limited to the repositories you need, with Contents set to read and write. Code in a workspace can observe the token while Git runs.",
+    help: "Used to clone and push over HTTPS and to open pull requests. Create a fine-grained token limited to the repositories you need, with Contents and Pull requests set to read and write. Code in a workspace can observe the token while Git runs.",
     label: "Personal access token",
     placeholder: "github_pat_..."
   },

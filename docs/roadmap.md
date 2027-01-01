@@ -29,7 +29,8 @@ diagnostics, and sanitized output.
 
 ### Phase 5: Git Diff
 
-Workspace Git status, selected diffs, stage, unstage, commit, and push flows.
+Workspace Git status, selected diffs, comments for the agent, branches, stage, unstage,
+commit, push, and GitHub pull requests.
 
 ### Phase 6: Preview Ports
 
@@ -40,6 +41,11 @@ preview, WebSockets and live reload.
 
 Backend audit events and a workspace Activity tab for provider, workspace,
 file, Git, and preview actions.
+
+### Phase 8: Daily Use
+
+Notifications when an agent needs attention, and a dashboard that can be installed on a
+phone.
 
 ## Current Phase: Alpha Hardening
 
@@ -57,6 +63,8 @@ Make the local/self-hosted alpha easier to trust and operate:
 
 ## Next
 
+- Keeping provider keys outside the workspace container, and limiting which hosts a
+  workspace can reach.
 - Ending preview access when the user logs out.
 - Detecting listening ports, so that previews need no port number.
 

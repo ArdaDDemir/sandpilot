@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { apiUrl } from "./api";
+import { disableNotifications } from "./notifications";
 
 export function LogoutButton() {
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -10,6 +11,8 @@ export function LogoutButton() {
     setIsSubmitting(true);
 
     try {
+      // The next person at this browser must not see notifications of this account.
+      await disableNotifications().catch(() => undefined);
       await fetch(`${apiUrl}/auth/logout`, {
         method: "POST",
         credentials: "include"

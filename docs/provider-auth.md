@@ -116,12 +116,13 @@ pnpm dev:safe
 
 GitHub uses a personal access token. Sandpilot verifies the token with GitHub,
 stores it encrypted in the database, and never returns it to the browser. It is
-used when Sandpilot clones from or pushes to `https://github.com`, and is not sent
-to other hosts.
+used when Sandpilot clones from or pushes to `https://github.com` and when it opens a
+pull request, and is not sent to other hosts.
 
 Create a fine-grained token limited to the repositories you need, with `Contents`
-set to read and write. Code running in the workspace can read the token while a
-clone or push is in progress.
+set to read and write. Set `Pull requests` to read and write as well to open pull requests
+from the Git tab. Code running in the workspace can read the token while a clone or push is
+in progress.
 
 OAuth app/device flows and SSH key management are future work.
 

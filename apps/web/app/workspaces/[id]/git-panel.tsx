@@ -9,8 +9,15 @@ import type {
   WorkspaceGitStatusResponse
 } from "@sandpilot/shared";
 import { apiUrl, errorMessageFrom } from "../../api";
+import { BranchForms } from "./branch-forms";
+import type { DiffComment } from "./diff-model";
+import { DiffViewer } from "./diff-viewer";
 
 type GitPanelProps = {
+  comments: DiffComment[];
+  defaultBranch: string | null;
+  onCommentsChange: (comments: DiffComment[]) => void;
+  onSendComments: () => void;
   workspaceId: string;
 };
 
@@ -26,23 +33,13 @@ const statusLabel = (file: GitChangedFile) => {
   return `${file.status} unstaged`;
 };
 
-const diffLineClass = (line: string) => {
-  if (line.startsWith("@@")) {
-    return "diff-line diff-hunk";
-  }
-
-  if (line.startsWith("+") && !line.startsWith("+++")) {
-    return "diff-line diff-added";
-  }
-
-  if (line.startsWith("-") && !line.startsWith("---")) {
-    return "diff-line diff-removed";
-  }
-
-  return "diff-line";
-};
-
-export function GitPanel({ workspaceId }: GitPanelProps) {
+export function GitPanel({
+  comments,
+  defaultBranch,
+  onCommentsChange,
+  onSendComments,
+  workspaceId
+}: GitPanelProps) {
   const [diff, setDiff] = useState<WorkspaceGitDiffResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [files, setFiles] = useState<GitChangedFile[]>([]);
@@ -53,9 +50,9 @@ export function GitPanel({ workspaceId }: GitPanelProps) {
   const [operation, setOperation] = useState<string | null>(null);
   const [pushBranch, setPushBranch] = useState("");
   const [pushRemote, setPushRemote] = useState("");
+  const [revision, setRevision] = useState(0);
   const [selectedPath, setSelectedPath] = useState<string | null>(null);
 
-  const diffLines = useMemo(() => diff?.diff.split(/\r?\n/) ?? [], [diff]);
   const unstagedPaths = useMemo(
     () => files.filter((file) => file.unstaged).map((file) => file.path),
     [files]
@@ -129,6 +126,15 @@ export function GitPanel({ workspaceId }: GitPanelProps) {
     }
   };
 
+  const reload = async () => {
+    setRevision((current) => current + 1);
+    await loadStatus();
+
+    if (diff) {
+      await loadDiff(selectedPath);
+    }
+  };
+
   const formatCommandResult = (
     body: WorkspaceGitCommandResult | WorkspaceGitPushResponse,
     fallback: string
@@ -184,13 +190,7 @@ export function GitPanel({ workspaceId }: GitPanelProps) {
         setCommitMessage("");
       }
 
-      await loadStatus();
-
-      if (selectedPath) {
-        await loadDiff(selectedPath);
-      } else if (diff) {
-        await loadDiff(null);
-      }
+      await reload();
     } catch {
       setError(`Git ${action} failed`);
     } finally {
@@ -213,7 +213,7 @@ export function GitPanel({ workspaceId }: GitPanelProps) {
           <button
             className="secondary-button"
             disabled={loadingStatus}
-            onClick={() => loadStatus()}
+            onClick={() => void reload()}
             type="button"
           >
             Refresh
@@ -258,9 +258,11 @@ export function GitPanel({ workspaceId }: GitPanelProps) {
 
         <div className="git-file-list" aria-busy={loadingStatus}>
           {files.length === 0 ? (
-            <p className="file-empty">
-              {loadingStatus ? "Loading changes..." : "No changes. The working tree is clean."}
-            </p>
+            error && !loadingStatus ? null : (
+              <p className="file-empty">
+                {loadingStatus ? "Loading changes..." : "No changes. The working tree is clean."}
+              </p>
+            )
           ) : (
             files.map((file) => (
               <div
@@ -323,42 +325,51 @@ export function GitPanel({ workspaceId }: GitPanelProps) {
           )}
         </div>
 
-        <form
-          className="git-command-form"
-          onSubmit={(event) => {
-            event.preventDefault();
-            void runGitCommand(
-              "commit",
-              {
-                message: commitMessage
-              },
-              "Committed staged changes."
-            );
-          }}
+        <BranchForms
+          defaultBranch={defaultBranch}
+          disabled={operation !== null}
+          onChanged={() => void reload()}
+          onError={setError}
+          revision={revision}
+          workspaceId={workspaceId}
         >
-          <label>
-            Commit message
-            <textarea
-              minLength={1}
-              maxLength={500}
-              onChange={(event) => setCommitMessage(event.target.value)}
-              placeholder="Describe the change"
-              required
-              rows={3}
-              value={commitMessage}
-            />
-          </label>
-          <button
-            disabled={!commitMessage.trim() || operation !== null}
-            type="submit"
+          <form
+            className="git-command-form"
+            onSubmit={(event) => {
+              event.preventDefault();
+              void runGitCommand(
+                "commit",
+                {
+                  message: commitMessage
+                },
+                "Committed staged changes."
+              );
+            }}
           >
-            Commit
-          </button>
-          <p className="helper-text">
-            Set Git user.name and user.email in the terminal before your first
-            commit.
-          </p>
-        </form>
+            <label>
+              Commit message
+              <textarea
+                minLength={1}
+                maxLength={500}
+                onChange={(event) => setCommitMessage(event.target.value)}
+                placeholder="Describe the change"
+                required
+                rows={3}
+                value={commitMessage}
+              />
+            </label>
+            <button
+              disabled={!commitMessage.trim() || operation !== null}
+              type="submit"
+            >
+              Commit
+            </button>
+            <p className="helper-text">
+              Set Git user.name and user.email in the terminal before your first
+              commit.
+            </p>
+          </form>
+        </BranchForms>
 
         <form
           className="git-command-form"
@@ -414,21 +425,37 @@ export function GitPanel({ workspaceId }: GitPanelProps) {
                     : "Select a changed file"}
             </p>
           </div>
+          {comments.length > 0 ? (
+            <div className="provider-actions">
+              <button
+                className="secondary-button"
+                onClick={() => onCommentsChange([])}
+                type="button"
+              >
+                Discard
+              </button>
+              <button onClick={onSendComments} type="button">
+                {comments.length === 1
+                  ? "Send 1 comment to the agent"
+                  : `Send ${comments.length} comments to the agent`}
+              </button>
+            </div>
+          ) : diff?.diff.trim() ? (
+            <p>Select a line number to comment.</p>
+          ) : null}
         </div>
 
         {diff ? (
           diff.diff.trim().length > 0 ? (
-            <pre className="diff-viewer" aria-label="Unified diff">
-              {diffLines.map((line, index) => (
-                <span className={diffLineClass(line)} key={`${index}:${line}`}>
-                  {line || " "}
-                </span>
-              ))}
-            </pre>
+            <DiffViewer
+              comments={comments}
+              diff={diff.diff}
+              onChange={onCommentsChange}
+            />
           ) : (
             <div className="file-placeholder">
               <h2>No diff output</h2>
-              <p>Git did not return a tracked diff for this selection.</p>
+              <p>New files are not part of this diff. Choose one in the list to see it.</p>
             </div>
           )
         ) : (

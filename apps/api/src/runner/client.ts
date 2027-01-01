@@ -30,6 +30,8 @@ import type {
   WorkspaceFilesListResponse,
   WorkspaceFileWriteRequest,
   WorkspaceFileWriteResponse,
+  WorkspaceGitBranchesRequest,
+  WorkspaceGitBranchesResponse,
   WorkspaceGitDiffRequest,
   WorkspaceGitDiffResponse,
   WorkspaceGitCommitRequest,
@@ -40,6 +42,8 @@ import type {
   WorkspaceGitStageResponse,
   WorkspaceGitStatusRequest,
   WorkspaceGitStatusResponse,
+  WorkspaceGitSwitchRequest,
+  WorkspaceGitSwitchResponse,
   WorkspaceGitUnstageRequest,
   WorkspaceGitUnstageResponse,
   WorkspacePreviewProxyRequest,
@@ -116,6 +120,12 @@ export type RunnerClient = {
   getWorkspaceGitDiff?(
     request: WorkspaceGitDiffRequest
   ): Promise<RpcResult<WorkspaceGitDiffResponse>>;
+  getWorkspaceGitBranches?(
+    request: WorkspaceGitBranchesRequest
+  ): Promise<RpcResult<WorkspaceGitBranchesResponse>>;
+  switchWorkspaceGitBranch?(
+    request: WorkspaceGitSwitchRequest
+  ): Promise<RpcResult<WorkspaceGitSwitchResponse>>;
   stageWorkspaceGit?(
     request: WorkspaceGitStageRequest
   ): Promise<RpcResult<WorkspaceGitStageResponse>>;
@@ -374,6 +384,18 @@ export const createRunnerClient = (
     async getWorkspaceGitDiff(request) {
       return postJson<WorkspaceGitDiffResponse>(
         "/rpc/workspaces/git/diff",
+        request
+      );
+    },
+    async getWorkspaceGitBranches(request) {
+      return postJson<WorkspaceGitBranchesResponse>(
+        "/rpc/workspaces/git/branches",
+        request
+      );
+    },
+    async switchWorkspaceGitBranch(request) {
+      return postJson<WorkspaceGitSwitchResponse>(
+        "/rpc/workspaces/git/switch",
         request
       );
     },

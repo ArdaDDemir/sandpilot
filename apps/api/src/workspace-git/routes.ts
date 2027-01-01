@@ -1,21 +1,27 @@
 import type { SessionCookieOptions } from "../auth/session.js";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type {
+  WorkspaceGitBranchesResponse,
   WorkspaceGitCommandResult,
   WorkspaceGitPushResponse,
   WorkspaceGitDiffResponse,
-  WorkspaceGitStatusResponse
+  WorkspaceGitStatusResponse,
+  WorkspaceGitSwitchResponse,
+  WorkspacePullRequestResponse
 } from "@sandpilot/shared";
 import {
+  validateGitBranchName,
   validateGitCommitMessage,
   validateGitPathList,
-  validateOptionalGitRef
+  validateOptionalGitRef,
+  validatePullRequestInput
 } from "@sandpilot/shared";
 import { recordAuditEvent } from "../audit-events/record.js";
 import type { AuditEventStore } from "../audit-events/types.js";
 import { createAuthMiddleware } from "../auth/routes.js";
 import type { AuthUserStore } from "../auth/types.js";
-import { githubAuthHeaderFor } from "../providers/github-auth-header.js";
+import { githubAuthHeaderFor, githubTokenFor } from "../providers/github-auth-header.js";
+import { openPullRequest, type OpenPullRequest } from "../providers/github-pull-request.js";
 import type { ProviderAccountStore } from "../providers/types.js";
 import type { RunnerClient } from "../runner/client.js";
 import type { WorkspaceStore } from "../workspaces/types.js";
@@ -23,6 +29,7 @@ import type { WorkspaceStore } from "../workspaces/types.js";
 type WorkspaceGitRouteOptions = {
   auditEventStore?: AuditEventStore;
   authSecret: string;
+  openPullRequest?: OpenPullRequest;
   sessionCookie: SessionCookieOptions;
   providerStore?: ProviderAccountStore;
   runnerClient: RunnerClient;
@@ -112,6 +119,15 @@ const badRequest = (reply: FastifyReply, message: string) => {
   });
 };
 
+const runnerNotConfigured = (reply: FastifyReply, operation: string) => {
+  reply.code(502).send({
+    error: {
+      code: "RUNNER_UNAVAILABLE",
+      message: `Runner workspace git ${operation} RPC is not configured`
+    }
+  });
+};
+
 export const registerWorkspaceGitRoutes = async (
   server: FastifyInstance,
   options: WorkspaceGitRouteOptions
@@ -186,6 +202,201 @@ export const registerWorkspaceGitRoutes = async (
       }
 
       return result;
+    }
+  );
+
+  server.get<{ Params: { id: string } }>(
+    "/workspaces/:id/git/branches",
+    {
+      preHandler: authenticate
+    },
+    async (request, reply): Promise<WorkspaceGitBranchesResponse | undefined> => {
+      const workspace = await getOwnedWorkspaceContainer(request, reply, options);
+
+      if (!workspace) {
+        return undefined;
+      }
+
+      if (!options.runnerClient.getWorkspaceGitBranches) {
+        runnerNotConfigured(reply, "branches");
+        return undefined;
+      }
+
+      const result = await options.runnerClient.getWorkspaceGitBranches({
+        containerId: workspace.containerId
+      });
+
+      if ("error" in result) {
+        sendRunnerError(reply, result.error);
+        return undefined;
+      }
+
+      return result;
+    }
+  );
+
+  server.post<{
+    Params: { id: string };
+    Body: { branch?: unknown; create?: unknown };
+  }>(
+    "/workspaces/:id/git/switch",
+    {
+      preHandler: authenticate
+    },
+    async (request, reply): Promise<WorkspaceGitSwitchResponse | undefined> => {
+      const branch = validateGitBranchName(request.body?.branch);
+
+      if (!branch.ok) {
+        badRequest(reply, branch.error);
+        return undefined;
+      }
+
+      const workspace = await getOwnedWorkspaceContainer(request, reply, options);
+
+      if (!workspace) {
+        return undefined;
+      }
+
+      if (!options.runnerClient.switchWorkspaceGitBranch) {
+        runnerNotConfigured(reply, "switch");
+        return undefined;
+      }
+
+      const create = request.body?.create === true;
+      const result = await options.runnerClient.switchWorkspaceGitBranch({
+        branch: branch.branch,
+        containerId: workspace.containerId,
+        create
+      });
+
+      if ("error" in result) {
+        sendRunnerError(reply, result.error);
+        return undefined;
+      }
+
+      await recordAuditEvent(options.auditEventStore, request.log, {
+        action: create ? "workspace.git_branch_created" : "workspace.git_branch_switched",
+        metadata: {
+          branch: result.branch
+        },
+        subjectId: workspace.workspaceId,
+        subjectType: "workspace_git",
+        userId: workspace.userId,
+        workspaceId: workspace.workspaceId
+      });
+
+      return result;
+    }
+  );
+
+  server.post<{ Params: { id: string }; Body: unknown }>(
+    "/workspaces/:id/git/pull-request",
+    {
+      preHandler: authenticate
+    },
+    async (request, reply): Promise<WorkspacePullRequestResponse | undefined> => {
+      const input = validatePullRequestInput(request.body);
+
+      if (!input.ok) {
+        badRequest(reply, input.error);
+        return undefined;
+      }
+
+      const workspace = await getOwnedWorkspaceContainer(request, reply, options);
+
+      if (!workspace) {
+        return undefined;
+      }
+
+      const { getWorkspaceGitBranches, pushWorkspaceGit } = options.runnerClient;
+
+      if (!getWorkspaceGitBranches || !pushWorkspaceGit) {
+        runnerNotConfigured(reply, "pull request");
+        return undefined;
+      }
+
+      const token = await githubTokenFor(options, workspace.userId);
+
+      if (!token) {
+        reply.code(409).send({
+          error: "Connect GitHub under Providers before you open a pull request."
+        });
+        return undefined;
+      }
+
+      const branches = await getWorkspaceGitBranches({
+        containerId: workspace.containerId
+      });
+
+      if ("error" in branches) {
+        sendRunnerError(reply, branches.error);
+        return undefined;
+      }
+
+      if (!branches.github) {
+        badRequest(reply, "The origin remote is not a repository on github.com.");
+        return undefined;
+      }
+
+      if (!branches.current || branches.current === input.base) {
+        badRequest(
+          reply,
+          branches.current
+            ? `The workspace is on ${input.base}, the target branch. Create a branch for your changes first.`
+            : "No branch is checked out. Create a branch for your changes first."
+        );
+        return undefined;
+      }
+
+      const pushed = await pushWorkspaceGit({
+        branch: branches.current,
+        containerId: workspace.containerId,
+        gitAuthHeader: await githubAuthHeaderFor(options, workspace.userId),
+        remote: "origin"
+      });
+
+      if ("error" in pushed) {
+        sendRunnerError(reply, pushed.error);
+        return undefined;
+      }
+
+      const result = await (options.openPullRequest ?? openPullRequest)({
+        base: input.base,
+        body: input.body,
+        draft: input.draft,
+        head: branches.current,
+        repository: branches.github,
+        title: input.title,
+        token
+      });
+
+      if (!result.ok) {
+        reply.code(502).send({
+          error: `The branch was pushed, but the pull request was not opened. ${result.message}`
+        });
+        return undefined;
+      }
+
+      await recordAuditEvent(options.auditEventStore, request.log, {
+        action: result.existing
+          ? "workspace.git_pushed"
+          : "workspace.git_pull_request_opened",
+        metadata: {
+          branch: branches.current,
+          pullRequest: result.number,
+          remote: "origin"
+        },
+        subjectId: workspace.workspaceId,
+        subjectType: "workspace_git",
+        userId: workspace.userId,
+        workspaceId: workspace.workspaceId
+      });
+
+      return {
+        existing: result.existing,
+        number: result.number,
+        url: result.url
+      };
     }
   );
 
