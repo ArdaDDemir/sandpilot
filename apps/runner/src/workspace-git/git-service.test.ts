@@ -1,33 +1,51 @@
 import assert from "node:assert/strict";
+import { execFileSync, spawnSync } from "node:child_process";
+import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { test } from "node:test";
 import {
   createWorkspaceGitService,
   parseGitBranchRefs,
   parseGitStatusPorcelain,
+  parseGitWorktrees,
   sanitizeGitOutput,
   type DockerWorkspaceGitClient
 } from "./git-service.js";
 import {
+  addWorktreeScript,
   buildGitCommitArgs,
   buildGitPushArgs,
   buildGitStageArgs,
   buildGitSwitchArgs,
   buildGitUnstageArgs,
-  buildGitCurrentBranchArgs
+  buildGitCurrentBranchArgs,
+  removeWorktreeScript
 } from "./docker-git-client.js";
 import { parseGitHubRemote, validateGitBranchName } from "@sandpilot/shared";
 
-const unusedBranchMethods = {
-  async branches(): Promise<never> {
-    throw new Error("not used");
-  },
-  async remoteUrl(): Promise<never> {
-    throw new Error("not used");
-  },
-  async switchBranch(): Promise<never> {
-    throw new Error("not used");
-  }
+const unused = async (): Promise<never> => {
+  throw new Error("not used");
 };
+
+const unusedClient: DockerWorkspaceGitClient = {
+  addWorktree: unused,
+  branches: unused,
+  commit: unused,
+  currentBranch: unused,
+  diff: unused,
+  push: unused,
+  remoteUrl: unused,
+  removeWorktree: unused,
+  stage: unused,
+  status: unused,
+  switchBranch: unused,
+  unstage: unused,
+  worktrees: unused
+};
+
+const inContainer = { containerId: "container_1" };
+const target = { ...inContainer, workingDir: "/workspace" };
 
 test("git status parser returns staged and unstaged file state", () => {
   assert.deepEqual(
@@ -84,33 +102,18 @@ test("git output shows GitHub instead of the address of the gateway", () => {
 test("workspace git service reads status and diff through docker client", async () => {
   const calls: unknown[] = [];
   const client: DockerWorkspaceGitClient = {
-    ...unusedBranchMethods,
-    async commit() {
-      throw new Error("not used");
-    },
-    async currentBranch() {
-      throw new Error("not used");
-    },
+    ...unusedClient,
     async diff(input) {
       calls.push(input);
       return "diff --git a/README.md b/README.md\n";
     },
-    async push() {
-      throw new Error("not used");
-    },
-    async stage() {
-      throw new Error("not used");
-    },
     async status() {
       return " M README.md\0";
-    },
-    async unstage() {
-      throw new Error("not used");
     }
   };
   const service = createWorkspaceGitService({ dockerClient: client });
 
-  assert.deepEqual(await service.status("container_1"), {
+  assert.deepEqual(await service.status(inContainer), {
     files: [
       {
         path: "README.md",
@@ -120,14 +123,15 @@ test("workspace git service reads status and diff through docker client", async 
       }
     ]
   });
-  assert.deepEqual(await service.diff("container_1", "README.md"), {
+  assert.deepEqual(await service.diff(inContainer, "README.md"), {
     diff: "diff --git a/README.md b/README.md\n",
     path: "README.md"
   });
   assert.deepEqual(calls, [
     {
       containerId: "container_1",
-      path: "README.md"
+      path: "README.md",
+      workingDir: "/workspace"
     }
   ]);
 });
@@ -135,33 +139,18 @@ test("workspace git service reads status and diff through docker client", async 
 test("workspace git service rejects dangerous diff paths before docker calls", async () => {
   let called = false;
   const client: DockerWorkspaceGitClient = {
-    ...unusedBranchMethods,
-    async commit() {
-      throw new Error("not used");
-    },
-    async currentBranch() {
-      throw new Error("not used");
-    },
+    ...unusedClient,
     async diff() {
       called = true;
       return "";
     },
-    async push() {
-      throw new Error("not used");
-    },
-    async stage() {
-      throw new Error("not used");
-    },
     async status() {
       return "";
-    },
-    async unstage() {
-      throw new Error("not used");
     }
   };
   const service = createWorkspaceGitService({ dockerClient: client });
 
-  assert.deepEqual(await service.diff("container_1", "../secret"), {
+  assert.deepEqual(await service.diff(inContainer, "../secret"), {
     error: {
       code: "INVALID_FILE_PATH",
       message: "File path must stay inside /workspace"
@@ -178,25 +167,10 @@ test("workspace git service stages and unstages normalized paths", async () => {
     stderr: ""
   };
   const client: DockerWorkspaceGitClient = {
-    ...unusedBranchMethods,
-    async commit() {
-      throw new Error("not used");
-    },
-    async currentBranch() {
-      throw new Error("not used");
-    },
-    async diff() {
-      throw new Error("not used");
-    },
-    async push() {
-      throw new Error("not used");
-    },
+    ...unusedClient,
     async stage(input) {
       calls.push(["stage", input]);
       return result;
-    },
-    async status() {
-      throw new Error("not used");
     },
     async unstage(input) {
       calls.push(["unstage", input]);
@@ -205,20 +179,20 @@ test("workspace git service stages and unstages normalized paths", async () => {
   };
   const service = createWorkspaceGitService({ dockerClient: client });
 
-  assert.deepEqual(await service.stage("container_1", ["./README.md"]), result);
-  assert.deepEqual(await service.unstage("container_1", ["/workspace/src/app.ts"]), result);
+  assert.deepEqual(await service.stage(inContainer, ["./README.md"]), result);
+  assert.deepEqual(await service.unstage(inContainer, ["/workspace/src/app.ts"]), result);
   assert.deepEqual(calls, [
     [
       "stage",
       {
-        containerId: "container_1",
+        ...target,
         paths: ["README.md"]
       }
     ],
     [
       "unstage",
       {
-        containerId: "container_1",
+        ...target,
         paths: ["src/app.ts"]
       }
     ]
@@ -228,19 +202,7 @@ test("workspace git service stages and unstages normalized paths", async () => {
 test("workspace git service rejects dangerous stage paths before docker calls", async () => {
   let called = false;
   const client: DockerWorkspaceGitClient = {
-    ...unusedBranchMethods,
-    async commit() {
-      throw new Error("not used");
-    },
-    async currentBranch() {
-      throw new Error("not used");
-    },
-    async diff() {
-      throw new Error("not used");
-    },
-    async push() {
-      throw new Error("not used");
-    },
+    ...unusedClient,
     async stage() {
       called = true;
       return {
@@ -248,17 +210,11 @@ test("workspace git service rejects dangerous stage paths before docker calls", 
         stdout: "",
         stderr: ""
       };
-    },
-    async status() {
-      throw new Error("not used");
-    },
-    async unstage() {
-      throw new Error("not used");
     }
   };
   const service = createWorkspaceGitService({ dockerClient: client });
 
-  assert.deepEqual(await service.stage("container_1", ["../secret"]), {
+  assert.deepEqual(await service.stage(inContainer, ["../secret"]), {
     error: {
       code: "INVALID_FILE_PATH",
       message: "File path must stay inside /workspace"
@@ -270,32 +226,11 @@ test("workspace git service rejects dangerous stage paths before docker calls", 
 test("workspace git service validates commit messages", async () => {
   const service = createWorkspaceGitService({
     dockerClient: {
-      ...unusedBranchMethods,
-      async commit() {
-        throw new Error("not used");
-      },
-      async currentBranch() {
-        throw new Error("not used");
-      },
-      async diff() {
-        throw new Error("not used");
-      },
-      async push() {
-        throw new Error("not used");
-      },
-      async stage() {
-        throw new Error("not used");
-      },
-      async status() {
-        throw new Error("not used");
-      },
-      async unstage() {
-        throw new Error("not used");
-      }
+      ...unusedClient,
     }
   });
 
-  assert.deepEqual(await service.commit("container_1", "  "), {
+  assert.deepEqual(await service.commit(inContainer, "  "), {
     error: {
       code: "INVALID_GIT_INPUT",
       message: "Commit message must be between 1 and 500 characters"
@@ -312,34 +247,19 @@ test("workspace git service defaults push branch from current branch", async () 
   };
   const service = createWorkspaceGitService({
     dockerClient: {
-      ...unusedBranchMethods,
-      async commit() {
-        throw new Error("not used");
-      },
+      ...unusedClient,
       async currentBranch(input) {
         calls.push(["currentBranch", input]);
         return "main\n";
       },
-      async diff() {
-        throw new Error("not used");
-      },
       async push(input) {
         calls.push(["push", input]);
         return result;
-      },
-      async stage() {
-        throw new Error("not used");
-      },
-      async status() {
-        throw new Error("not used");
-      },
-      async unstage() {
-        throw new Error("not used");
       }
     }
   });
 
-  assert.deepEqual(await service.push("container_1"), {
+  assert.deepEqual(await service.push(inContainer), {
     ...result,
     remote: "origin",
     branch: "main"
@@ -348,13 +268,13 @@ test("workspace git service defaults push branch from current branch", async () 
     [
       "currentBranch",
       {
-        containerId: "container_1"
+        ...target
       }
     ],
     [
       "push",
       {
-        containerId: "container_1",
+        ...target,
         gitAuthHeader: null,
         remote: "origin",
         branch: "main"
@@ -366,32 +286,14 @@ test("workspace git service defaults push branch from current branch", async () 
 test("workspace git service reports missing git identity clearly", async () => {
   const service = createWorkspaceGitService({
     dockerClient: {
-      ...unusedBranchMethods,
+      ...unusedClient,
       async commit() {
         throw new Error("Author identity unknown\nunable to auto-detect email address");
-      },
-      async currentBranch() {
-        throw new Error("not used");
-      },
-      async diff() {
-        throw new Error("not used");
-      },
-      async push() {
-        throw new Error("not used");
-      },
-      async stage() {
-        throw new Error("not used");
-      },
-      async status() {
-        throw new Error("not used");
-      },
-      async unstage() {
-        throw new Error("not used");
       }
     }
   });
 
-  assert.deepEqual(await service.commit("container_1", "initial"), {
+  assert.deepEqual(await service.commit(inContainer, "initial"), {
     error: {
       code: "GIT_OPERATION_FAILED",
       message:
@@ -489,50 +391,244 @@ test("branch names that Git refuses are rejected early", () => {
 
 test("workspace git service lists and switches branches", async () => {
   const switched: unknown[] = [];
-  const unused = async (): Promise<never> => {
-    throw new Error("not used");
-  };
   const service = createWorkspaceGitService({
     dockerClient: {
+      ...unusedClient,
       async branches() {
         return "refs/heads/main\n";
       },
-      commit: unused,
       async currentBranch() {
         return "main\n";
       },
-      diff: unused,
-      push: unused,
       async remoteUrl({ remote }) {
         assert.equal(remote, "origin");
         return "https://user:password@github.com/example/repo.git";
       },
-      stage: unused,
-      status: unused,
       async switchBranch(input) {
         switched.push(input);
         return { exitCode: 0, stderr: "Switched to a new branch", stdout: "" };
-      },
-      unstage: unused
+      }
     }
   });
 
-  assert.deepEqual(await service.branches("container_1"), {
+  assert.deepEqual(await service.branches(inContainer), {
     branches: ["main"],
     current: "main",
     github: { name: "repo", owner: "example" }
   });
-  assert.equal("error" in (await service.switchBranch("container_1", "--detach", false)), true);
+  assert.equal("error" in (await service.switchBranch(inContainer, "--detach", false)), true);
   assert.deepEqual(switched, []);
-  assert.deepEqual(await service.switchBranch("container_1", " feat/a ", true), {
+  assert.deepEqual(await service.switchBranch(inContainer, " feat/a ", true), {
     branch: "feat/a",
     exitCode: 0,
     stderr: "Switched to a new branch",
     stdout: ""
   });
   assert.deepEqual(switched, [
-    { branch: "feat/a", containerId: "container_1", create: true }
+    {
+      branch: "feat/a",
+      containerId: "container_1",
+      create: true,
+      workingDir: "/workspace"
+    }
   ]);
   assert.deepEqual(buildGitSwitchArgs("feat/a", true), ["switch", "--create", "feat/a"]);
   assert.deepEqual(buildGitSwitchArgs("main", false), ["switch", "main"]);
 });
+
+const worktreeList = [
+  "worktree /workspace\0HEAD 1111\0branch refs/heads/main\0\0",
+  "worktree /workspace/.sandpilot/worktrees/fix-list\0HEAD 1111\0branch refs/heads/fix/list\0\0",
+  "worktree /workspace/.sandpilot/worktrees/gone\0HEAD 1111\0branch refs/heads/gone\0prunable gitdir file points to non-existent location\0\0",
+  "worktree /tmp/other\0HEAD 1111\0detached\0\0"
+].join("");
+
+test("workspace git service lists the folders of agents", async () => {
+  assert.deepEqual(parseGitWorktrees(worktreeList), [
+    { branch: "main", path: "/workspace" },
+    { branch: "fix/list", path: "/workspace/.sandpilot/worktrees/fix-list" },
+    { branch: null, path: "/tmp/other" }
+  ]);
+
+  const service = createWorkspaceGitService({
+    dockerClient: {
+      ...unusedClient,
+      async worktrees(input) {
+        assert.deepEqual(input, target);
+        return worktreeList;
+      }
+    }
+  });
+
+  assert.deepEqual(await service.worktrees("container_1"), {
+    current: "main",
+    worktrees: [{ branch: "fix/list", name: "fix-list" }]
+  });
+});
+
+test("workspace git service works in the folder of an agent, and in no other", async () => {
+  const folders: string[] = [];
+  const service = createWorkspaceGitService({
+    dockerClient: {
+      ...unusedClient,
+      async status({ workingDir }) {
+        folders.push(workingDir);
+        return "";
+      }
+    }
+  });
+
+  await service.status({ ...inContainer, worktree: "fix-list" });
+  assert.deepEqual(folders, ["/workspace/.sandpilot/worktrees/fix-list"]);
+
+  for (const worktree of ["..", "../..", "a/b", "A", "-a", "a-", ".git", "a".repeat(61)]) {
+    assert.deepEqual(await service.status({ ...inContainer, worktree }), {
+      error: { code: "INVALID_GIT_INPUT", message: "There is no such folder" }
+    });
+  }
+
+  assert.equal(folders.length, 1);
+});
+
+test("workspace git service gives a branch its own folder", async () => {
+  const added: unknown[] = [];
+  const service = createWorkspaceGitService({
+    dockerClient: {
+      ...unusedClient,
+      async addWorktree({ branch, path }) {
+        if (path.endsWith("/taken")) {
+          throw new Error(`fatal: '${path}' already exists`);
+        }
+
+        if (branch === "broken") {
+          throw new Error("no commit to start from");
+        }
+
+        added.push([branch, path]);
+      },
+      worktrees: async () => worktreeList
+    }
+  });
+  const add = (branch: string, name?: string) =>
+    service.addWorktree({ branch, containerId: "container_1", name });
+
+  assert.deepEqual(await add("fix/list"), {
+    branch: "fix/list",
+    created: false,
+    name: "fix-list"
+  });
+  assert.deepEqual(added, []);
+
+  // Another branch with the same short name gets a number.
+  assert.deepEqual(await add("fix-list"), {
+    branch: "fix-list",
+    created: true,
+    name: "fix-list-2"
+  });
+  assert.deepEqual(await add("taken"), { branch: "taken", created: true, name: "taken-2" });
+  // A folder that was removed comes back in the same place.
+  assert.deepEqual(await add("feat/Login", "old-place"), {
+    branch: "feat/Login",
+    created: true,
+    name: "old-place"
+  });
+  assert.deepEqual(added, [
+    ["fix-list", "/workspace/.sandpilot/worktrees/fix-list-2"],
+    ["taken", "/workspace/.sandpilot/worktrees/taken-2"],
+    ["feat/Login", "/workspace/.sandpilot/worktrees/old-place"]
+  ]);
+
+  for (const [branch, name, message] of [
+    ["main", undefined, /^The project folder is on main\./],
+    ["fix/list", "other", /^fix\/list is open in another folder\./],
+    ["broken", undefined, /^This repository has no commit yet\./],
+    ["--force", undefined, /^Use letters/],
+    ["ok", "../x", /^There is no such folder/]
+  ] as const) {
+    const result = await add(branch, name);
+
+    assert.ok("error" in result, branch);
+    assert.match(result.error.message, message);
+  }
+});
+
+test("workspace git service asks before it removes a folder with changes", async () => {
+  const removed: unknown[] = [];
+  const service = createWorkspaceGitService({
+    dockerClient: {
+      ...unusedClient,
+      async removeWorktree({ force, path }) {
+        if (!force) {
+          throw new Error(
+            `fatal: '${path}' contains modified or untracked files, use --force to delete it`
+          );
+        }
+
+        removed.push(path);
+      }
+    }
+  });
+  const remove = (worktree: string, force: boolean) =>
+    service.removeWorktree({ containerId: "container_1", force, worktree });
+
+  assert.deepEqual(await remove("fix-list", false), {
+    error: {
+      code: "WORKTREE_HAS_CHANGES",
+      message: "This folder has changes that are not committed."
+    }
+  });
+  assert.deepEqual(await remove("fix-list", true), { status: "REMOVED" });
+  assert.equal("error" in (await remove("", true)), true);
+  assert.deepEqual(removed, ["/workspace/.sandpilot/worktrees/fix-list"]);
+});
+
+test(
+  "the worktree scripts work with Git",
+  { skip: process.platform !== "linux" },
+  async (t) => {
+    const project = await mkdtemp(path.join(tmpdir(), "sandpilot-worktree-"));
+    t.after(() => rm(project, { force: true, recursive: true }));
+    const folder = path.join(project, ".sandpilot/worktrees/fix");
+    const git = (args: string[], cwd = project) =>
+      execFileSync("git", args, { cwd, encoding: "utf8" });
+    const run = (script: string, branch: string, args: string[] = []) =>
+      spawnSync("sh", ["-c", script, "sandpilot-git", ...args], {
+        cwd: project,
+        encoding: "utf8",
+        env: { ...process.env, SANDPILOT_BRANCH: branch, SANDPILOT_WORKTREE: folder }
+      });
+
+    git(["init", "--quiet", "--initial-branch=main"]);
+    git(["config", "user.name", "Ada"]);
+    git(["config", "user.email", "ada@example.com"]);
+    assert.match(run(addWorktreeScript, "fix").stderr, /no commit to start from/);
+
+    await writeFile(path.join(project, ".gitignore"), ".env\nbuild\n");
+    await writeFile(path.join(project, ".worktreeinclude"), ".env\nnotes.txt\n");
+    git(["add", "."]);
+    git(["commit", "--quiet", "--message", "Start"]);
+    await writeFile(path.join(project, ".env"), "PORT=3000\n");
+    await writeFile(path.join(project, "build"), "ignored, but not listed");
+    await writeFile(path.join(project, "notes.txt"), "listed, but not ignored");
+
+    assert.equal(run(addWorktreeScript, "fix").status, 0);
+    assert.equal(git(["branch", "--show-current"], folder).trim(), "fix");
+    assert.deepEqual(await readdir(folder), [".env", ".git", ".gitignore", ".worktreeinclude"]);
+    assert.equal(git(["status", "--porcelain"]), "?? notes.txt\n");
+
+    await writeFile(path.join(folder, "new.txt"), "not committed");
+    assert.match(run(removeWorktreeScript, "fix").stderr, /contains modified or untracked files/);
+    assert.equal(run(removeWorktreeScript, "fix", ["--force"]).status, 0);
+    assert.equal(run(removeWorktreeScript, "fix").status, 0);
+    assert.match(git(["branch", "--list", "fix"]), /fix/);
+
+    // The branch is still there, so the folder can come back.
+    assert.equal(run(addWorktreeScript, "fix").status, 0);
+    assert.equal(git(["worktree", "list"]).trim().split("\n").length, 2);
+    assert.equal(
+      (await readFile(path.join(project, ".git/info/exclude"), "utf8")).match(/\.sandpilot/g)
+        ?.length,
+      1
+    );
+  }
+);

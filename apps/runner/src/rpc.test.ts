@@ -4,6 +4,7 @@ import { EventEmitter } from "node:events";
 import { access, mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { AgentSessionManager } from "./agent-sessions/agent-session-manager.js";
 import { createRunnerServer } from "./server.js";
 import {
   CodexAuthManager,
@@ -308,6 +309,101 @@ test("runner exposes typed codex auth and workspace RPC stubs", async () => {
     exitCode: 0,
     stderr: "",
     stdout: "ran whoami in container_1"
+  });
+
+  await server.close();
+});
+
+test("runner keeps the folder of a working agent, and reaches the agent", async () => {
+  const removed: unknown[] = [];
+  const unused = async (): Promise<never> => {
+    throw new Error("not used");
+  };
+  const agentSessionManager = new AgentSessionManager({
+    dockerClient: {
+      commandExists: async () => true,
+      isContainerRunning: async () => true,
+      openAgent: async () => ({ close() {}, resize() {}, write() {} })
+    },
+    readChat: async ({ conversation, cursor }) => ({
+      cursor: `${conversation}:1`,
+      entries: [],
+      reset: cursor === null,
+      truncated: false
+    })
+  });
+  const server = await createRunnerServer({
+    agentSessionManager,
+    codexCliAvailable: async () => false,
+    workspaceGitService: {
+      addWorktree: unused,
+      branches: unused,
+      commit: unused,
+      diff: unused,
+      push: unused,
+      async removeWorktree(request) {
+        removed.push(request);
+        return { status: "REMOVED" };
+      },
+      stage: unused,
+      status: unused,
+      switchBranch: unused,
+      unstage: unused,
+      worktrees: async () => ({ current: "main", worktrees: [] })
+    }
+  });
+  const call = async (route: string, payload: Record<string, unknown>) =>
+    (await server.inject({ method: "POST", payload, url: `/rpc/${route}` })).json();
+  const folder = { containerId: "container_1", worktree: "fix-a" };
+
+  await call("agent-sessions/start", {
+    ...folder,
+    agentSessionId: "session_1",
+    credential: null,
+    provider: "CLAUDE",
+    providerSessionId: "conversation_1",
+    workspaceId: "workspace_1"
+  });
+  assert.deepEqual(await call("agent-sessions/activities", { workspaceId: "workspace_1" }), {
+    activities: { session_1: "WORKING" }
+  });
+  assert.deepEqual(
+    await call("agent-sessions/chat", {
+      agentSessionId: "session_1",
+      containerId: "container_1",
+      provider: "CLAUDE",
+      providerSessionId: "conversation_1"
+    }),
+    {
+      activity: "WORKING",
+      cursor: "conversation_1:1",
+      entries: [],
+      question: null,
+      reset: true,
+      truncated: false
+    }
+  );
+  assert.deepEqual(
+    await call("agent-sessions/prompt", { agentSessionId: "session_1", prompt: "Hi" }),
+    { status: "SENT" }
+  );
+  assert.equal(
+    (await call("agent-sessions/answer", { agentSessionId: "session_1", option: 0, questionId: "x" }))
+      .error.code,
+    "AGENT_QUESTION_CHANGED"
+  );
+
+  assert.equal(
+    (await call("workspaces/git/worktrees/remove", { ...folder, force: true })).error.code,
+    "AGENT_SESSION_ALREADY_RUNNING"
+  );
+  assert.deepEqual(removed, []);
+  await call("agent-sessions/stop", { agentSessionId: "session_1" });
+  assert.deepEqual(await call("workspaces/git/worktrees/remove", folder), { status: "REMOVED" });
+  assert.deepEqual(removed, [{ ...folder, force: false }]);
+  assert.deepEqual(await call("workspaces/git/worktrees", folder), {
+    current: "main",
+    worktrees: []
   });
 
   await server.close();

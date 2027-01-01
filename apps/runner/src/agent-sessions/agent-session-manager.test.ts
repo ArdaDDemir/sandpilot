@@ -4,13 +4,14 @@ import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promis
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
+import type { AgentChatReader } from "../agent-chat/agent-chat-reader.js";
 import {
   AgentSessionManager,
   type AgentSessionProcess,
   type DockerAgentSessionClient,
-  createCodexHomePreparationScript,
-  sanitizeAgentOutput
+  createCodexHomePreparationScript
 } from "./agent-session-manager.js";
+import { sanitizeAgentOutput } from "./agent-output.js";
 import { createSecretPathResolver } from "../secrets/secret-paths.js";
 
 class FakeAgentProcess implements AgentSessionProcess {
@@ -78,7 +79,7 @@ test("codex session manager copies the login of the account to a writable CODEX_
   assert.equal(manager.has("session_1"), true);
   assert.deepEqual(
     (calls[0] as { command: string[]; codexHome: string }).command,
-    ["codex", "--no-alt-screen"]
+    ["codex", "-c", 'sandbox_mode="danger-full-access"', "--no-alt-screen"]
   );
   assert.equal(
     (calls[0] as { codexHome: string }).codexHome,
@@ -91,49 +92,6 @@ test("codex session manager copies the login of the account to a writable CODEX_
       login: "{}",
       writableCodexHome: "/home/agent/.sandpilot/codex-home/session_1"
     }
-  );
-
-  await rm(secretsRoot, { force: true, recursive: true });
-});
-
-test("codex session manager starts Codex with a resume id", async () => {
-  const calls: unknown[] = [];
-  const secretsRoot = await createTempSecretsRoot();
-  const resolver = createSecretPathResolver({ secretsRoot });
-  await mkdir(resolver.providerDir("user_1", "codex"), { recursive: true });
-  await writeFile(path.join(resolver.providerDir("user_1", "codex"), "auth.json"), "{}");
-  const client: DockerAgentSessionClient = {
-    async commandExists() {
-      return true;
-    },
-    async isContainerRunning() {
-      return true;
-    },
-    async openAgent(input) {
-      calls.push(input);
-      return new FakeAgentProcess();
-    }
-  };
-  const manager = new AgentSessionManager({ dockerClient: client, secretsRoot });
-
-  await manager.startCodex({
-    accountId: null,
-    agentSessionId: "session_1",
-    containerId: "container_1",
-    credential: null,
-    resumeProviderSessionId: "019decfd-a722-7570-bb9c-bd51b394663d",
-    userId: "user_1",
-    workspaceId: "workspace_1"
-  });
-
-  assert.deepEqual(
-    (calls[0] as { command: string[] }).command,
-    [
-      "codex",
-      "resume",
-      "019decfd-a722-7570-bb9c-bd51b394663d",
-      "--no-alt-screen"
-    ]
   );
 
   await rm(secretsRoot, { force: true, recursive: true });
@@ -186,55 +144,11 @@ test("codex session manager replays startup output to late stream subscribers", 
     },
     {
       type: "output",
-      data: "\u001b[6nCodex ready"
+      data: "Codex ready"
     }
   ]);
 
   unsubscribe();
-  await rm(secretsRoot, { force: true, recursive: true });
-});
-
-test("codex session manager allows one active session per workspace", async () => {
-  const secretsRoot = await createTempSecretsRoot();
-  const resolver = createSecretPathResolver({ secretsRoot });
-  await mkdir(resolver.providerDir("user_1", "codex"), { recursive: true });
-  await writeFile(path.join(resolver.providerDir("user_1", "codex"), "auth.json"), "{}");
-  const client: DockerAgentSessionClient = {
-    async commandExists() {
-      return true;
-    },
-    async isContainerRunning() {
-      return true;
-    },
-    async openAgent() {
-      return new FakeAgentProcess();
-    }
-  };
-  const manager = new AgentSessionManager({ dockerClient: client, secretsRoot });
-  await manager.startCodex({
-    accountId: null,
-    agentSessionId: "session_1",
-    containerId: "container_1",
-    credential: null,
-    userId: "user_1",
-    workspaceId: "workspace_1"
-  });
-  const second = await manager.startCodex({
-    accountId: null,
-    agentSessionId: "session_2",
-    containerId: "container_1",
-    credential: null,
-    userId: "user_1",
-    workspaceId: "workspace_1"
-  });
-
-  assert.deepEqual(second, {
-    error: {
-      code: "AGENT_SESSION_ALREADY_RUNNING",
-      message: "An agent session is already running for this workspace"
-    }
-  });
-
   await rm(secretsRoot, { force: true, recursive: true });
 });
 
@@ -311,7 +225,10 @@ test("codex session manager forwards terminal resizes to Codex process", async (
   });
   manager.resize("session_1", 120, 32);
 
-  assert.deepEqual(process.resizes, [{ cols: 120, rows: 32 }]);
+  assert.deepEqual(process.resizes, [
+    { cols: 120, rows: 40 },
+    { cols: 120, rows: 32 }
+  ]);
 
   await rm(secretsRoot, { force: true, recursive: true });
 });
@@ -508,7 +425,7 @@ test("a stopped process that closes late does not end the resumed session", asyn
 
   await manager.startCodex(session);
   manager.stop("session_1");
-  await manager.startCodex({ ...session, resumeProviderSessionId: "provider_session" });
+  await manager.startCodex({ ...session, resume: true });
   closeCallbacks[0]?.();
   assert.equal(manager.has("session_1"), true);
   closeCallbacks[1]?.();
@@ -604,11 +521,14 @@ const agentRequest = {
 };
 
 const createAgentManager = (
-  overrides: Partial<DockerAgentSessionClient> = {}
+  overrides: Partial<DockerAgentSessionClient> = {},
+  readChat?: AgentChatReader
 ) => {
   const opened: Array<Parameters<DockerAgentSessionClient["openAgent"]>[0]> = [];
+  const processes: FakeAgentProcess[] = [];
   const access = { open: 0 };
   const manager = new AgentSessionManager({
+    readChat,
     async openModelAccess() {
       access.open += 1;
       return {
@@ -627,13 +547,14 @@ const createAgentManager = (
       },
       async openAgent(input) {
         opened.push(input);
-        return new FakeAgentProcess();
+        processes.push(new FakeAgentProcess());
+        return processes.at(-1)!;
       },
       ...overrides
     }
   });
 
-  return { access, manager, opened };
+  return { access, manager, opened, processes };
 };
 
 test("an agent never receives its key and never prints it", async () => {
@@ -673,7 +594,7 @@ test("access to the model ends with the session, and when it does not start", as
   assert.equal(failing.access.open, 0);
 });
 
-test("only one agent session can start per workspace, also at the same moment", async () => {
+test("only one agent can start in a folder, also at the same moment", async () => {
   const { manager, opened } = createAgentManager();
   const results = await Promise.all([
     manager.start(agentRequest),
@@ -730,4 +651,126 @@ test("Codex with an API key gets neither the key nor a login", async () => {
 
   const wrong = await manager.startCodex({ ...request, credential: agentRequest.credential });
   assert.equal("error" in wrong && wrong.error.code, "AGENT_SESSION_START_FAILED");
+});
+
+const question = [
+  "─".repeat(120),
+  " Do you want to proceed?",
+  " ❯ 1. Yes",
+  "   2. No",
+  "",
+  " esc to cancel"
+].join("\r\n");
+
+test("agents work next to each other, each in a folder of its own", async () => {
+  const { manager, opened, processes } = createAgentManager();
+  const start = (agentSessionId: string, worktree?: string) =>
+    manager.start({ ...agentRequest, agentSessionId, prompt: "Fix it", worktree });
+
+  for (const [id, worktree] of [["session_1"], ["session_2", "fix-a"], ["session_3", "fix-b"]]) {
+    assert.equal("error" in (await start(id!, worktree)), false);
+  }
+
+  assert.deepEqual(
+    opened.map(({ workingDir }) => workingDir),
+    [
+      "/workspace",
+      "/workspace/.sandpilot/worktrees/fix-a",
+      "/workspace/.sandpilot/worktrees/fix-b"
+    ]
+  );
+  assert.equal(opened[1]?.command.at(-1), "Fix it");
+
+  const second = await start("session_4", "fix-a");
+  const unsafe = await start("session_5", "../fix");
+  assert.equal("error" in second && second.error.code, "AGENT_SESSION_ALREADY_RUNNING");
+  assert.equal("error" in unsafe && unsafe.error.code, "AGENT_SESSION_START_FAILED");
+
+  opened[0]?.onData("✻ Cooking… (3s · esc to interrupt)");
+  opened[1]?.onData(question);
+  assert.deepEqual(await manager.activities("workspace_1"), {
+    activities: { session_1: "WORKING", session_2: "ASKING", session_3: "WORKING" }
+  });
+  assert.deepEqual(await manager.activities("workspace_2"), { activities: {} });
+
+  // A prompt goes to one agent only, and an agent that asks gets none.
+  const refused = await manager.prompt({ agentSessionId: "session_2", prompt: "Hello" });
+  assert.equal("error" in refused && refused.error.code, "AGENT_QUESTION_OPEN");
+  await manager.prompt({ agentSessionId: "session_1", prompt: "Hello" });
+  assert.deepEqual(processes.map(({ input }) => input), ["Hello\r", "", ""]);
+
+  assert.equal(manager.isWorkingIn("container_1", "fix-a"), true);
+  manager.stop("session_2");
+  assert.equal(manager.isWorkingIn("container_1", "fix-a"), false);
+  assert.equal(manager.isWorkingIn("container_2", "fix-b"), false);
+  assert.equal("error" in (await start("session_4", "fix-a")), false);
+
+  const stopped = await manager.prompt({ agentSessionId: "session_2", prompt: "Hello" });
+  assert.equal("error" in stopped && stopped.error.code, "AGENT_SESSION_NOT_RUNNING");
+});
+
+test("the conversation comes with the state of the agent, also after its end", async () => {
+  const requests: unknown[] = [];
+  const conversation = { cursor: "a:1", entries: [], reset: true, truncated: false };
+  let isBroken = false;
+  let isRunning = true;
+  const { manager, opened, processes } = createAgentManager(
+    { isContainerRunning: async () => isRunning },
+    async (request) => {
+      requests.push(request);
+
+      if (isBroken) {
+        throw new Error("no such container");
+      }
+
+      return conversation;
+    }
+  );
+  const request = {
+    agentSessionId: "session_1",
+    containerId: "container_1",
+    cursor: "a:0",
+    provider: "CLAUDE" as const,
+    providerSessionId: agentRequest.providerSessionId
+  };
+
+  await manager.start(agentRequest);
+  opened[0]?.onData(question);
+  const asking = await manager.chat(request);
+
+  assert.ok(!("error" in asking));
+  assert.equal(asking.activity, "ASKING");
+  assert.equal(asking.question?.details, "Do you want to proceed?");
+  assert.deepEqual(requests, [
+    {
+      codexHome: "/home/agent/.sandpilot/codex-home/session_1",
+      containerId: "container_1",
+      conversation: agentRequest.providerSessionId,
+      cursor: "a:0",
+      provider: "CLAUDE"
+    }
+  ]);
+
+  const answer = manager.answer({
+    agentSessionId: "session_1",
+    option: 1,
+    questionId: asking.question?.id ?? ""
+  });
+  setTimeout(() => opened[0]?.onData("\u001b[2J\u001b[H✻ Done"), 60);
+  assert.deepEqual(await answer, { status: "SENT" });
+  assert.equal(processes[0]?.input, "2");
+
+  opened[0]?.onClose();
+  assert.deepEqual(await manager.chat(request), {
+    ...conversation,
+    activity: null,
+    question: null
+  });
+
+  isBroken = true;
+  const unreadable = await manager.chat(request);
+  isRunning = false;
+  const offline = await manager.chat(request);
+  assert.equal("error" in unreadable && unreadable.error.code, "AGENT_CHAT_UNAVAILABLE");
+  assert.equal("error" in offline && offline.error.code, "WORKSPACE_NOT_RUNNING");
 });

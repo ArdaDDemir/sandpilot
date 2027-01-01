@@ -6,23 +6,40 @@ import path from "node:path";
 import {
   agentNames,
   agentSessionNotRunningMessage,
+  isWorktreeName,
+  worktreeRoot,
+  type AgentChatResponse,
   type AgentCredential,
+  type AgentInputResponse,
   type AgentProvider,
   type AgentSessionNotice,
   type AgentSessionServerMessage,
   type CodexLogin,
   type DiagnosticCheck,
   type RpcResult,
+  type RunnerAgentActivitiesResponse,
+  type RunnerAgentAnswerRequest,
+  type RunnerAgentChatRequest,
+  type RunnerAgentPromptRequest,
   type RunnerAgentSessionStartRequest,
   type RunnerAgentSessionStartResponse,
   type RunnerAgentSessionStopResponse,
   type RunnerCodexSessionStartRequest,
   type RunnerCodexWorkspaceDiagnosticsResponse
 } from "@sandpilot/shared";
+import type { AgentChatReader } from "../agent-chat/agent-chat-reader.js";
 import { createSecretPathResolver } from "../secrets/secret-paths.js";
 import type { ModelAccess, OpenModelAccess } from "../workspace-network/workspace-network.js";
 import { createExecResizer } from "../terminal/exec-resizer.js";
+import { workspaceRoot } from "../workspace-files/file-paths.js";
 import { agentLaunchFor, codexLaunchFor } from "./agent-commands.js";
+import { createAgentInput } from "./agent-input.js";
+import { sanitizeAgentOutput } from "./agent-output.js";
+import {
+  createAgentTerminal,
+  defaultTerminalSize,
+  removeTerminalQueries
+} from "./agent-terminal.js";
 import { createAttentionDetector } from "./attention-detector.js";
 
 const writableCodexHomeRoot = "/home/agent/.sandpilot/codex-home";
@@ -30,57 +47,6 @@ const pidFilePattern =
   /^(?:\/home\/agent\/\.sandpilot\/codex-home\/[A-Za-z0-9_-]+|\/tmp)\/sandpilot-[0-9a-f-]{36}\.pid$/;
 const safeSessionSegmentPattern = /^[A-Za-z0-9_-]+$/;
 const maxBufferedSessionMessages = 200;
-const escapeCharacter = String.fromCharCode(27);
-const bellCharacter = String.fromCharCode(7);
-// Matches credential values, not words such as "secret" that appear in ordinary code.
-const credentialPatterns = [
-  /("(?:access_token|refresh_token|id_token|token|OPENAI_API_KEY)"\s*:\s*")[^"]+/gi,
-  /(\bbearer\s+)[A-Za-z0-9._~+/-]{16,}=*/gi,
-  /(\b)eyJ[\w-]{8,}\.[\w-]{8,}\.[\w-]+/g,
-  /(\b)(?:sk-[\w-]{20,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_\w{20,}|AIza[\w-]{30,})/g
-];
-
-const stripOscCodes = (value: string) => {
-  let output = "";
-
-  for (let index = 0; index < value.length; index += 1) {
-    if (value[index] === escapeCharacter && value[index + 1] === "]") {
-      index += 2;
-
-      while (index < value.length) {
-        if (value[index] === bellCharacter) {
-          break;
-        }
-
-        if (value[index] === escapeCharacter && value[index + 1] === "\\") {
-          index += 1;
-          break;
-        }
-
-        index += 1;
-      }
-
-      continue;
-    }
-
-    output += value[index];
-  }
-
-  return output;
-};
-
-export const sanitizeAgentOutput = (data: string, apiKey?: string) => {
-  const output = credentialPatterns.reduce(
-    (current, pattern) => current.replace(pattern, "$1[redacted]"),
-    stripOscCodes(data)
-  );
-
-  // Claude Code shows the last 20 characters when it asks whether to use a key.
-  return apiKey
-    ? output.replaceAll(apiKey, "[redacted]").replaceAll(apiKey.slice(-20), "[redacted]")
-    : output;
-};
-
 export type AgentSessionProcess = {
   close(): void;
   resize(cols: number, rows: number): void;
@@ -113,54 +79,72 @@ type AgentSessionManagerOptions = {
   attention?: { minimumWorkMs: number; quietMs: number };
   dockerClient: DockerAgentSessionClient;
   openModelAccess?: OpenModelAccess;
+  readChat?: AgentChatReader;
   secretsRoot?: string;
+};
+
+/** Where an agent works. Only one can run in a folder, because they would mix their changes. */
+type AgentFolder = {
+  containerId: string;
+  workspaceId: string;
+  /** Null for the project folder. */
+  worktree: string | null;
 };
 
 type LaunchInput = {
   agentSessionId: string;
   apiKey?: string;
+  folder: AgentFolder;
   open: (
     handlers: Pick<
       Parameters<DockerAgentSessionClient["openAgent"]>[0],
-      "onClose" | "onData" | "user" | "workingDir"
+      "containerId" | "onClose" | "onData" | "user" | "workingDir"
     >
   ) => Promise<AgentSessionProcess>;
+  /** True when the agent starts with a task. */
+  prompted: boolean;
   provider: AgentProvider;
   /** Called once, when the session has ended or did not start. */
   release?: () => void;
-  workspaceId: string;
 };
 
 type ActiveSession = {
   attention: ReturnType<typeof createAttentionDetector>;
+  folder: AgentFolder;
+  input: ReturnType<typeof createAgentInput>;
   outputBuffer: AgentSessionServerMessage[];
   process: AgentSessionProcess;
   subscribers: Set<(message: AgentSessionServerMessage) => void>;
-  workspaceId: string;
+  terminal: ReturnType<typeof createAgentTerminal>;
 };
+
+const keyOf = ({ workspaceId, worktree }: AgentFolder) => `${workspaceId}/${worktree ?? ""}`;
 
 export class AgentSessionManager {
   private readonly attention: AgentSessionManagerOptions["attention"];
   private readonly noticeListeners = new Set<(notice: AgentSessionNotice) => void>();
   private readonly dockerClient: DockerAgentSessionClient;
   private readonly openModelAccess: AgentSessionManagerOptions["openModelAccess"];
+  private readonly readChat: AgentSessionManagerOptions["readChat"];
   private readonly secretPaths: ReturnType<typeof createSecretPathResolver>;
   // Starts at the current time so that it keeps increasing after a restart.
   private lastSeq = Date.now() * 1000;
   private readonly sessions = new Map<string, ActiveSession>();
-  private readonly sessionByWorkspace = new Map<string, string>();
+  private readonly sessionByFolder = new Map<string, string>();
   // Opening a process takes a while, and a second request must not start another one.
-  private readonly startingWorkspaces = new Set<string>();
+  private readonly startingFolders = new Map<string, AgentFolder>();
 
   constructor({
     attention,
     dockerClient,
     openModelAccess,
+    readChat,
     secretsRoot = ".sandpilot/secrets"
   }: AgentSessionManagerOptions) {
     this.attention = attention;
     this.dockerClient = dockerClient;
     this.openModelAccess = openModelAccess;
+    this.readChat = readChat;
     this.secretPaths = createSecretPathResolver({ secretsRoot });
   }
 
@@ -177,9 +161,9 @@ export class AgentSessionManager {
     };
   }
 
-  private notify(agentSessionId: string, type: AgentSessionNotice["type"]) {
+  private notify(notice: AgentSessionNotice) {
     for (const listener of this.noticeListeners) {
-      listener({ agentSessionId, type });
+      listener(notice);
     }
   }
 
@@ -189,11 +173,15 @@ export class AgentSessionManager {
     agentSessionId,
     containerId,
     credential,
-    resumeProviderSessionId = null,
+    prompt = null,
+    resume = false,
     userId,
-    workspaceId
+    workspaceId,
+    worktree = null
   }: RunnerCodexSessionStartRequest): Promise<RpcResult<RunnerAgentSessionStartResponse>> {
-    return this.reserve(workspaceId, async () => {
+    const folder = { containerId, workspaceId, worktree };
+
+    return this.reserve("CODEX", folder, async () => {
       if (
         !safeSessionSegmentPattern.test(agentSessionId) ||
         (credential && credential.modelProvider !== "openai")
@@ -232,13 +220,15 @@ export class AgentSessionManager {
       const codexHome = `${writableCodexHomeRoot}/${agentSessionId}`;
 
       return this.launchWithAccess("CODEX", containerId, credential, (access) => {
-        const { command, env } = codexLaunchFor(
-          resumeProviderSessionId,
-          access?.baseUrl ?? null
-        );
+        const { command, env } = codexLaunchFor({
+          modelUrl: access?.baseUrl ?? null,
+          prompt,
+          resume
+        });
 
         return {
           agentSessionId,
+          folder,
           open: async (handlers) => {
             await this.dockerClient.prepareCodexHome?.({
               containerId,
@@ -250,11 +240,10 @@ export class AgentSessionManager {
               ...handlers,
               codexHome,
               command,
-              containerId,
               env
             });
           },
-          workspaceId
+          prompted: Boolean(prompt)
         };
       });
     });
@@ -266,17 +255,22 @@ export class AgentSessionManager {
     containerId,
     credential,
     loginProfile = null,
+    prompt = null,
     provider,
     providerSessionId,
-    workspaceId
+    workspaceId,
+    worktree = null
   }: RunnerAgentSessionStartRequest): Promise<RpcResult<RunnerAgentSessionStartResponse>> {
-    return this.reserve(workspaceId, async () => {
-      const agentLaunch = agentLaunchFor(
+    const folder = { containerId, workspaceId, worktree };
+
+    return this.reserve(provider, folder, async () => {
+      const agentLaunch = agentLaunchFor({
+        loginProfile,
+        modelProvider: credential?.modelProvider ?? null,
+        prompt,
         provider,
-        providerSessionId,
-        credential?.modelProvider ?? null,
-        loginProfile
-      );
+        providerSessionId
+      });
 
       if (!agentLaunch) {
         return startFailed(provider);
@@ -301,14 +295,14 @@ export class AgentSessionManager {
 
       return this.launchWithAccess(provider, containerId, credential, (access) => ({
         agentSessionId,
+        folder,
         open: (handlers) =>
           this.dockerClient.openAgent({
             ...handlers,
             command: agentLaunch.command,
-            containerId,
             env: agentLaunch.env(access?.baseUrl ?? null)
           }),
-        workspaceId
+        prompted: Boolean(prompt)
       }));
     });
   }
@@ -320,7 +314,7 @@ export class AgentSessionManager {
     credential: AgentCredential | null,
     describe: (
       access: ModelAccess | null
-    ) => Pick<LaunchInput, "agentSessionId" | "open" | "workspaceId">
+    ) => Pick<LaunchInput, "agentSessionId" | "folder" | "open" | "prompted">
   ): Promise<RpcResult<RunnerAgentSessionStartResponse>> {
     let access: ModelAccess | null = null;
 
@@ -352,43 +346,67 @@ export class AgentSessionManager {
   }
 
   private async reserve(
-    workspaceId: string,
+    provider: AgentProvider,
+    folder: AgentFolder,
     start: () => Promise<RpcResult<RunnerAgentSessionStartResponse>>
   ): Promise<RpcResult<RunnerAgentSessionStartResponse>> {
-    if (
-      this.sessionByWorkspace.has(workspaceId) ||
-      this.startingWorkspaces.has(workspaceId)
-    ) {
+    const key = keyOf(folder);
+
+    if (folder.worktree !== null && !isWorktreeName(folder.worktree)) {
+      return startFailed(provider);
+    }
+
+    if (this.sessionByFolder.has(key) || this.startingFolders.has(key)) {
       return {
         error: {
           code: "AGENT_SESSION_ALREADY_RUNNING",
-          message: "An agent session is already running for this workspace"
+          message:
+            "An agent already works in this folder. Stop it first, or give the new one a branch of its own."
         }
       };
     }
 
-    this.startingWorkspaces.add(workspaceId);
+    this.startingFolders.set(key, folder);
 
     try {
       return await start();
     } finally {
-      this.startingWorkspaces.delete(workspaceId);
+      this.startingFolders.delete(key);
     }
   }
 
   private async launch({
     agentSessionId,
     apiKey,
+    folder,
     open,
+    prompted,
     provider,
-    release,
-    workspaceId
+    release
   }: LaunchInput): Promise<RpcResult<RunnerAgentSessionStartResponse>> {
     const subscribers = new Set<(message: AgentSessionServerMessage) => void>();
     const outputBuffer: AgentSessionServerMessage[] = [];
     const attention = createAttentionDetector({
       ...this.attention,
-      onAttention: () => this.notify(agentSessionId, "attention")
+      onAttention: () => {
+        void input.state().then(({ activity }) =>
+          this.notify({
+            agentSessionId,
+            ...(activity === "ASKING" ? { asking: true } : {}),
+            type: "attention"
+          })
+        );
+      },
+      prompted
+    });
+    const terminal = createAgentTerminal((reply) => process?.write(reply));
+    const input = createAgentInput({
+      redact: (text) => sanitizeAgentOutput(text, apiKey),
+      terminal,
+      write: (data) => {
+        attention.input(data);
+        process?.write(data);
+      }
     });
     const publish = (original: AgentSessionServerMessage) => {
       let message = original;
@@ -406,10 +424,11 @@ export class AgentSessionManager {
         subscriber(message);
       }
     };
-    let process: AgentSessionProcess;
+    let process: AgentSessionProcess | undefined;
 
     try {
       process = await open({
+        containerId: folder.containerId,
         onClose: () => {
           attention.stop();
           release?.();
@@ -421,12 +440,14 @@ export class AgentSessionManager {
           // A stopped process can close after the same session was resumed.
           if (this.sessions.get(agentSessionId)?.subscribers === subscribers) {
             this.sessions.delete(agentSessionId);
-            this.sessionByWorkspace.delete(workspaceId);
-            this.notify(agentSessionId, "ended");
+            this.sessionByFolder.delete(keyOf(folder));
+            this.notify({ agentSessionId, type: "ended" });
           }
         },
         onData: (data) => {
-          const sanitizedData = sanitizeAgentOutput(data, apiKey);
+          terminal.write(data);
+
+          const sanitizedData = removeTerminalQueries(sanitizeAgentOutput(data, apiKey));
 
           if (!sanitizedData) {
             return;
@@ -439,21 +460,24 @@ export class AgentSessionManager {
           });
         },
         user: "agent",
-        workingDir: "/workspace"
+        workingDir: folder.worktree ? `${worktreeRoot}/${folder.worktree}` : workspaceRoot
       });
     } catch {
       release?.();
       return startFailed(provider);
     }
 
+    process.resize(defaultTerminalSize.cols, defaultTerminalSize.rows);
     this.sessions.set(agentSessionId, {
       attention,
+      folder,
+      input,
       outputBuffer,
       process,
       subscribers,
-      workspaceId
+      terminal
     });
-    this.sessionByWorkspace.set(workspaceId, agentSessionId);
+    this.sessionByFolder.set(keyOf(folder), agentSessionId);
 
     publish({
       type: "connected"
@@ -472,7 +496,7 @@ export class AgentSessionManager {
       session.attention.stop();
       // Removed first, because a session that ends by itself is reported.
       this.sessions.delete(agentSessionId);
-      this.sessionByWorkspace.delete(session.workspaceId);
+      this.sessionByFolder.delete(keyOf(session.folder));
       session.process.close();
     }
 
@@ -487,6 +511,76 @@ export class AgentSessionManager {
     return {
       status: this.sessions.has(agentSessionId) ? "RUNNING" : "STOPPED"
     };
+  }
+
+  /** What every running agent of a workspace does right now. */
+  async activities(workspaceId: string): Promise<RunnerAgentActivitiesResponse> {
+    const states = Array.from(this.sessions)
+      .filter(([, { folder }]) => folder.workspaceId === workspaceId)
+      .map(async ([agentSessionId, { input }]) => [
+        agentSessionId,
+        (await input.state()).activity
+      ]);
+
+    return { activities: Object.fromEntries(await Promise.all(states)) };
+  }
+
+  /** True while an agent runs in this folder, or is about to. */
+  isWorkingIn(containerId: string, worktree: string) {
+    return [
+      ...Array.from(this.sessions.values(), ({ folder }) => folder),
+      ...this.startingFolders.values()
+    ].some((folder) => folder.containerId === containerId && folder.worktree === worktree);
+  }
+
+  /** Reads the recorded conversation, also of a session that has ended. */
+  async chat({
+    agentSessionId,
+    containerId,
+    cursor = null,
+    provider,
+    providerSessionId
+  }: RunnerAgentChatRequest): Promise<RpcResult<AgentChatResponse>> {
+    if (!this.readChat || !safeSessionSegmentPattern.test(agentSessionId)) {
+      return chatFailed;
+    }
+
+    // The state comes first: what the agent wrote before it stopped is then in the answer.
+    const state = await this.sessions.get(agentSessionId)?.input.state();
+
+    try {
+      const conversation = await this.readChat({
+        codexHome: `${writableCodexHomeRoot}/${agentSessionId}`,
+        containerId,
+        conversation: providerSessionId ?? agentSessionId,
+        cursor,
+        provider
+      });
+
+      return {
+        ...conversation,
+        activity: state?.activity ?? null,
+        question: state?.question ?? null
+      };
+    } catch {
+      return (await this.safeBoolean(() => this.dockerClient.isContainerRunning(containerId)))
+        ? chatFailed
+        : notRunningError;
+    }
+  }
+
+  async prompt({
+    agentSessionId,
+    prompt
+  }: RunnerAgentPromptRequest): Promise<RpcResult<AgentInputResponse>> {
+    return this.sessions.get(agentSessionId)?.input.prompt(prompt) ?? sessionNotRunning;
+  }
+
+  async answer({
+    agentSessionId,
+    ...answer
+  }: RunnerAgentAnswerRequest): Promise<RpcResult<AgentInputResponse>> {
+    return this.sessions.get(agentSessionId)?.input.answer(answer) ?? sessionNotRunning;
   }
 
   subscribe(
@@ -517,14 +611,14 @@ export class AgentSessionManager {
   }
 
   write(agentSessionId: string, data: string) {
-    const session = this.sessions.get(agentSessionId);
-
-    session?.attention.input(data);
-    session?.process.write(data);
+    this.sessions.get(agentSessionId)?.input.write(data);
   }
 
   resize(agentSessionId: string, cols: number, rows: number) {
-    this.sessions.get(agentSessionId)?.process.resize(cols, rows);
+    const session = this.sessions.get(agentSessionId);
+
+    session?.terminal.resize(cols, rows);
+    session?.process.resize(cols, rows);
   }
 
   async diagnostics({
@@ -595,6 +689,20 @@ const notRunningError = {
   error: {
     code: "WORKSPACE_NOT_RUNNING" as const,
     message: "Workspace container is not running."
+  }
+};
+
+const sessionNotRunning = {
+  error: {
+    code: "AGENT_SESSION_NOT_RUNNING" as const,
+    message: `${agentSessionNotRunningMessage}. Resume it first.`
+  }
+};
+
+const chatFailed = {
+  error: {
+    code: "AGENT_CHAT_UNAVAILABLE" as const,
+    message: "The conversation could not be read. The terminal still shows it."
   }
 };
 
