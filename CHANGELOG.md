@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.0-alpha.12 - 2027-01-02
 
 ### Upgrading
 
@@ -30,8 +30,8 @@
 
 ### Changed
 
-- Logging out ends the login everywhere: open terminals and previews close, and a copy of the
-  cookie no longer works. Before, previews stayed open for up to 12 hours.
+- Logging out also closes the terminals and previews of that login, and a copy of its cookie no
+  longer works. Before, previews stayed open for up to 12 hours. Other devices stay signed in.
 - New workspaces have Node.js 26. Existing ones keep the version that they were created with.
 - Prisma 7 instead of Prisma 6, which no longer gets security fixes.
 - TypeScript 6, ESLint 10 and newer GitHub Actions.
