@@ -1,7 +1,7 @@
 import Docker from "dockerode";
 import { PassThrough } from "node:stream";
 import type { WithGitHubAccess } from "../workspace-network/workspace-network.js";
-import type { DockerWorkspaceGitClient } from "./git-service.js";
+import type { DockerWorkspaceGitClient, GitTarget } from "./git-service.js";
 
 type CommandResult = {
   exitCode: number;
@@ -34,6 +34,37 @@ export const buildGitSwitchArgs = (branch: string, create: boolean) => [
 
 export const buildGitCurrentBranchArgs = () => ["branch", "--show-current"];
 
+/** Runs in the project folder. Takes the branch and the new folder from the environment. */
+export const addWorktreeScript = [
+  "set -eu",
+  "git rev-parse --verify --quiet HEAD > /dev/null || { echo 'no commit to start from' >&2; exit 1; }",
+  // The folders are inside the project, and must not appear among its changes.
+  'exclude="$(git rev-parse --git-path info/exclude)"',
+  'mkdir -p "$(dirname "$exclude")" "$(dirname "$SANDPILOT_WORKTREE")"',
+  'grep -qxF "/.sandpilot/" "$exclude" 2> /dev/null || printf "\\n/.sandpilot/\\n" >> "$exclude"',
+  "git worktree prune",
+  'if git show-ref --verify --quiet "refs/heads/$SANDPILOT_BRANCH"; then',
+  '  git worktree add "$SANDPILOT_WORKTREE" "$SANDPILOT_BRANCH"',
+  'elif git show-ref --verify --quiet "refs/remotes/origin/$SANDPILOT_BRANCH"; then',
+  '  git worktree add --track -b "$SANDPILOT_BRANCH" "$SANDPILOT_WORKTREE" "origin/$SANDPILOT_BRANCH"',
+  "else",
+  '  git worktree add -b "$SANDPILOT_BRANCH" "$SANDPILOT_WORKTREE"',
+  "fi",
+  // Git leaves out ignored files such as .env. Claude Code reads the same list.
+  "if [ -f .worktreeinclude ]; then",
+  "  git ls-files -z --others --ignored --exclude-from=.worktreeinclude |",
+  "    { git check-ignore -z --stdin || true; } |",
+  '    xargs -0 -r cp --parents --no-dereference --target-directory="$SANDPILOT_WORKTREE" -- || true',
+  "fi"
+].join("\n");
+
+export const removeWorktreeScript = [
+  "set -eu",
+  "git worktree prune",
+  '[ -e "$SANDPILOT_WORKTREE" ] || exit 0',
+  'git worktree remove "$@" -- "$SANDPILOT_WORKTREE"'
+].join("\n");
+
 export const createDockerWorkspaceGitClient = (
   withGitHubAccess: WithGitHubAccess,
   docker = new Docker()
@@ -54,9 +85,9 @@ export const createDockerWorkspaceGitClient = (
     return 1;
   };
 
-  const runGit = async (
-    containerId: string,
-    args: string[],
+  const runCommand = async (
+    { containerId, workingDir }: GitTarget,
+    command: string[],
     env: string[] = []
   ): Promise<CommandResult> => {
     const container = docker.getContainer(containerId);
@@ -64,11 +95,11 @@ export const createDockerWorkspaceGitClient = (
       AttachStderr: true,
       AttachStdin: false,
       AttachStdout: true,
-      Cmd: ["git", "-c", "core.quotepath=false", ...args],
+      Cmd: command,
       Env: ["GIT_TERMINAL_PROMPT=0", ...env],
       Tty: false,
       User: "agent",
-      WorkingDir: "/workspace"
+      WorkingDir: workingDir
     });
     const stream = await exec.start({
       Detach: false,
@@ -98,6 +129,9 @@ export const createDockerWorkspaceGitClient = (
     };
   };
 
+  const runGit = (target: GitTarget, args: string[], env?: string[]) =>
+    runCommand(target, ["git", "-c", "core.quotepath=false", ...args], env);
+
   const requireSuccess = (result: CommandResult, fallback: string) => {
     if (result.exitCode !== 0) {
       throw new Error(result.stderr.trim() || fallback);
@@ -119,9 +153,9 @@ export const createDockerWorkspaceGitClient = (
   };
 
   /** Git leaves new files out of a diff until they are staged. */
-  const untrackedDiff = async (containerId: string, path: string) => {
+  const untrackedDiff = async (target: GitTarget, path: string) => {
     const untracked = requireSuccess(
-      await runGit(containerId, [
+      await runGit(target, [
         "ls-files",
         "--others",
         "--exclude-standard",
@@ -136,7 +170,7 @@ export const createDockerWorkspaceGitClient = (
       return "";
     }
 
-    const result = await runGit(containerId, [
+    const result = await runGit(target, [
       "diff",
       "--no-index",
       "--",
@@ -149,9 +183,34 @@ export const createDockerWorkspaceGitClient = (
   };
 
   return {
-    async branches({ containerId }) {
+    async addWorktree({ branch, path, ...target }) {
+      requireSuccess(
+        await runCommand(target, ["sh", "-c", addWorktreeScript], [
+          `SANDPILOT_BRANCH=${branch}`,
+          `SANDPILOT_WORKTREE=${path}`
+        ]),
+        "Git worktree add failed"
+      );
+    },
+    async removeWorktree({ force, path, ...target }) {
+      requireSuccess(
+        await runCommand(
+          target,
+          ["sh", "-c", removeWorktreeScript, "sandpilot-git", ...(force ? ["--force"] : [])],
+          [`SANDPILOT_WORKTREE=${path}`]
+        ),
+        "Git worktree remove failed"
+      );
+    },
+    async worktrees(target) {
       return requireSuccess(
-        await runGit(containerId, [
+        await runGit(target, ["worktree", "list", "--porcelain", "-z"]),
+        "Git worktree list failed"
+      );
+    },
+    async branches(target) {
+      return requireSuccess(
+        await runGit(target, [
           "for-each-ref",
           "--count=500",
           "--sort=-committerdate",
@@ -162,79 +221,79 @@ export const createDockerWorkspaceGitClient = (
         "Git branch list failed"
       );
     },
-    async remoteUrl({ containerId, remote }) {
-      const result = await runGit(containerId, ["remote", "get-url", remote]);
+    async remoteUrl({ remote, ...target }) {
+      const result = await runGit(target, ["remote", "get-url", remote]);
 
       return result.exitCode === 0 ? result.stdout.trim() : null;
     },
-    async switchBranch({ branch, containerId, create }) {
+    async switchBranch({ branch, create, ...target }) {
       return requireSuccessResult(
-        await runGit(containerId, buildGitSwitchArgs(branch, create)),
+        await runGit(target, buildGitSwitchArgs(branch, create)),
         "Git switch failed"
       );
     },
-    async commit({ containerId, message }) {
+    async commit({ message, ...target }) {
       await requireSuccess(
-        await runGit(containerId, ["config", "--get", "user.name"]),
+        await runGit(target, ["config", "--get", "user.name"]),
         "Git user.name is not configured"
       );
       await requireSuccess(
-        await runGit(containerId, ["config", "--get", "user.email"]),
+        await runGit(target, ["config", "--get", "user.email"]),
         "Git user.email is not configured"
       );
 
       return requireSuccessResult(
-        await runGit(containerId, buildGitCommitArgs(message)),
+        await runGit(target, buildGitCommitArgs(message)),
         "Git commit failed"
       );
     },
-    async currentBranch({ containerId }) {
+    async currentBranch(target) {
       return requireSuccess(
-        await runGit(containerId, buildGitCurrentBranchArgs()),
+        await runGit(target, buildGitCurrentBranchArgs()),
         "Git current branch detection failed"
       );
     },
-    async diff({ containerId, path }) {
+    async diff({ path, ...target }) {
       const unstaged = requireSuccess(
-        await runGit(containerId, ["diff", ...diffArgs(path)]),
+        await runGit(target, ["diff", ...diffArgs(path)]),
         "Git diff failed"
       );
       const staged = requireSuccess(
-        await runGit(containerId, ["diff", "--cached", ...diffArgs(path)]),
+        await runGit(target, ["diff", "--cached", ...diffArgs(path)]),
         "Git staged diff failed"
       );
 
       if (!unstaged && !staged && path) {
-        return untrackedDiff(containerId, path);
+        return untrackedDiff(target, path);
       }
 
       return [unstaged, staged].filter(Boolean).join("\n");
     },
-    async push({ branch, containerId, gitAuthHeader, remote }) {
-      const url = await runGit(containerId, ["remote", "get-url", "--push", remote]);
+    async push({ branch, gitAuthHeader, remote, ...target }) {
+      const url = await runGit(target, ["remote", "get-url", "--push", remote]);
 
       return requireSuccessResult(
         await withGitHubAccess(
           {
             authHeader: gitAuthHeader,
-            containerId,
+            containerId: target.containerId,
             remoteUrl: url.exitCode === 0 ? url.stdout.trim() : null,
             write: true
           },
-          (env) => runGit(containerId, buildGitPushArgs(remote, branch), env)
+          (env) => runGit(target, buildGitPushArgs(remote, branch), env)
         ),
         "Git push failed"
       );
     },
-    async stage({ containerId, paths }) {
+    async stage({ paths, ...target }) {
       return requireSuccessResult(
-        await runGit(containerId, buildGitStageArgs(paths)),
+        await runGit(target, buildGitStageArgs(paths)),
         "Git stage failed"
       );
     },
-    async status({ containerId }) {
+    async status(target) {
       return requireSuccess(
-        await runGit(containerId, [
+        await runGit(target, [
           "status",
           "--porcelain=v1",
           "-z",
@@ -243,9 +302,9 @@ export const createDockerWorkspaceGitClient = (
         "Git status failed"
       );
     },
-    async unstage({ containerId, paths }) {
+    async unstage({ paths, ...target }) {
       return requireSuccessResult(
-        await runGit(containerId, buildGitUnstageArgs(paths)),
+        await runGit(target, buildGitUnstageArgs(paths)),
         "Git unstage failed"
       );
     }

@@ -105,8 +105,13 @@ export type RpcErrorCode =
   | "DOCKER_OPERATION_FAILED"
   | "WORKSPACE_DELETE_FAILED"
   | "GIT_CLONE_FAILED"
+  | "AGENT_CHAT_UNAVAILABLE"
   | "AGENT_CLI_NOT_FOUND"
+  | "AGENT_INPUT_NOT_SENT"
+  | "AGENT_QUESTION_CHANGED"
+  | "AGENT_QUESTION_OPEN"
   | "AGENT_SESSION_ALREADY_RUNNING"
+  | "AGENT_SESSION_NOT_RUNNING"
   | "AGENT_SESSION_START_FAILED"
   | "WORKSPACE_NOT_RUNNING"
   | "FILE_TOO_LARGE"
@@ -122,7 +127,8 @@ export type RpcErrorCode =
   | "INVALID_REPO_URL"
   | "INVALID_WORKSPACE_ID"
   | "RPC_NOT_IMPLEMENTED"
-  | "WORKSPACE_NOT_EMPTY";
+  | "WORKSPACE_NOT_EMPTY"
+  | "WORKTREE_HAS_CHANGES";
 
 export type RpcError = {
   code: RpcErrorCode;
@@ -348,6 +354,77 @@ export const validateWorkspaceExecArgv = (
   };
 };
 
+/**
+ * Agents that work at the same time each get a folder with their own branch. Git makes it
+ * as a worktree. It is inside the workspace, because only that volume is kept.
+ */
+export const worktreeRoot = "/workspace/.sandpilot/worktrees";
+
+const worktreeNamePattern = /^[a-z0-9](?:[a-z0-9-]{0,58}[a-z0-9])?$/;
+
+export const isWorktreeName = (value: unknown): value is string =>
+  typeof value === "string" && worktreeNamePattern.test(value);
+
+/** Returns null for the project folder, and for any other path. */
+export const worktreeNameOf = (path: string | null | undefined) => {
+  const name = path?.startsWith(`${worktreeRoot}/`)
+    ? path.slice(worktreeRoot.length + 1)
+    : null;
+
+  return isWorktreeName(name) ? name : null;
+};
+
+/** Lower-case letters, digits and dashes, for the names of branches and folders. */
+export const slugOf = (text: string, maxLength = 40) => {
+  const slug = text
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/\u0131/g, "i")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-|-$/g, "");
+
+  if (slug.length <= maxLength) {
+    return slug;
+  }
+
+  // Ends with a whole word, unless the first one is too long.
+  const lastBreak = slug.lastIndexOf("-", maxLength);
+
+  return slug.slice(0, lastBreak > 0 ? lastBreak : maxLength);
+};
+
+type RepeatingTerminal = {
+  cols: number;
+  parser: {
+    registerCsiHandler(
+      sequence: { final: string },
+      callback: (parameters: (number | number[])[]) => boolean
+    ): unknown;
+  };
+  rows: number;
+};
+
+/**
+ * A program can tell a terminal to repeat a step two billion times, which would stop the
+ * runner or the page for minutes. No screen needs more steps than it has lines or columns.
+ */
+export const limitTerminalRepeats = (terminal: RepeatingTerminal) => {
+  // These repeat a character, move between tab stops, insert and delete lines, and scroll.
+  for (const final of ["b", "I", "Z", "L", "M", "S", "T"]) {
+    terminal.parser.registerCsiHandler(
+      { final },
+      ([count]) => Number(count) > Math.max(terminal.cols, terminal.rows)
+    );
+  }
+};
+
+export type WorkspaceFolder = {
+  containerId: string;
+  /** The name of a folder in `worktreeRoot`. Without it, the project folder is meant. */
+  worktree?: string | null;
+};
+
 export type WorkspaceCard = {
   id: string;
   name: string;
@@ -513,13 +590,22 @@ export type AgentSessionStatus =
   | "STOPPED"
   | "ERROR";
 
+/** What a running agent does. "ASKING" means that it shows a question with answers. */
+export type AgentActivity = "ASKING" | "WAITING" | "WORKING";
+
 export type AgentSessionCard = {
   id: string;
   /** Null without an account, and when it was removed. */
   accountId: string | null;
+  /** Null unless the session runs. */
+  activity: AgentActivity | null;
   workspaceId: string;
   provider: AgentProvider;
   status: AgentSessionStatus;
+  title: string | null;
+  /** The GitHub issue that the session started from. */
+  issueNumber: number | null;
+  /** Both are null for a session in the project folder. */
   branchName: string | null;
   worktreePath: string | null;
   processId: string | null;
@@ -554,18 +640,65 @@ export type AgentSessionEventsResponse = {
  */
 export type AgentSessionResumeRequest = {
   accountId?: string | null;
+  /** A task to go on with. The agent starts on it at once. */
+  prompt?: string | null;
 };
 
 export type AgentSessionCreateRequest = AgentSessionResumeRequest & {
+  /**
+   * Runs the agent on this branch in a folder of its own, next to other agents. Without a
+   * branch, it works in the project folder.
+   */
+  branch?: string | null;
+  issueNumber?: number | null;
   provider: AgentProvider;
+  title?: string | null;
 };
 
-export type RunnerAgentSessionStartRequest = {
+// An agent gets its first prompt as an argument, and Linux allows 128 KiB for one.
+export const maxAgentPromptLength = 20_000;
+export const maxSessionTitleLength = 200;
+
+export const validateAgentPrompt = (
+  value: unknown
+): { ok: true; prompt: string } | { ok: false; error: string } => {
+  const prompt = typeof value === "string" ? value.trim() : "";
+
+  if (!prompt || prompt.includes("\0")) {
+    return { ok: false, error: "Write a message first" };
+  }
+
+  return prompt.length > maxAgentPromptLength
+    ? { ok: false, error: "A message can have up to 20,000 characters" }
+    : { ok: true, prompt };
+};
+
+export const validateSessionTitle = (
+  value: unknown
+): { ok: true; title: string } | { ok: false; error: string } => {
+  const title = typeof value === "string" ? value.trim() : "";
+
+  return !title || title.length > maxSessionTitleLength || /[\r\n\0]/.test(title)
+    ? { ok: false, error: "A session name must be one line of 1 to 200 characters" }
+    : { ok: true, title };
+};
+
+/** The first line of a task, as the name of its session. */
+export const titleFromPrompt = (prompt: string) => {
+  const line = prompt
+    .split("\n")
+    .map((item) => item.replace(/^#+\s+/, "").trim())
+    .find(Boolean);
+
+  return line && line.length > 80 ? `${line.slice(0, 79).trimEnd()}…` : (line ?? null);
+};
+
+export type RunnerAgentSessionStartRequest = WorkspaceFolder & {
   agentSessionId: string;
-  containerId: string;
   credential: AgentCredential | null;
   /** Keeps the sign-in of a Claude account apart from the others in the workspace. */
   loginProfile?: string | null;
+  prompt?: string | null;
   provider: TerminalAgentProvider;
   /** Chosen by the API. An existing conversation with this id is continued. */
   providerSessionId: string;
@@ -573,13 +706,15 @@ export type RunnerAgentSessionStartRequest = {
 };
 
 /** Without a credential, Codex gets the stored login of the account. */
-export type RunnerCodexSessionStartRequest = CodexLogin & {
-  agentSessionId: string;
-  containerId: string;
-  credential: AgentCredential | null;
-  resumeProviderSessionId?: string | null;
-  workspaceId: string;
-};
+export type RunnerCodexSessionStartRequest = CodexLogin &
+  WorkspaceFolder & {
+    agentSessionId: string;
+    credential: AgentCredential | null;
+    prompt?: string | null;
+    /** Continues the last conversation of this session. */
+    resume?: boolean;
+    workspaceId: string;
+  };
 
 export type RunnerAgentSessionStartResponse = {
   status: "RUNNING";
@@ -601,6 +736,8 @@ export type CodexWorkspaceDiagnosticsResponse = {
 /** "attention" means that the agent finished or waits for an answer. */
 export type AgentSessionNotice = {
   agentSessionId: string;
+  /** True when the agent shows a question with answers. */
+  asking?: boolean;
   type: "attention" | "ended";
 };
 
@@ -628,6 +765,128 @@ export type RunnerAgentSessionStatusRequest = {
 
 export type RunnerAgentSessionStatusResponse = {
   status: "RUNNING" | "STOPPED";
+};
+
+export type RunnerAgentActivitiesRequest = {
+  workspaceId: string;
+};
+
+/** Contains every agent that runs in the workspace, by the id of its session. */
+export type RunnerAgentActivitiesResponse = {
+  activities: Record<string, AgentActivity>;
+};
+
+/** What an agent asks in its terminal, with the answers that it offers. */
+export type AgentQuestion = {
+  /** False when the terminal shows only the end of the question. */
+  complete: boolean;
+  /** What the agent wrote above the answers. */
+  details: string;
+  /** True when the options do not answer it, but only close it. */
+  needsTerminal?: boolean;
+  /** Another question never has the same id, so an old answer cannot reach it. */
+  id: string;
+  options: {
+    /** Set when more than one answer can be chosen. */
+    checked?: boolean;
+    description?: string;
+    label: string;
+    /** True when the agent expects an answer in own words. */
+    text?: boolean;
+  }[];
+};
+
+export type AgentStepAction =
+  | "ask"
+  | "delegate"
+  | "edit"
+  | "other"
+  | "plan"
+  | "read"
+  | "run"
+  | "search"
+  | "web";
+
+export type AgentStepStatus = "DONE" | "FAILED" | "RUNNING";
+
+/**
+ * Part of a conversation, as the agent recorded it. An entry replaces an earlier one with
+ * the same id, and a "result" completes the step that has its id.
+ */
+export type AgentChatEntry =
+  | {
+      at: string | null;
+      id: string;
+      kind: "message";
+      role: "agent" | "user";
+      /** Markdown when the agent wrote it. */
+      text: string;
+    }
+  | { at: string | null; id: string; kind: "notice"; text: string }
+  | {
+      action: AgentStepAction;
+      at: string | null;
+      /** Changed lines, each with "+", "-" or a space before it. */
+      diff: string | null;
+      id: string;
+      kind: "step";
+      output: string | null;
+      status: AgentStepStatus;
+      /** The command, the file or the search. */
+      subject: string;
+      /** How the agent calls the tool. */
+      tool: string;
+    }
+  | {
+      diff: string | null;
+      id: string;
+      kind: "result";
+      output: string | null;
+      status: AgentStepStatus;
+    };
+
+export type AgentChatResponse = {
+  activity: AgentActivity | null;
+  /** Send it with the next request to get only what is new. */
+  cursor: string | null;
+  entries: AgentChatEntry[];
+  question: AgentQuestion | null;
+  /** True when the entries replace all earlier ones. */
+  reset: boolean;
+  /** True when the beginning of the conversation was left out. */
+  truncated: boolean;
+};
+
+export type RunnerAgentChatRequest = {
+  agentSessionId: string;
+  containerId: string;
+  cursor?: string | null;
+  provider: AgentProvider;
+  providerSessionId: string | null;
+};
+
+export type AgentPromptRequest = {
+  prompt: string;
+};
+
+export type RunnerAgentPromptRequest = AgentPromptRequest & {
+  agentSessionId: string;
+};
+
+export type AgentAnswerRequest = {
+  /** The position in `options`. */
+  option: number;
+  questionId: string;
+  /** An answer in own words, for an option that takes one. */
+  text?: string | null;
+};
+
+export type RunnerAgentAnswerRequest = AgentAnswerRequest & {
+  agentSessionId: string;
+};
+
+export type AgentInputResponse = {
+  status: "SENT";
 };
 
 export type AgentSessionClientMessage = TerminalClientMessage;
@@ -685,16 +944,13 @@ export type GitChangedFile = {
   unstaged: boolean;
 };
 
-export type WorkspaceGitStatusRequest = {
-  containerId: string;
-};
+export type WorkspaceGitStatusRequest = WorkspaceFolder;
 
 export type WorkspaceGitStatusResponse = {
   files: GitChangedFile[];
 };
 
-export type WorkspaceGitDiffRequest = {
-  containerId: string;
+export type WorkspaceGitDiffRequest = WorkspaceFolder & {
   path?: string | null;
 };
 
@@ -709,29 +965,25 @@ export type WorkspaceGitCommandResult = {
   exitCode: number;
 };
 
-export type WorkspaceGitStageRequest = {
-  containerId: string;
+export type WorkspaceGitStageRequest = WorkspaceFolder & {
   paths: string[];
 };
 
 export type WorkspaceGitStageResponse = WorkspaceGitCommandResult;
 
-export type WorkspaceGitUnstageRequest = {
-  containerId: string;
+export type WorkspaceGitUnstageRequest = WorkspaceFolder & {
   paths: string[];
 };
 
 export type WorkspaceGitUnstageResponse = WorkspaceGitCommandResult;
 
-export type WorkspaceGitCommitRequest = {
-  containerId: string;
+export type WorkspaceGitCommitRequest = WorkspaceFolder & {
   message: string;
 };
 
 export type WorkspaceGitCommitResponse = WorkspaceGitCommandResult;
 
-export type WorkspaceGitPushRequest = {
-  containerId: string;
+export type WorkspaceGitPushRequest = WorkspaceFolder & {
   gitAuthHeader?: string | null;
   remote?: string | null;
   branch?: string | null;
@@ -747,9 +999,7 @@ export type GitHubRepository = {
   owner: string;
 };
 
-export type WorkspaceGitBranchesRequest = {
-  containerId: string;
-};
+export type WorkspaceGitBranchesRequest = WorkspaceFolder;
 
 export type WorkspaceGitBranchesResponse = {
   /** Local branches, and those of origin that have no local copy yet. */
@@ -760,14 +1010,74 @@ export type WorkspaceGitBranchesResponse = {
   github: GitHubRepository | null;
 };
 
-export type WorkspaceGitSwitchRequest = {
+export type WorkspaceGitSwitchRequest = WorkspaceFolder & {
   branch: string;
-  containerId: string;
   create: boolean;
 };
 
 export type WorkspaceGitSwitchResponse = WorkspaceGitCommandResult & {
   branch: string;
+};
+
+export type WorkspaceWorktree = {
+  /** Null while no branch is checked out. */
+  branch: string | null;
+  name: string;
+};
+
+export type WorkspaceWorktreesRequest = {
+  containerId: string;
+};
+
+export type WorkspaceWorktreesResponse = {
+  /** The branch of the project folder. */
+  current: string | null;
+  worktrees: WorkspaceWorktree[];
+};
+
+export type WorkspaceWorktreeAddRequest = {
+  /** Starts at the current commit of the project folder, unless the branch exists. */
+  branch: string;
+  containerId: string;
+  /** Puts a folder back that was removed. */
+  name?: string | null;
+};
+
+export type WorkspaceWorktreeAddResponse = {
+  branch: string;
+  /** False when the folder was there before. */
+  created: boolean;
+  name: string;
+};
+
+export type WorkspaceWorktreeRemoveRequest = {
+  containerId: string;
+  /** Deletes changes that are not committed. */
+  force: boolean;
+  worktree: string;
+};
+
+export type WorkspaceWorktreeRemoveResponse = {
+  status: "REMOVED";
+};
+
+export type GitHubIssue = {
+  author: string | null;
+  /** False when the author has no write access to the repository. */
+  authorIsTrusted: boolean;
+  body: string;
+  comments: number;
+  labels: string[];
+  number: number;
+  title: string;
+  updatedAt: string;
+  url: string;
+};
+
+export type WorkspaceIssuesResponse = {
+  issues: GitHubIssue[];
+  nextPage: number | null;
+  repository: GitHubRepository;
 };
 
 export type WorkspacePullRequestResponse = {

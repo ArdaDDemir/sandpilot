@@ -7,9 +7,13 @@ import type {
   WorkspaceGitDiffResponse,
   WorkspaceGitStatusResponse,
   WorkspaceGitSwitchResponse,
-  WorkspacePullRequestResponse
+  WorkspaceIssuesResponse,
+  WorkspacePullRequestResponse,
+  WorkspaceWorktreeRemoveResponse,
+  WorkspaceWorktreesResponse
 } from "@sandpilot/shared";
 import {
+  isWorktreeName,
   validateGitBranchName,
   validateGitCommitMessage,
   validateGitPathList,
@@ -21,14 +25,17 @@ import type { AuditEventStore } from "../audit-events/types.js";
 import { createAuthMiddleware } from "../auth/routes.js";
 import type { AuthUserStore } from "../auth/types.js";
 import { githubAuthHeaderFor, githubTokenFor } from "../providers/github-auth-header.js";
+import { listIssues, type ListIssues } from "../providers/github-issues.js";
 import { openPullRequest, type OpenPullRequest } from "../providers/github-pull-request.js";
 import type { ProviderAccountStore } from "../providers/types.js";
 import type { RunnerClient } from "../runner/client.js";
+import { sendRunnerError, sendRunnerNotConfigured } from "../runner/runner-errors.js";
 import type { WorkspaceStore } from "../workspaces/types.js";
 
 type WorkspaceGitRouteOptions = {
   auditEventStore?: AuditEventStore;
   authSecret: string;
+  listIssues?: ListIssues;
   openPullRequest?: OpenPullRequest;
   sessionCookie: SessionCookieOptions;
   providerStore?: ProviderAccountStore;
@@ -48,31 +55,12 @@ const currentUserId = (request: FastifyRequest, reply: FastifyReply) => {
   return request.currentUser.id;
 };
 
-const statusForRunnerError = (code: string) => {
-  if (code === "INVALID_FILE_PATH") {
-    return 400;
-  }
+/** GET requests name the folder in the query, and the others in the body. */
+const worktreeFrom = ({ body, query }: FastifyRequest<{ Params: { id: string } }>): unknown =>
+  ({ ...(query as object), ...(body as object | null) } as { worktree?: unknown }).worktree ||
+  null;
 
-  if (code === "INVALID_GIT_INPUT") {
-    return 400;
-  }
-
-  if (code === "GIT_OPERATION_FAILED") {
-    return 502;
-  }
-
-  return 502;
-};
-
-const sendRunnerError = (
-  reply: FastifyReply,
-  error: { code: string; message: string }
-) => {
-  reply.code(statusForRunnerError(error.code)).send({
-    error
-  });
-};
-
+/** Returns the folder that Git runs in: the project folder, or the one of an agent. */
 const getOwnedWorkspaceContainer = async (
   request: FastifyRequest<{ Params: { id: string } }>,
   reply: FastifyReply,
@@ -81,6 +69,13 @@ const getOwnedWorkspaceContainer = async (
   const userId = currentUserId(request, reply);
 
   if (!userId) {
+    return null;
+  }
+
+  const worktree = worktreeFrom(request);
+
+  if (worktree !== null && !isWorktreeName(worktree)) {
+    badRequest(reply, "There is no such folder");
     return null;
   }
 
@@ -104,7 +99,7 @@ const getOwnedWorkspaceContainer = async (
   }
 
   return {
-    containerId: workspace.containerId,
+    folder: { containerId: workspace.containerId, worktree },
     userId,
     workspaceId: workspace.id
   };
@@ -119,22 +114,13 @@ const badRequest = (reply: FastifyReply, message: string) => {
   });
 };
 
-const runnerNotConfigured = (reply: FastifyReply, operation: string) => {
-  reply.code(502).send({
-    error: {
-      code: "RUNNER_UNAVAILABLE",
-      message: `Runner workspace git ${operation} RPC is not configured`
-    }
-  });
-};
-
 export const registerWorkspaceGitRoutes = async (
   server: FastifyInstance,
   options: WorkspaceGitRouteOptions
 ) => {
   const authenticate = createAuthMiddleware(options);
 
-  server.get<{ Params: { id: string } }>(
+  server.get<{ Params: { id: string }; Querystring: { worktree?: string } }>(
     "/workspaces/:id/git/status",
     {
       preHandler: authenticate
@@ -147,18 +133,11 @@ export const registerWorkspaceGitRoutes = async (
       }
 
       if (!options.runnerClient.getWorkspaceGitStatus) {
-        reply.code(502).send({
-          error: {
-            code: "RUNNER_UNAVAILABLE",
-            message: "Runner workspace git status RPC is not configured"
-          }
-        });
+        sendRunnerNotConfigured(reply, "workspace git status");
         return undefined;
       }
 
-      const result = await options.runnerClient.getWorkspaceGitStatus({
-        containerId: workspace.containerId
-      });
+      const result = await options.runnerClient.getWorkspaceGitStatus(workspace.folder);
 
       if ("error" in result) {
         sendRunnerError(reply, result.error);
@@ -169,7 +148,7 @@ export const registerWorkspaceGitRoutes = async (
     }
   );
 
-  server.get<{ Params: { id: string }; Querystring: { path?: string } }>(
+  server.get<{ Params: { id: string }; Querystring: { path?: string; worktree?: string } }>(
     "/workspaces/:id/git/diff",
     {
       preHandler: authenticate
@@ -182,17 +161,12 @@ export const registerWorkspaceGitRoutes = async (
       }
 
       if (!options.runnerClient.getWorkspaceGitDiff) {
-        reply.code(502).send({
-          error: {
-            code: "RUNNER_UNAVAILABLE",
-            message: "Runner workspace git diff RPC is not configured"
-          }
-        });
+        sendRunnerNotConfigured(reply, "workspace git diff");
         return undefined;
       }
 
       const result = await options.runnerClient.getWorkspaceGitDiff({
-        containerId: workspace.containerId,
+        ...workspace.folder,
         path: request.query.path ?? null
       });
 
@@ -205,7 +179,7 @@ export const registerWorkspaceGitRoutes = async (
     }
   );
 
-  server.get<{ Params: { id: string } }>(
+  server.get<{ Params: { id: string }; Querystring: { worktree?: string } }>(
     "/workspaces/:id/git/branches",
     {
       preHandler: authenticate
@@ -218,12 +192,40 @@ export const registerWorkspaceGitRoutes = async (
       }
 
       if (!options.runnerClient.getWorkspaceGitBranches) {
-        runnerNotConfigured(reply, "branches");
+        sendRunnerNotConfigured(reply, "workspace git branches");
         return undefined;
       }
 
-      const result = await options.runnerClient.getWorkspaceGitBranches({
-        containerId: workspace.containerId
+      const result = await options.runnerClient.getWorkspaceGitBranches(workspace.folder);
+
+      if ("error" in result) {
+        sendRunnerError(reply, result.error);
+        return undefined;
+      }
+
+      return result;
+    }
+  );
+
+  server.get<{ Params: { id: string } }>(
+    "/workspaces/:id/git/worktrees",
+    {
+      preHandler: authenticate
+    },
+    async (request, reply): Promise<WorkspaceWorktreesResponse | undefined> => {
+      const workspace = await getOwnedWorkspaceContainer(request, reply, options);
+
+      if (!workspace) {
+        return undefined;
+      }
+
+      if (!options.runnerClient.listWorkspaceWorktrees) {
+        sendRunnerNotConfigured(reply, "workspace git worktrees");
+        return undefined;
+      }
+
+      const result = await options.runnerClient.listWorkspaceWorktrees({
+        containerId: workspace.folder.containerId
       });
 
       if ("error" in result) {
@@ -232,6 +234,124 @@ export const registerWorkspaceGitRoutes = async (
       }
 
       return result;
+    }
+  );
+
+  // The branch of the folder stays. Changes that are not committed need force.
+  server.delete<{
+    Params: { id: string; name: string };
+    Querystring: { force?: string };
+  }>(
+    "/workspaces/:id/git/worktrees/:name",
+    {
+      preHandler: authenticate
+    },
+    async (request, reply): Promise<WorkspaceWorktreeRemoveResponse | undefined> => {
+      const { name } = request.params;
+      const force = request.query.force === "true";
+
+      if (!isWorktreeName(name)) {
+        badRequest(reply, "There is no such folder");
+        return undefined;
+      }
+
+      const workspace = await getOwnedWorkspaceContainer(request, reply, options);
+
+      if (!workspace) {
+        return undefined;
+      }
+
+      if (!options.runnerClient.removeWorkspaceWorktree) {
+        sendRunnerNotConfigured(reply, "workspace git worktree");
+        return undefined;
+      }
+
+      const result = await options.runnerClient.removeWorkspaceWorktree({
+        containerId: workspace.folder.containerId,
+        force,
+        worktree: name
+      });
+
+      if ("error" in result) {
+        sendRunnerError(reply, result.error);
+        return undefined;
+      }
+
+      await recordAuditEvent(options.auditEventStore, request.log, {
+        action: "workspace.git_worktree_removed",
+        metadata: {
+          folder: name
+        },
+        subjectId: workspace.workspaceId,
+        subjectType: "workspace_git",
+        userId: workspace.userId,
+        workspaceId: workspace.workspaceId
+      });
+
+      return result;
+    }
+  );
+
+  server.get<{
+    Params: { id: string };
+    Querystring: { page?: string; query?: string };
+  }>(
+    "/workspaces/:id/github/issues",
+    {
+      preHandler: authenticate
+    },
+    async (request, reply): Promise<WorkspaceIssuesResponse | undefined> => {
+      const page = Number(request.query.page ?? 1);
+      const query = request.query.query?.trim() ?? "";
+
+      // GitHub accepts searches of up to 256 characters, and returns up to 1,000 results.
+      if (!Number.isInteger(page) || page < 1 || page > 100 || query.length > 150) {
+        badRequest(reply, "A search can have up to 150 characters");
+        return undefined;
+      }
+
+      const workspace = await getOwnedWorkspaceContainer(request, reply, options);
+
+      if (!workspace) {
+        return undefined;
+      }
+
+      if (!options.runnerClient.getWorkspaceGitBranches) {
+        sendRunnerNotConfigured(reply, "workspace git branches");
+        return undefined;
+      }
+
+      const branches = await options.runnerClient.getWorkspaceGitBranches(workspace.folder);
+
+      if ("error" in branches) {
+        sendRunnerError(reply, branches.error);
+        return undefined;
+      }
+
+      if (!branches.github) {
+        badRequest(reply, "The origin remote is not a repository on github.com.");
+        return undefined;
+      }
+
+      const result = await (options.listIssues ?? listIssues)({
+        page,
+        query,
+        repository: branches.github,
+        token: await githubTokenFor(options, workspace.userId)
+      });
+
+      if (!result.ok) {
+        reply.code(502).send({
+          error: result.message
+        });
+        return undefined;
+      }
+
+      return {
+        issues: result.issues,
+        nextPage: result.nextPage,
+        repository: branches.github
+      };
     }
   );
 
@@ -258,14 +378,14 @@ export const registerWorkspaceGitRoutes = async (
       }
 
       if (!options.runnerClient.switchWorkspaceGitBranch) {
-        runnerNotConfigured(reply, "switch");
+        sendRunnerNotConfigured(reply, "workspace git switch");
         return undefined;
       }
 
       const create = request.body?.create === true;
       const result = await options.runnerClient.switchWorkspaceGitBranch({
+        ...workspace.folder,
         branch: branch.branch,
-        containerId: workspace.containerId,
         create
       });
 
@@ -311,7 +431,7 @@ export const registerWorkspaceGitRoutes = async (
       const { getWorkspaceGitBranches, pushWorkspaceGit } = options.runnerClient;
 
       if (!getWorkspaceGitBranches || !pushWorkspaceGit) {
-        runnerNotConfigured(reply, "pull request");
+        sendRunnerNotConfigured(reply, "workspace git pull request");
         return undefined;
       }
 
@@ -319,14 +439,12 @@ export const registerWorkspaceGitRoutes = async (
 
       if (!token) {
         reply.code(409).send({
-          error: "Connect GitHub under Providers before you open a pull request."
+          error: "Connect GitHub under Accounts before you open a pull request."
         });
         return undefined;
       }
 
-      const branches = await getWorkspaceGitBranches({
-        containerId: workspace.containerId
-      });
+      const branches = await getWorkspaceGitBranches(workspace.folder);
 
       if ("error" in branches) {
         sendRunnerError(reply, branches.error);
@@ -349,8 +467,8 @@ export const registerWorkspaceGitRoutes = async (
       }
 
       const pushed = await pushWorkspaceGit({
+        ...workspace.folder,
         branch: branches.current,
-        containerId: workspace.containerId,
         gitAuthHeader: await githubAuthHeaderFor(options, workspace.userId),
         remote: "origin"
       });
@@ -420,17 +538,12 @@ export const registerWorkspaceGitRoutes = async (
       }
 
       if (!options.runnerClient.stageWorkspaceGit) {
-        reply.code(502).send({
-          error: {
-            code: "RUNNER_UNAVAILABLE",
-            message: "Runner workspace git stage RPC is not configured"
-          }
-        });
+        sendRunnerNotConfigured(reply, "workspace git stage");
         return undefined;
       }
 
       const result = await options.runnerClient.stageWorkspaceGit({
-        containerId: workspace.containerId,
+        ...workspace.folder,
         paths: paths.paths
       });
 
@@ -474,17 +587,12 @@ export const registerWorkspaceGitRoutes = async (
       }
 
       if (!options.runnerClient.unstageWorkspaceGit) {
-        reply.code(502).send({
-          error: {
-            code: "RUNNER_UNAVAILABLE",
-            message: "Runner workspace git unstage RPC is not configured"
-          }
-        });
+        sendRunnerNotConfigured(reply, "workspace git unstage");
         return undefined;
       }
 
       const result = await options.runnerClient.unstageWorkspaceGit({
-        containerId: workspace.containerId,
+        ...workspace.folder,
         paths: paths.paths
       });
 
@@ -528,17 +636,12 @@ export const registerWorkspaceGitRoutes = async (
       }
 
       if (!options.runnerClient.commitWorkspaceGit) {
-        reply.code(502).send({
-          error: {
-            code: "RUNNER_UNAVAILABLE",
-            message: "Runner workspace git commit RPC is not configured"
-          }
-        });
+        sendRunnerNotConfigured(reply, "workspace git commit");
         return undefined;
       }
 
       const result = await options.runnerClient.commitWorkspaceGit({
-        containerId: workspace.containerId,
+        ...workspace.folder,
         message: message.message
       });
 
@@ -597,18 +700,13 @@ export const registerWorkspaceGitRoutes = async (
       }
 
       if (!options.runnerClient.pushWorkspaceGit) {
-        reply.code(502).send({
-          error: {
-            code: "RUNNER_UNAVAILABLE",
-            message: "Runner workspace git push RPC is not configured"
-          }
-        });
+        sendRunnerNotConfigured(reply, "workspace git push");
         return undefined;
       }
 
       const result = await options.runnerClient.pushWorkspaceGit({
+        ...workspace.folder,
         branch: branch.value,
-        containerId: workspace.containerId,
         gitAuthHeader: await githubAuthHeaderFor(options, workspace.userId),
         remote: remote.value
       });

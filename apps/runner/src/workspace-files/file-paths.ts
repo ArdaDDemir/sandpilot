@@ -1,7 +1,7 @@
 import path from "node:path/posix";
 import type { RpcError } from "@sandpilot/shared";
 
-const workspaceRoot = "/workspace";
+export const workspaceRoot = "/workspace";
 
 type NormalizedWorkspacePath =
   | {

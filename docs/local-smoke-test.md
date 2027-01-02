@@ -164,6 +164,12 @@ printf "hello from sandpilot\n" > smoke.txt
 
 Open the Git tab. `smoke.txt` should appear as changed, and the diff viewer should show the edited line.
 
+## 12. Start Two Agents
+
+This needs an account under **Accounts**. In the Agent tab, start one session in the project
+folder and another one with **Its own branch**. Both should work at the same time, and the
+Git tab should show a **Folder** list with the new branch.
+
 ## GitHub Actions CI
 
 CI runs typecheck, lint, all unit tests, the build, and Prisma validation on
@@ -190,5 +196,6 @@ pnpm smoke:workspace
 
 This logs in as the seeded user, creates a Docker workspace, checks the tools inside
 it, creates a small Git repository, verifies Git status, starts a small web server,
-fetches it through an authenticated preview, and stops the workspace. The stopped
-workspace stays until you delete it in the dashboard.
+fetches it through an authenticated preview, and stops the workspace. If the image contains
+Claude Code, it also starts it on a branch of its own, answers its first question and removes
+the folder. The stopped workspace stays until you delete it in the dashboard.

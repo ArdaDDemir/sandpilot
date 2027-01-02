@@ -160,13 +160,9 @@ const createMemory = () => {
   const agentSessionStore: AgentSessionStore = {
     async create(input) {
       const session: AgentSessionRecord = {
+        ...input,
         id: `session_${sessions.length + 1}`,
-        accountId: input.accountId,
-        workspaceId: input.workspaceId,
-        provider: input.provider,
         status: "STARTING",
-        branchName: null,
-        worktreePath: null,
         processId: null,
         startedAt: null,
         endedAt: null,
@@ -176,11 +172,12 @@ const createMemory = () => {
       sessions.push(session);
       return session;
     },
-    async findActiveForWorkspace(workspaceId) {
+    async findActiveInFolder(workspaceId, worktreePath) {
       return (
         sessions.find(
           (session) =>
             session.workspaceId === workspaceId &&
+            session.worktreePath === worktreePath &&
             (session.status === "STARTING" || session.status === "RUNNING")
         ) ?? null
       );
@@ -214,12 +211,12 @@ const createMemory = () => {
         createdAt: now()
       });
     },
-    async updateProviderSessionId(agentSessionId, providerSessionId) {
+    async updateTitle(agentSessionId, title) {
       const session = sessions.find((item) => item.id === agentSessionId);
       if (!session) {
         throw new Error("Session not found");
       }
-      session.providerSessionId = providerSessionId;
+      session.title = title;
       return session;
     },
     async updateStatus(agentSessionId, status, data = {}) {
@@ -381,6 +378,8 @@ test("codex agent sessions can be listed for a workspace owner", async () => {
       workspaceId: "workspace_1",
       provider: "CODEX",
       status: "STOPPED",
+      title: null,
+      issueNumber: null,
       branchName: null,
       worktreePath: null,
       processId: "process_older",
@@ -395,6 +394,8 @@ test("codex agent sessions can be listed for a workspace owner", async () => {
       workspaceId: "workspace_1",
       provider: "CODEX",
       status: "RUNNING",
+      title: null,
+      issueNumber: null,
       branchName: null,
       worktreePath: null,
       processId: "process_newer",
@@ -409,6 +410,8 @@ test("codex agent sessions can be listed for a workspace owner", async () => {
       workspaceId: "workspace_2",
       provider: "CODEX",
       status: "STOPPED",
+      title: null,
+      issueNumber: null,
       branchName: null,
       worktreePath: null,
       processId: "process_other",
@@ -452,6 +455,8 @@ test("codex agent session events can be replayed for a workspace owner", async (
     workspaceId: "workspace_1",
     provider: "CODEX",
     status: "STOPPED",
+    title: null,
+    issueNumber: null,
     branchName: null,
     worktreePath: null,
     processId: "process_1",
@@ -523,10 +528,11 @@ test("codex agent session resumes a stopped provider session", async () => {
     workspaceId: "workspace_1",
     provider: "CODEX",
     status: "STOPPED",
+    title: null,
+    issueNumber: null,
     branchName: null,
     worktreePath: null,
     processId: "process_1",
-    providerSessionId: "019decfd-a722-7570-bb9c-bd51b394663d",
     startedAt: now(),
     endedAt: now(),
     createdAt: now(),
@@ -567,9 +573,11 @@ test("codex agent session resumes a stopped provider session", async () => {
     agentSessionId: "session_1",
     containerId: "container_1",
     credential: null,
-    resumeProviderSessionId: "019decfd-a722-7570-bb9c-bd51b394663d",
+    prompt: null,
+    resume: true,
     userId: "user_1",
-    workspaceId: "workspace_1"
+    workspaceId: "workspace_1",
+    worktree: null
   });
   assert.equal(response.json().agentSession.status, "RUNNING");
   assert.equal(memory.sessions[0]?.endedAt, null);
@@ -577,7 +585,7 @@ test("codex agent session resumes a stopped provider session", async () => {
   await server.close();
 });
 
-test("codex agent session stream persists output and captures resume id", async () => {
+test("codex agent session stream persists output", async () => {
   const memory = createMemory();
   memory.sessions.push({
     id: "session_1",
@@ -585,6 +593,8 @@ test("codex agent session stream persists output and captures resume id", async 
     workspaceId: "workspace_1",
     provider: "CODEX",
     status: "RUNNING",
+    title: null,
+    issueNumber: null,
     branchName: null,
     worktreePath: null,
     processId: "process_1",
@@ -609,7 +619,7 @@ test("codex agent session stream persists output and captures resume id", async 
     socket.send(
       JSON.stringify({
         type: "output",
-        data: "To continue this session, run codex resume 019decfd-a722-7570-bb9c-bd51b394663d\r\n"
+        data: "Edited app.js\r\n"
       })
     );
   });
@@ -663,13 +673,9 @@ test("codex agent session stream persists output and captures resume id", async 
       socket.on("error", reject);
     });
 
-    assert.match(message, /019decfd-a722-7570-bb9c-bd51b394663d/);
+    assert.match(message, /Edited app\.js/);
     assert.equal(memory.terminalEvents[0]?.agentSessionId, "session_1");
-    assert.match(memory.terminalEvents[0]?.data ?? "", /codex resume/);
-    assert.equal(
-      memory.sessions[0]?.providerSessionId,
-      "019decfd-a722-7570-bb9c-bd51b394663d"
-    );
+    assert.equal(memory.terminalEvents[0]?.data, "Edited app.js\r\n");
   } finally {
     await server.close();
     await new Promise<void>((resolve) => runnerServer.close(() => resolve()));
@@ -684,6 +690,8 @@ test("codex agent session stream stores replayed output once and in order", asyn
     workspaceId: "workspace_1",
     provider: "CODEX",
     status: "RUNNING",
+    title: null,
+    issueNumber: null,
     branchName: null,
     worktreePath: null,
     processId: "process_1",
@@ -1003,7 +1011,7 @@ test("codex workspace diagnostics are scoped to workspace owner", async () => {
   await server.close();
 });
 
-test("codex agent session allows only one active session per workspace", async () => {
+test("codex agent session allows only one active session per folder", async () => {
   const memory = createMemory();
   memory.providers.push(
     createAccount("provider_1", { authMode: "DEVICE_AUTH", provider: "CODEX" })
@@ -1014,6 +1022,8 @@ test("codex agent session allows only one active session per workspace", async (
     workspaceId: "workspace_1",
     provider: "CODEX",
     status: "RUNNING",
+    title: null,
+    issueNumber: null,
     branchName: null,
     worktreePath: null,
     processId: "process_existing",
@@ -1043,7 +1053,10 @@ test("codex agent session allows only one active session per workspace", async (
   });
 
   assert.equal(response.statusCode, 409);
-  assert.equal(response.json().error, "A Codex session is already running");
+  assert.equal(
+    response.json().error,
+    "A Codex session already runs in the project folder. Stop it first, or start this one on another branch."
+  );
 
   await server.close();
 });
@@ -1059,6 +1072,8 @@ test("codex agent session clears stale running database sessions before starting
     workspaceId: "workspace_1",
     provider: "CODEX",
     status: "RUNNING",
+    title: null,
+    issueNumber: null,
     branchName: null,
     worktreePath: null,
     processId: "session_stale",
@@ -1123,7 +1138,8 @@ const keyOf = (name: string) => ({
 /** Each account with a key has one that ends with its id. */
 const startAgentServer = async (
   accounts: ProviderAccountRecord[],
-  storedSecret = config.authSecret
+  storedSecret = config.authSecret,
+  runner: Partial<RunnerClient> = {}
 ) => {
   const memory = createMemory();
   memory.providers.push(...accounts);
@@ -1151,7 +1167,8 @@ const startAgentServer = async (
       async startCodexSession(request) {
         codexCalls.push(request);
         return { processId: "process_1", status: "RUNNING" };
-      }
+      },
+      ...runner
     },
     userStore: memory.userStore,
     workspaceStore: memory.workspaceStore
@@ -1168,11 +1185,16 @@ const startAgentServer = async (
     const session = memory.sessions.at(-1);
     assert.ok(session);
     session.status = "STOPPED";
-    session.providerSessionId ??= "codex-conversation";
     return post(`/${session.id}/resume`, payload);
   };
 
-  return { calls, codexCalls, memory, post, resume, server };
+  const get = async (path = "") =>
+    server.inject({
+      url: `/workspaces/workspace_1/agent-sessions${path}`,
+      headers: { cookie: await authCookieFor("user_1") }
+    });
+
+  return { calls, codexCalls, get, memory, post, resume, server };
 };
 
 test("a session starts with the chosen account and can continue with another one", async () => {
@@ -1227,24 +1249,27 @@ test("a session whose account was removed asks for another one", async () => {
 });
 
 test("Codex continues with a login or with a key", async () => {
-  const { codexCalls, post, resume, server } = await startAgentServer([
+  const { codexCalls, memory, post, resume, server } = await startAgentServer([
     createAccount("login", { authMode: "DEVICE_AUTH", loginId: null, provider: "CODEX" }),
     createAccount("key", { provider: "CODEX" })
   ]);
   await post("", { provider: "CODEX" });
-  await resume({ accountId: "key" });
+  await resume({ accountId: "key", prompt: "Show minutes" });
 
   assert.deepEqual(
-    codexCalls.map(({ accountId, credential, resumeProviderSessionId }) => [
+    codexCalls.map(({ accountId, credential, prompt, resume: resumes }) => [
       accountId,
       credential,
-      resumeProviderSessionId
+      resumes,
+      prompt
     ]),
     [
-      [null, null, undefined],
-      ["key", keyOf("key"), "codex-conversation"]
+      [null, null, false, null],
+      ["key", keyOf("key"), true, "Show minutes"]
     ]
   );
+  assert.equal(memory.sessions[0]?.title, "Show minutes");
+  assert.equal((await resume({ prompt: "x".repeat(20_001) })).statusCode, 400);
 
   await server.close();
 });
@@ -1274,10 +1299,10 @@ test("Claude Code starts without an account, OpenCode does not", async () => {
   assert.equal((await post("", { provider: "CLAUDE" })).statusCode, 201);
   assert.equal(calls[0]?.credential, null);
 
-  // One agent at a time, whichever it is.
+  // One agent in a folder at a time, whichever it is.
   const second = await post("", { provider: "CLAUDE" });
   assert.equal(second.statusCode, 409);
-  assert.equal(second.json().error, "A Claude Code session is already running");
+  assert.match(second.json().error, /^A Claude Code session already runs in the project folder/);
 
   await server.close();
 });
@@ -1316,6 +1341,307 @@ test("a key stored under another AUTH_SECRET asks for a new one", async () => {
   assert.equal(response.statusCode, 409);
   assert.match(response.json().error, /AUTH_SECRET changed/);
   assert.equal(calls.length, 0);
+
+  await server.close();
+});
+
+/** A runner that keeps folders, as the real one does with Git. */
+const createFolders = () => {
+  const folders = new Map<string, string>();
+  const removed: unknown[] = [];
+  const runner: Partial<RunnerClient> = {
+    async addWorkspaceWorktree({ branch, name = null }) {
+      if (branch === "main") {
+        return {
+          error: { code: "INVALID_GIT_INPUT", message: "The project folder is on main." }
+        };
+      }
+
+      const open = Array.from(folders).find(([, item]) => item === branch)?.[0];
+      const folder = open ?? name ?? branch.replaceAll("/", "-");
+      folders.set(folder, branch);
+
+      return { branch, created: !open, name: folder };
+    },
+    async listWorkspaceWorktrees() {
+      return {
+        current: "main",
+        worktrees: Array.from(folders, ([name, branch]) => ({ branch, name }))
+      };
+    },
+    async removeWorkspaceWorktree(request) {
+      removed.push(request);
+      folders.delete(request.worktree);
+
+      return { status: "REMOVED" };
+    }
+  };
+
+  return { folders, removed, runner };
+};
+
+test("agents on different branches work next to each other, each in its own folder", async () => {
+  const { folders, runner } = createFolders();
+  const { calls, codexCalls, memory, post, resume, server } = await startAgentServer(
+    [createAccount("key", { provider: "CODEX" })],
+    undefined,
+    runner
+  );
+
+  const claude = await post("", {
+    branch: "fix/timer",
+    issueNumber: 12,
+    prompt: "## Show minutes\n\nThe list shows seconds.",
+    provider: "CLAUDE"
+  });
+  const codex = await post("", { branch: "docs", provider: "CODEX", title: "Write docs" });
+  const project = await post("", { provider: "CLAUDE" });
+
+  assert.deepEqual([claude, codex, project].map(({ statusCode }) => statusCode), [201, 201, 201]);
+  assert.deepEqual(
+    memory.sessions.map(({ branchName, issueNumber, title, worktreePath }) => [
+      title,
+      issueNumber,
+      branchName,
+      worktreePath
+    ]),
+    [
+      ["Show minutes", 12, "fix/timer", "/workspace/.sandpilot/worktrees/fix-timer"],
+      ["Write docs", null, "docs", "/workspace/.sandpilot/worktrees/docs"],
+      [null, null, null, null]
+    ]
+  );
+  assert.equal(claude.json().agentSession.activity, "WORKING");
+  assert.deepEqual(
+    [...calls, ...codexCalls].map(({ prompt, worktree }) => [worktree, prompt]),
+    [
+      ["fix-timer", "## Show minutes\n\nThe list shows seconds."],
+      [null, null],
+      ["docs", null]
+    ]
+  );
+
+  const sameBranch = await post("", { branch: "docs", provider: "CLAUDE" });
+  assert.equal(sameBranch.statusCode, 409);
+  assert.match(sameBranch.json().error, /^A Codex session already runs on docs\. Stop it first/);
+  const projectBranch = await post("", { branch: "main", provider: "CLAUDE" });
+  assert.equal(projectBranch.statusCode, 400);
+  assert.equal(projectBranch.json().error.message, "The project folder is on main.");
+  assert.equal(memory.sessions.length, 3);
+
+  // A folder that was removed comes back with its branch and under its old name.
+  const [timer] = memory.sessions.splice(0, 1);
+  assert.ok(timer);
+  memory.sessions.push(timer);
+  folders.clear();
+  assert.equal((await resume()).statusCode, 200);
+  assert.deepEqual(Array.from(folders), [["fix-timer", "fix/timer"]]);
+  assert.equal(calls.at(-1)?.worktree, "fix-timer");
+
+  await server.close();
+});
+
+test("an agent does not continue in the folder of another session", async () => {
+  const { folders, runner } = createFolders();
+  const { calls, memory, post, resume, server } = await startAgentServer([], undefined, runner);
+
+  for (const branch of ["fix/a", "fix-a"]) {
+    folders.clear();
+    assert.equal((await post("", { branch, provider: "CLAUDE" })).statusCode, 201);
+    memory.sessions.forEach((session) => (session.status = "STOPPED"));
+  }
+
+  assert.deepEqual(Array.from(folders), [["fix-a", "fix-a"]]);
+  memory.sessions.reverse();
+
+  const refused = await resume();
+  assert.equal(refused.statusCode, 409);
+  assert.match(refused.json().error, /is on fix-a now.* Switch it to fix\/a in the Git tab/);
+  assert.equal(calls.length, 2);
+
+  // An agent can switch to a branch of its own.
+  folders.set("fix-a", "fix/a-again");
+  assert.equal((await resume()).statusCode, 200);
+  assert.equal(calls.at(-1)?.worktree, "fix-a");
+
+  await server.close();
+});
+
+test("a folder that was made for an agent goes when the agent does not start", async () => {
+  const { folders, removed, runner } = createFolders();
+  const { memory, post, server } = await startAgentServer([], undefined, {
+    ...runner,
+    async startAgentSession() {
+      return { error: { code: "AGENT_CLI_NOT_FOUND", message: "Not installed." } };
+    }
+  });
+  folders.set("used", "used");
+
+  assert.equal((await post("", { branch: "new", provider: "CLAUDE" })).statusCode, 502);
+  assert.equal((await post("", { branch: "used", provider: "CLAUDE" })).statusCode, 502);
+  assert.deepEqual(removed, [{ containerId: "container_1", force: true, worktree: "new" }]);
+  assert.deepEqual(
+    memory.sessions.map(({ status }) => status),
+    ["ERROR", "ERROR"]
+  );
+
+  await server.close();
+});
+
+test("a session start with wrong details is refused before anything happens", async () => {
+  const { calls, memory, post, server } = await startAgentServer([]);
+
+  for (const [payload, error] of [
+    [{}, /^Provider must be/],
+    [{ provider: "CLAUDE", branch: "a b" }, /branch name/],
+    [{ provider: "CLAUDE", branch: 5 }, /branch name/],
+    [{ provider: "CLAUDE", prompt: "x".repeat(20_001) }, /20,000 characters/],
+    [{ provider: "CLAUDE", title: "two\nlines" }, /one line/],
+    [{ provider: "CLAUDE", issueNumber: 1.5 }, /number of an issue/],
+    [{ provider: "CLAUDE", issueNumber: 3_000_000_000 }, /number of an issue/]
+  ] as const) {
+    const response = await post("", payload);
+    assert.equal(response.statusCode, 400);
+    assert.match(response.json().error, error);
+  }
+
+  assert.equal(calls.length, 0);
+  assert.equal(memory.sessions.length, 0);
+  await server.close();
+});
+
+test("the list tells what each agent does, and corrects sessions that are gone", async () => {
+  const asked: string[] = [];
+  const { get, memory, post, server } = await startAgentServer([], undefined, {
+    ...createFolders().runner,
+    async getAgentActivities({ workspaceId }) {
+      assert.equal(workspaceId, "workspace_1");
+      return { activities: { session_1: "ASKING" } };
+    },
+    async getAgentSessionStatus({ agentSessionId }) {
+      asked.push(agentSessionId);
+      return { status: "STOPPED" };
+    }
+  });
+  await post("", { branch: "one", provider: "CLAUDE" });
+  await post("", { branch: "two", provider: "CLAUDE" });
+
+  const states = async () =>
+    (await get())
+      .json()
+      .agentSessions.map(({ activity, id, status }: Record<string, string>) => [
+        id,
+        status,
+        activity
+      ])
+      .sort();
+
+  assert.deepEqual(await states(), [
+    ["session_1", "RUNNING", "ASKING"],
+    ["session_2", "STOPPED", null]
+  ]);
+  assert.ok(memory.sessions[1]?.endedAt);
+  await states();
+  // Once it is corrected, nobody asks for it again.
+  assert.deepEqual(asked, ["session_2"]);
+
+  await server.close();
+});
+
+test("the conversation, prompts and answers go through the runner", async () => {
+  const requests: unknown[] = [];
+  const question = {
+    error: { code: "AGENT_QUESTION_OPEN" as const, message: "The agent is asking a question." }
+  };
+  let isAsking = false;
+  const { get, memory, post, server } = await startAgentServer([], undefined, {
+    async answerAgent(request) {
+      requests.push(request);
+      return { status: "SENT" };
+    },
+    async readAgentChat(request) {
+      requests.push(request);
+      return {
+        activity: "WAITING",
+        cursor: "conversation:10",
+        entries: [],
+        question: null,
+        reset: false,
+        truncated: false
+      };
+    },
+    async sendAgentPrompt(request) {
+      requests.push(request);
+      return isAsking ? question : { status: "SENT" };
+    }
+  });
+  await post("", { provider: "CLAUDE" });
+  const providerSessionId = memory.sessions[0]?.providerSessionId;
+
+  const messages = await get("/session_1/messages?cursor=conversation%3A5");
+  assert.equal(messages.json().cursor, "conversation:10");
+  assert.equal((await post("/session_1/prompt", { prompt: " Show minutes " })).statusCode, 200);
+  assert.equal((await post("/session_1/prompt", { prompt: "Now the tests" })).statusCode, 200);
+  assert.equal(
+    (await post("/session_1/answer", { option: 1, questionId: "q1" })).statusCode,
+    200
+  );
+  assert.deepEqual(requests, [
+    {
+      agentSessionId: "session_1",
+      containerId: "container_1",
+      cursor: "conversation:5",
+      provider: "CLAUDE",
+      providerSessionId
+    },
+    { agentSessionId: "session_1", prompt: "Show minutes" },
+    { agentSessionId: "session_1", prompt: "Now the tests" },
+    { agentSessionId: "session_1", option: 1, questionId: "q1", text: null }
+  ]);
+  // The first task names a session that started without one.
+  assert.equal(memory.sessions[0]?.title, "Show minutes");
+
+  isAsking = true;
+  const refused = await post("/session_1/prompt", { prompt: "Go on" });
+  assert.equal(refused.statusCode, 409);
+  assert.deepEqual(refused.json(), question);
+
+  const sent = requests.length;
+  for (const [path, payload] of [
+    ["/session_1/prompt", { prompt: " " }],
+    ["/session_1/prompt", undefined],
+    ["/session_1/answer", { option: -1, questionId: "q1" }],
+    ["/session_1/answer", { option: 1 }],
+    ["/session_1/answer", { option: 1, questionId: "q1", text: 5 }]
+  ] as const) {
+    assert.equal((await post(path, payload)).statusCode, 400);
+  }
+  for (const path of ["prompt", "answer"]) {
+    const payload = { option: 1, prompt: "Hi", questionId: "q1" };
+    assert.equal((await post(`/session_9/${path}`, payload)).statusCode, 404);
+  }
+  assert.equal((await get("/session_9/messages")).statusCode, 404);
+  assert.equal(requests.length, sent);
+
+  await server.close();
+});
+
+test("sessions of another user cannot be read or used", async () => {
+  const { server } = await startAgentServer([]);
+
+  for (const [method, path] of [
+    ["GET", ""],
+    ["GET", "/session_1/messages"],
+    ["POST", "/session_1/prompt"],
+    ["POST", "/session_1/answer"]
+  ] as const) {
+    const url = `/workspaces/workspace_2/agent-sessions${path}`;
+    const payload = method === "POST" ? { option: 0, prompt: "Hi", questionId: "q" } : undefined;
+    const headers = { cookie: await authCookieFor("user_1") };
+
+    assert.equal((await server.inject({ headers, method, payload, url })).statusCode, 404);
+    assert.equal((await server.inject({ method, payload, url })).statusCode, 401);
+  }
 
   await server.close();
 });

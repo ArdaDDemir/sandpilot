@@ -40,8 +40,9 @@ const workspaceRoot = "/workspace";
   const output = [];
 
   for (const entry of entries) {
-    if (entry.name === ".git") continue;
     const fullPath = path.join(target, entry.name);
+    // The folders of parallel agents are opened by their own name.
+    if (entry.name === ".git" || fullPath === "/workspace/.sandpilot") continue;
     // Broken symlinks cannot be followed but must not hide the rest of the folder.
     const stat = await fs.stat(fullPath).catch(() => fs.lstat(fullPath));
     const relative = path.relative(workspaceRoot, fullPath);

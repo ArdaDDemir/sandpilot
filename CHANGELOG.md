@@ -1,5 +1,42 @@
 # Changelog
 
+## 0.1.0-alpha.11 - 2027-01-02
+
+### Upgrading
+
+- Back up the database, then run `pnpm install`, `pnpm db:migrate:deploy` and `pnpm build`.
+- The migration adds two columns that can be empty. alpha.10 also runs with the newer
+  database, see [Undo the session migration](docs/operations.md#undo-the-session-migration).
+- **Codex now runs commands and changes files without asking first.** Its own sandbox cannot
+  start in a workspace, so the container is its only boundary. See
+  [Security](docs/security.md#codex-without-its-own-sandbox).
+- Agents end when Sandpilot stops or restarts. Select **Resume** to continue.
+- To choose issues of a private repository, the GitHub token also needs `Issues: read`.
+
+### Added
+
+- Several agents at once in a workspace, each on its own branch in its own folder. See
+  [Agent sessions](docs/workspaces.md#agent-sessions).
+- A chat for every session, with the messages, steps and changes of the agent. The terminal
+  is still there as a second view.
+- Questions of an agent have a button for each answer.
+- Start a session from a GitHub issue. The pull request gets its title and closes it.
+- Choose the folder of an agent in the Git and Files tabs.
+- Files that new folders need, such as `.env`, can be listed in `.worktreeinclude`.
+
+### Changed
+
+- Sessions have names, and the list shows which one works, waits or has a question.
+- Notifications say when an agent has a question, name the branch and open the session.
+
+### Fixed
+
+- Codex could not run any command in a workspace without an error.
+- Agents went on in the workspace after Sandpilot stopped. **Resume** then opened the same
+  conversation twice.
+- Output with certain control characters could freeze the terminal in the browser.
+- Prompts that ended with a file name, such as `@README.md`, were not sent.
+
 ## 0.1.0-alpha.10 - 2027-01-01
 
 ### Upgrading

@@ -96,8 +96,8 @@ pnpm smoke:workspace
 ```
 
 This logs in through the API, creates a Docker workspace, runs tool checks,
-writes a README, verifies Git status, opens a preview, and stops the smoke
-workspace.
+writes a README, verifies Git status, opens a preview, tries an agent session if the image
+contains Claude Code, and stops the smoke workspace.
 
 ## 6. Try Files, Git, And Preview
 

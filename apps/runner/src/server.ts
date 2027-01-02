@@ -4,12 +4,19 @@ import websocket from "@fastify/websocket";
 import { createWebSocketStream } from "ws";
 import { validatePreviewInternalPort } from "@sandpilot/shared";
 import type {
+  AgentChatResponse,
+  AgentInputResponse,
   CodexAuthDisconnectResponse,
   CodexAuthStartRequest,
   CodexAuthStartResponse,
   CodexAuthStatusResponse,
   CodexLogin,
   RunnerHealthResponse,
+  RunnerAgentActivitiesRequest,
+  RunnerAgentActivitiesResponse,
+  RunnerAgentAnswerRequest,
+  RunnerAgentChatRequest,
+  RunnerAgentPromptRequest,
   RunnerAgentSessionStopRequest,
   RunnerAgentSessionStopResponse,
   RunnerAgentSessionStatusRequest,
@@ -57,9 +64,16 @@ import type {
   WorkspaceInspectResponse,
   WorkspaceLifecycleRequest,
   WorkspaceLifecycleResponse,
+  WorkspaceWorktreeAddRequest,
+  WorkspaceWorktreeAddResponse,
+  WorkspaceWorktreeRemoveRequest,
+  WorkspaceWorktreeRemoveResponse,
+  WorkspaceWorktreesRequest,
+  WorkspaceWorktreesResponse,
   RunnerDiagnosticsResponse,
   RpcResult
 } from "@sandpilot/shared";
+import { createAgentChatReader } from "./agent-chat/agent-chat-reader.js";
 import { parseTerminalClientMessage } from "./terminal/client-message.js";
 import {
   AgentSessionManager,
@@ -150,6 +164,8 @@ export const createRunnerServer = async (options: CreateRunnerServerOptions = {}
     bodyLimit: maxRpcBodyBytes,
     logger: true
   });
+  // This comes before the plugin, because closing does not wait for the hooks after its own.
+  server.addHook("preClose", () => agentSessionManager.stopAll());
   await server.register(websocket);
 
   // Loopback is not a boundary on its own: browsers on the host and, with Docker
@@ -173,11 +189,13 @@ export const createRunnerServer = async (options: CreateRunnerServerOptions = {}
       log: server.log,
       secretsRoot: options.secretsRoot ?? ".sandpilot/secrets"
     });
+  const workspaceExecClient = createDockerWorkspaceExecClient();
   const agentSessionManager =
     options.agentSessionManager ??
     new AgentSessionManager({
       dockerClient: createDockerAgentSessionClient(),
       openModelAccess: workspaceNetwork.openModelAccess,
+      readChat: createAgentChatReader(workspaceExecClient),
       secretsRoot: options.secretsRoot ?? ".sandpilot/secrets"
     });
   const workspaceLifecycleService =
@@ -199,7 +217,7 @@ export const createRunnerServer = async (options: CreateRunnerServerOptions = {}
   const workspaceExecService =
     options.workspaceExecService ??
     createWorkspaceExecService({
-      dockerClient: createDockerWorkspaceExecClient()
+      dockerClient: workspaceExecClient
     });
   const workspaceGitService =
     options.workspaceGitService ??
@@ -508,6 +526,51 @@ export const createRunnerServer = async (options: CreateRunnerServerOptions = {}
     }
   );
 
+  // A browser asks for these again and again, so successful requests are not logged.
+  server.post<{ Body: RunnerAgentActivitiesRequest }>(
+    "/rpc/agent-sessions/activities",
+    { logLevel: "warn" },
+    async (request): Promise<RunnerAgentActivitiesResponse> =>
+      agentSessionManager.activities(request.body.workspaceId)
+  );
+
+  server.post<{ Body: RunnerAgentChatRequest }>(
+    "/rpc/agent-sessions/chat",
+    { logLevel: "warn" },
+    async (request): Promise<RpcResult<AgentChatResponse>> =>
+      agentSessionManager.chat(request.body)
+  );
+
+  server.post<{ Body: RunnerAgentPromptRequest }>(
+    "/rpc/agent-sessions/prompt",
+    async (request): Promise<RpcResult<AgentInputResponse>> => {
+      request.log.info(
+        {
+          agentSessionId: request.body.agentSessionId,
+          rpc: "agent-sessions.prompt"
+        },
+        "runner agent prompt requested"
+      );
+
+      return agentSessionManager.prompt(request.body);
+    }
+  );
+
+  server.post<{ Body: RunnerAgentAnswerRequest }>(
+    "/rpc/agent-sessions/answer",
+    async (request): Promise<RpcResult<AgentInputResponse>> => {
+      request.log.info(
+        {
+          agentSessionId: request.body.agentSessionId,
+          rpc: "agent-sessions.answer"
+        },
+        "runner agent answer requested"
+      );
+
+      return agentSessionManager.answer(request.body);
+    }
+  );
+
   server.get("/rpc/agent-sessions/notices", { websocket: true }, (socket) => {
     const unsubscribe = agentSessionManager.onNotice((notice) => {
       if (socket.readyState === socket.OPEN) {
@@ -671,7 +734,7 @@ export const createRunnerServer = async (options: CreateRunnerServerOptions = {}
         "runner workspace git status requested"
       );
 
-      return workspaceGitService.status(request.body.containerId);
+      return workspaceGitService.status(request.body);
     }
   );
 
@@ -687,7 +750,7 @@ export const createRunnerServer = async (options: CreateRunnerServerOptions = {}
         "runner workspace git diff requested"
       );
 
-      return workspaceGitService.diff(request.body.containerId, request.body.path);
+      return workspaceGitService.diff(request.body, request.body.path);
     }
   );
 
@@ -704,7 +767,7 @@ export const createRunnerServer = async (options: CreateRunnerServerOptions = {}
       );
 
       return workspaceGitService.stage(
-        request.body.containerId,
+        request.body,
         request.body.paths
       );
     }
@@ -723,7 +786,7 @@ export const createRunnerServer = async (options: CreateRunnerServerOptions = {}
       );
 
       return workspaceGitService.unstage(
-        request.body.containerId,
+        request.body,
         request.body.paths
       );
     }
@@ -741,7 +804,7 @@ export const createRunnerServer = async (options: CreateRunnerServerOptions = {}
       );
 
       return workspaceGitService.commit(
-        request.body.containerId,
+        request.body,
         request.body.message
       );
     }
@@ -759,7 +822,7 @@ export const createRunnerServer = async (options: CreateRunnerServerOptions = {}
       );
 
       return workspaceGitService.push(
-        request.body.containerId,
+        request.body,
         request.body.remote,
         request.body.branch,
         request.body.gitAuthHeader
@@ -778,7 +841,7 @@ export const createRunnerServer = async (options: CreateRunnerServerOptions = {}
         "runner workspace git branches requested"
       );
 
-      return workspaceGitService.branches(request.body.containerId);
+      return workspaceGitService.branches(request.body);
     }
   );
 
@@ -795,10 +858,69 @@ export const createRunnerServer = async (options: CreateRunnerServerOptions = {}
       );
 
       return workspaceGitService.switchBranch(
-        request.body.containerId,
+        request.body,
         request.body.branch,
         request.body.create === true
       );
+    }
+  );
+
+  server.post<{ Body: WorkspaceWorktreesRequest }>(
+    "/rpc/workspaces/git/worktrees",
+    async (request): Promise<RpcResult<WorkspaceWorktreesResponse>> => {
+      request.log.info(
+        {
+          containerId: request.body.containerId,
+          rpc: "workspaces.git.worktrees"
+        },
+        "runner workspace git worktrees requested"
+      );
+
+      return workspaceGitService.worktrees(request.body.containerId);
+    }
+  );
+
+  server.post<{ Body: WorkspaceWorktreeAddRequest }>(
+    "/rpc/workspaces/git/worktrees/add",
+    async (request): Promise<RpcResult<WorkspaceWorktreeAddResponse>> => {
+      request.log.info(
+        {
+          containerId: request.body.containerId,
+          rpc: "workspaces.git.worktrees.add"
+        },
+        "runner workspace git worktree add requested"
+      );
+
+      return workspaceGitService.addWorktree(request.body);
+    }
+  );
+
+  server.post<{ Body: WorkspaceWorktreeRemoveRequest }>(
+    "/rpc/workspaces/git/worktrees/remove",
+    async (request): Promise<RpcResult<WorkspaceWorktreeRemoveResponse>> => {
+      request.log.info(
+        {
+          containerId: request.body.containerId,
+          force: request.body.force === true,
+          rpc: "workspaces.git.worktrees.remove"
+        },
+        "runner workspace git worktree remove requested"
+      );
+
+      const { containerId, worktree } = request.body;
+
+      return agentSessionManager.isWorkingIn(containerId, worktree)
+        ? {
+            error: {
+              code: "AGENT_SESSION_ALREADY_RUNNING",
+              message: "An agent works in this folder. Stop it first."
+            }
+          }
+        : workspaceGitService.removeWorktree({
+            containerId,
+            force: request.body.force === true,
+            worktree
+          });
     }
   );
 

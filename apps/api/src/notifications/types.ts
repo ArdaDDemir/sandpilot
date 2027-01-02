@@ -14,6 +14,7 @@ export type PushSubscriptionStore = {
 };
 
 export type NoticeSubject = {
+  branchName: string | null;
   provider: AgentProvider;
   userId: string;
   workspaceId: string;

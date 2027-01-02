@@ -9,18 +9,18 @@
 
 <picture>
   <source media="(prefers-reduced-motion: reduce)" srcset="docs/assets/demo/demo-still.webp">
-  <img alt="Demo: choose an agent and an account, give it a task, comment on the diff, open the preview and commit" src="docs/assets/demo/demo.webp">
+  <img alt="Demo: start an agent from a GitHub issue and another one beside it, answer a question in the chat, comment on the diff, open the preview and prepare the pull request" src="docs/assets/demo/demo.webp">
 </picture>
 
 <p align="center">
-  <a href="site/demo.mp4?raw=true">Download the full video</a> (69 seconds, no sound). Recorded in the real app with a
-  sample project. The replies of the model are scripted.
+  <a href="site/demo.mp4?raw=true">Download the full video</a> (78 seconds, no sound). Recorded in the real app with a
+  sample project and sample issues. The replies of the model are scripted.
 </p>
 
 Each Sandpilot workspace is a container with its own files, terminal and Git
-checkout. Start a Codex, Claude Code or OpenCode session in it, watch it work, edit files, review the
-diff, preview the running app, then commit and push. Everything runs on a
-machine you control.
+checkout. Start Codex, Claude Code or OpenCode sessions in it, each on a branch of its own.
+Answer their questions in a chat, review the diff, preview the running app, then commit and
+open a pull request. Everything runs on a machine you control.
 
 > [!WARNING]
 > Sandpilot is alpha software for a single trusted operator. Workspaces run
@@ -33,27 +33,33 @@ machine you control.
 | Area | Status |
 | --- | --- |
 | Workspaces | Create, clone, start, stop and delete Docker-backed workspaces |
+| Agents | [Several at once](docs/workspaces.md#agent-sessions), each on its own branch in its own folder |
+| Chat | Messages and steps of each agent, with buttons to answer its questions |
+| GitHub issues | Choose an issue as the task. The pull request closes it |
 | Terminal | Full shell in the browser, as a non-root user |
 | Files | Browse and edit text files up to 1 MB |
 | Git | Branches, diff, stage, commit, push and GitHub pull requests |
 | Review | Comment on lines of a diff and send the comments to the agent |
-| Notifications | Know when an agent finishes or needs an answer, [also on your phone](docs/notifications.md) |
+| Notifications | Know when an agent finishes or has a question, [also on your phone](docs/notifications.md) |
 | Previews | Open a dev server running in a workspace, with live reload, after the same login |
 | Activity | Audit events for workspace, file, Git, preview and provider actions |
 | Accounts | [Several for each agent](docs/provider-auth.md), with API keys or subscriptions. Choose one for each session |
 | Codex | Start, resume and stop sessions with an OpenAI API key or a ChatGPT login |
 | Keys and network | API keys and the GitHub token [stay outside the workspace](docs/workspace-network.md), and you can limit which hosts it reaches |
-| GitHub | Personal access token for private clones, HTTPS push and pull requests |
+| GitHub | Personal access token for private clones, HTTPS push, issues and pull requests |
 | Claude Code, OpenCode | Start, resume and stop sessions. Needs the [optional image](docs/provider-auth.md#claude-code) |
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/screenshots/git-dark.webp">
-  <img alt="Reviewing a change in a Sandpilot workspace" src="docs/assets/screenshots/git-light.webp">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/screenshots/agents-dark.webp">
+  <img alt="Three agents in one workspace. Claude Code asks a question, with a button for each answer" src="docs/assets/screenshots/agents-light.webp">
 </picture>
 
 <p>
-  <img alt="Dashboard with service health and setup steps" src="docs/assets/screenshots/dashboard.webp" width="68%">
-  <img alt="Workspaces on a phone" src="docs/assets/screenshots/workspaces-mobile.webp" width="22%">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/screenshots/git-dark.webp">
+    <img alt="The changes of an agent, with a comment on a line" src="docs/assets/screenshots/git-light.webp" width="68%">
+  </picture>
+  <img alt="The same question on a phone" src="docs/assets/screenshots/agent-mobile.webp" width="22%">
 </p>
 
 ## Quick start

@@ -363,6 +363,8 @@ const toAgentSessionRecord = (
     workspaceId: session.workspaceId,
     provider: session.provider as AgentProvider,
     status: session.status as AgentSessionStatus,
+    title: session.title,
+    issueNumber: session.issueNumber,
     branchName: session.branchName,
     worktreePath: session.worktreePath,
     processId: session.processId,
@@ -375,25 +377,28 @@ const toAgentSessionRecord = (
 };
 
 const agentSessionStore: AgentSessionStore = {
-  async create(input): Promise<AgentSessionRecord> {
+  async create({ accountId, ...input }): Promise<AgentSessionRecord> {
     const session = await prisma.agentSession.create({
       data: {
-        provider: input.provider,
-        providerAccountId: input.accountId,
-        status: "STARTING",
-        workspaceId: input.workspaceId
+        ...input,
+        providerAccountId: accountId,
+        status: "STARTING"
       }
     });
 
     return toAgentSessionRecord(session);
   },
-  async findActiveForWorkspace(workspaceId): Promise<AgentSessionRecord | null> {
+  async findActiveInFolder(
+    workspaceId,
+    worktreePath
+  ): Promise<AgentSessionRecord | null> {
     const session = await prisma.agentSession.findFirst({
       where: {
         status: {
           in: ["STARTING", "RUNNING"]
         },
-        workspaceId
+        workspaceId,
+        worktreePath
       }
     });
 
@@ -412,6 +417,7 @@ const agentSessionStore: AgentSessionStore = {
   async findNoticeSubject(agentSessionId) {
     const session = await prisma.agentSession.findUnique({
       select: {
+        branchName: true,
         provider: true,
         workspace: {
           select: { id: true, name: true, status: true, userId: true }
@@ -424,6 +430,7 @@ const agentSessionStore: AgentSessionStore = {
 
     return session
       ? {
+          branchName: session.branchName,
           provider: session.provider as AgentProvider,
           userId: session.workspace.userId,
           workspaceId: session.workspace.id,
@@ -466,10 +473,10 @@ const agentSessionStore: AgentSessionStore = {
       }
     });
   },
-  async updateProviderSessionId(agentSessionId, providerSessionId) {
+  async updateTitle(agentSessionId, title) {
     const session = await prisma.agentSession.update({
       data: {
-        providerSessionId
+        title
       },
       where: {
         id: agentSessionId

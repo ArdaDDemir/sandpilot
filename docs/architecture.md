@@ -68,7 +68,12 @@ The current alpha includes:
 - Docker workspace create, start, stop, inspect, delete, and clone operations.
 - Browser terminal WebSocket connections into running workspace containers.
 - Codex, Claude Code and OpenCode sessions with stream replay, resume, stop, diagnostics, and
-  sanitized terminal output.
+  sanitized terminal output. Several run at once, each in the project folder or in a Git
+  worktree of its own.
+- A chat for each session. The runner reads the conversation from the files of the agent. It
+  also draws the terminal output on a screen without a display, where it finds the questions
+  of the agent.
+- GitHub issues as tasks. The API reads them with the GitHub token.
 - Workspace file list, read, and write operations under `/workspace`.
 - Git status, diff, branch, stage, unstage, commit, and push operations, and GitHub pull
   requests opened by the API.

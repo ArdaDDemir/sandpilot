@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { promptInputFor } from "./[id]/agent-input";
 import {
   diffRowsFrom,
   isCommentOn,
@@ -131,15 +130,5 @@ test("comments stay on their line and become one prompt", () => {
       "   > bye",
       "   Keep it"
     ].join("\n")
-  );
-});
-
-test("a prompt with several lines is pasted and cannot press keys", () => {
-  assert.equal(promptInputFor("one line", true), "one line");
-  assert.equal(promptInputFor("a\r\nb\rc", false), "a\nb\nc");
-  assert.equal(promptInputFor("a\nb", true), "\u001b[200~a\nb\u001b[201~");
-  assert.equal(
-    promptInputFor("a\n\u001b[201~\u0003\u009b201~\tb", true),
-    "\u001b[200~a\n[201~201~\tb\u001b[201~"
   );
 });

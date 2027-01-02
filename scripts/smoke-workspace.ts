@@ -1,10 +1,14 @@
 import type {
+  AgentChatResponse,
+  AgentQuestion,
+  AgentSessionResponse,
   PreviewPortResponse,
   TerminalServerMessage,
   WorkspaceCard,
   WorkspaceExecResponse,
   WorkspaceGitStatusResponse,
-  WorkspaceResponse
+  WorkspaceResponse,
+  WorkspaceWorktreesResponse
 } from "@sandpilot/shared";
 import { existsSync } from "node:fs";
 import { request as httpRequest } from "node:http";
@@ -353,6 +357,76 @@ const verifyGitStatus = async (workspaceId: string) => {
   log("Git status shows README.md modified");
 };
 
+/** Starts Claude Code on a branch of its own. Without an account it asks for a theme first. */
+const verifyAgentSession = async (workspaceId: string) => {
+  const branch = "smoke/agent";
+  const path = `/workspaces/${encodeURIComponent(workspaceId)}`;
+  log(`Starting Claude Code on ${branch}`);
+  const started = await requestJson<AgentSessionResponse>(`${path}/agent-sessions`, {
+    body: JSON.stringify({ accountId: null, branch, provider: "CLAUDE" }),
+    method: "POST"
+  }).catch((error: Error) => {
+    if (error.message.includes("AGENT_CLI_NOT_FOUND")) {
+      return null;
+    }
+
+    throw error;
+  });
+
+  if (!started) {
+    log("Skipped, because Claude Code is not in the workspace image");
+    return;
+  }
+
+  const { agentSession } = started;
+  const sessionPath = `${path}/agent-sessions/${encodeURIComponent(agentSession.id)}`;
+  const folder = agentSession.worktreePath?.split("/").at(-1);
+
+  const waitForQuestion = async (previousId?: string): Promise<AgentQuestion> => {
+    for (let attempt = 1; attempt <= 60; attempt += 1) {
+      const { question } = await requestJson<AgentChatResponse>(`${sessionPath}/messages`);
+
+      if (question && question.id !== previousId) {
+        log(`The agent asks: ${question.details.split("\n")[0]}`);
+        return question;
+      }
+
+      await new Promise((resolve) => {
+        setTimeout(resolve, 500);
+      });
+    }
+
+    return fail("The agent did not ask anything within 30 seconds.");
+  };
+
+  const question = await waitForQuestion();
+
+  if (question.options.length === 0) {
+    fail(`The first question has no answers: ${JSON.stringify(question)}`);
+  }
+
+  await requestJson(`${sessionPath}/answer`, {
+    body: JSON.stringify({ option: 0, questionId: question.id }),
+    method: "POST"
+  });
+  await waitForQuestion(question.id);
+
+  const { worktrees } = await requestJson<WorkspaceWorktreesResponse>(`${path}/git/worktrees`);
+  const { files } = await requestJson<WorkspaceGitStatusResponse>(
+    `${path}/git/status?worktree=${folder}`
+  );
+
+  if (!worktrees.some((item) => item.name === folder && item.branch === branch) || files.length) {
+    fail(
+      `Expected an unchanged folder on ${branch}. Got: ${JSON.stringify({ files, folder, worktrees })}`
+    );
+  }
+
+  await requestJson(`${sessionPath}/stop`, { method: "POST" });
+  await requestJson(`${path}/git/worktrees/${folder}`, { method: "DELETE" });
+  log("Agent session smoke OK");
+};
+
 const stopWorkspace = async (workspace: WorkspaceCard) => {
   log("Stopping smoke workspace");
   await requestJson<WorkspaceResponse>(
@@ -390,6 +464,7 @@ const main = async () => {
   await writeFile(workspace.id, "README.md", "hello\nchanged\n");
   await verifyGitStatus(workspace.id);
   await verifyPreview(workspace.id);
+  await verifyAgentSession(workspace.id);
 
   await stopWorkspace(workspace);
   smokeWorkspaceId = null;

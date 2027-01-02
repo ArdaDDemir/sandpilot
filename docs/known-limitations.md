@@ -64,21 +64,43 @@ terms](provider-auth.md#claude-code).
 Sandpilot stores API keys for them. A Claude subscription needs a sign-in in every workspace
 that uses it, and removing the account does not delete those logins.
 
-## Agent Transcripts Can Have Gaps
+## The Chat Depends On Agent Versions
 
-Agent output is stored while a browser shows the session. The runner keeps the last 200
-output messages and delivers them on the next connection. Anything older that nobody
-watched is not stored.
+The chat is read from files that the agents keep for themselves, and questions are read from
+their screens. Both are made for the versions in the workspace image: Codex 0.180.0, Claude Code
+2.1.358 and OpenCode 2.7.0. With other versions, parts of the chat can be missing and questions
+can need the **Terminal** view.
+
+Codex shows a step in the chat when it is finished. In OpenCode, the chat stays with the first
+conversation of a session, also after `/new`.
+
+## Codex Cannot Ask Before It Acts
+
+Its permission modes need a sandbox that cannot start in a workspace. Codex therefore runs
+commands and changes files without asking. See
+[Security](security.md#codex-without-its-own-sandbox).
+
+## Agents Of A Workspace Share It
+
+Their own branches give agents separate folders. Ports, memory, processes and the home directory
+are shared. Nothing prevents two agents from changing the same lines on two branches; Git shows
+the conflict when you merge them.
+
+## Terminal History Can Have Gaps
+
+The output for the **Terminal** view is stored while a browser shows the session. The runner
+keeps the last 200 output messages and delivers them on the next connection. Anything older that
+nobody watched is not stored. The chat does not have this gap.
 
 ## Notifications Are A Guess
 
-Sandpilot notices that an agent stopped printing, not why. See [when a notification is
+Sandpilot sees questions, but otherwise notices that an agent stopped printing, not why. See [when a notification is
 sent](notifications.md#when-a-notification-is-sent). Push notifications need HTTPS, or a
 dashboard on `localhost`.
 
 ## Pull Requests Need GitHub
 
-The Git tab opens pull requests only on github.com. GitHub Enterprise Server, GitLab and
+Pull requests and issues work only with github.com. GitHub Enterprise Server, GitLab and
 other hosts are not supported. Review comments on GitHub are not shown in Sandpilot.
 
 ## Closed Terminals Keep Running Commands

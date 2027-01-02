@@ -1,4 +1,6 @@
 import type {
+  AgentChatResponse,
+  AgentInputResponse,
   CodexAuthDisconnectResponse,
   CodexAuthEvent,
   CodexAuthStartRequest,
@@ -7,6 +9,11 @@ import type {
   CodexLogin,
   RunnerHealthResponse,
   RunnerDiagnosticsResponse,
+  RunnerAgentActivitiesRequest,
+  RunnerAgentActivitiesResponse,
+  RunnerAgentAnswerRequest,
+  RunnerAgentChatRequest,
+  RunnerAgentPromptRequest,
   RunnerAgentSessionStopRequest,
   RunnerAgentSessionStopResponse,
   RunnerAgentSessionStatusRequest,
@@ -51,7 +58,13 @@ import type {
   WorkspacePreviewVerifyResponse,
   WorkspaceInspectResponse,
   WorkspaceLifecycleRequest,
-  WorkspaceLifecycleResponse
+  WorkspaceLifecycleResponse,
+  WorkspaceWorktreeAddRequest,
+  WorkspaceWorktreeAddResponse,
+  WorkspaceWorktreeRemoveRequest,
+  WorkspaceWorktreeRemoveResponse,
+  WorkspaceWorktreesRequest,
+  WorkspaceWorktreesResponse
 } from "@sandpilot/shared";
 
 export type RunnerClient = {
@@ -101,6 +114,14 @@ export type RunnerClient = {
   getAgentSessionStatus?(
     request: RunnerAgentSessionStatusRequest
   ): Promise<RpcResult<RunnerAgentSessionStatusResponse>>;
+  getAgentActivities?(
+    request: RunnerAgentActivitiesRequest
+  ): Promise<RpcResult<RunnerAgentActivitiesResponse>>;
+  readAgentChat?(request: RunnerAgentChatRequest): Promise<RpcResult<AgentChatResponse>>;
+  sendAgentPrompt?(
+    request: RunnerAgentPromptRequest
+  ): Promise<RpcResult<AgentInputResponse>>;
+  answerAgent?(request: RunnerAgentAnswerRequest): Promise<RpcResult<AgentInputResponse>>;
   listWorkspaceFiles?(
     request: WorkspaceFilesListRequest
   ): Promise<RpcResult<WorkspaceFilesListResponse>>;
@@ -137,6 +158,15 @@ export type RunnerClient = {
   pushWorkspaceGit?(
     request: WorkspaceGitPushRequest
   ): Promise<RpcResult<WorkspaceGitPushResponse>>;
+  listWorkspaceWorktrees?(
+    request: WorkspaceWorktreesRequest
+  ): Promise<RpcResult<WorkspaceWorktreesResponse>>;
+  addWorkspaceWorktree?(
+    request: WorkspaceWorktreeAddRequest
+  ): Promise<RpcResult<WorkspaceWorktreeAddResponse>>;
+  removeWorkspaceWorktree?(
+    request: WorkspaceWorktreeRemoveRequest
+  ): Promise<RpcResult<WorkspaceWorktreeRemoveResponse>>;
   verifyWorkspacePreviewPort?(
     request: WorkspacePreviewVerifyRequest
   ): Promise<RpcResult<WorkspacePreviewVerifyResponse>>;
@@ -359,6 +389,21 @@ export const createRunnerClient = (
         request
       );
     },
+    async getAgentActivities(request) {
+      return postJson<RunnerAgentActivitiesResponse>(
+        "/rpc/agent-sessions/activities",
+        request
+      );
+    },
+    async readAgentChat(request) {
+      return postJson<AgentChatResponse>("/rpc/agent-sessions/chat", request);
+    },
+    async sendAgentPrompt(request) {
+      return postJson<AgentInputResponse>("/rpc/agent-sessions/prompt", request);
+    },
+    async answerAgent(request) {
+      return postJson<AgentInputResponse>("/rpc/agent-sessions/answer", request);
+    },
     async startWorkspace(request) {
       return postJson<WorkspaceLifecycleResponse>("/rpc/workspaces/start", request);
     },
@@ -419,6 +464,24 @@ export const createRunnerClient = (
     async pushWorkspaceGit(request) {
       return postJson<WorkspaceGitPushResponse>(
         "/rpc/workspaces/git/push",
+        request
+      );
+    },
+    async listWorkspaceWorktrees(request) {
+      return postJson<WorkspaceWorktreesResponse>(
+        "/rpc/workspaces/git/worktrees",
+        request
+      );
+    },
+    async addWorkspaceWorktree(request) {
+      return postJson<WorkspaceWorktreeAddResponse>(
+        "/rpc/workspaces/git/worktrees/add",
+        request
+      );
+    },
+    async removeWorkspaceWorktree(request) {
+      return postJson<WorkspaceWorktreeRemoveResponse>(
+        "/rpc/workspaces/git/worktrees/remove",
         request
       );
     },

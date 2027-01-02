@@ -16,6 +16,7 @@
     "@fastify/websocket": "^11.3.8",
     "@sandpilot/config": "workspace:*",
     "@sandpilot/shared": "workspace:*",
+    "@xterm/headless": "^6.0.0",
     "dockerode": "^5.0.1",
     "fastify": "5.12.10",
     "ws": "^8.23.4"

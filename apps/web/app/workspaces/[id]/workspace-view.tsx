@@ -1,5 +1,6 @@
 "use client";
 
+import dynamic from "next/dynamic";
 import { useEffect, useState, type KeyboardEvent } from "react";
 import type { WorkspaceCard } from "@sandpilot/shared";
 import { Icon } from "../../icons";
@@ -7,16 +8,20 @@ import { PageHeader } from "../../page-header";
 import { canStart, runLifecycleAction } from "../lifecycle";
 import { WorkspaceStatusLabel } from "../status";
 import { ActivityPanel } from "./activity-panel";
-import { AgentPanel } from "./agent-panel";
 import { reviewPromptFor, type DiffComment } from "./diff-model";
 import { DeleteWorkspaceButton } from "./delete-workspace-button";
 import { FilesPanel } from "./files-panel";
 import { GitPanel } from "./git-panel";
+import { emptySessionForm, newSessionDraft, type ChangeDraft } from "./new-session-form";
 import { PreviewPanel } from "./preview-panel";
+import { firstSession, sessionIn } from "./session-model";
 import { TerminalPanel } from "./terminal-panel";
+import { useAgentSessions } from "./use-agent-sessions";
+import { hashFor, locationFrom, tabs, type WorkspaceTab } from "./workspace-location";
 
-const tabs = ["terminal", "agent", "files", "git", "preview", "activity"] as const;
-type WorkspaceTab = (typeof tabs)[number];
+const AgentPanel = dynamic(() => import("./agent-panel").then((module) => module.AgentPanel), {
+  loading: () => <p role="status">Loading sessions...</p>
+});
 
 const tabLabels: Record<WorkspaceTab, string> = {
   activity: "Activity",
@@ -27,8 +32,7 @@ const tabLabels: Record<WorkspaceTab, string> = {
   terminal: "Terminal"
 };
 
-const isTab = (value: string): value is WorkspaceTab =>
-  (tabs as readonly string[]).includes(value);
+const projectFolder = "";
 
 export function WorkspaceView({
   initialWorkspace
@@ -36,25 +40,63 @@ export function WorkspaceView({
   initialWorkspace: WorkspaceCard;
 }) {
   const [workspace, setWorkspace] = useState(initialWorkspace);
-  const [activeTab, setActiveTab] = useState<WorkspaceTab>("terminal");
+  /** Null until the address or the user chooses one. */
+  const [chosenTab, setChosenTab] = useState<WorkspaceTab | null>(null);
+  const activeTab = chosenTab ?? "terminal";
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  // Kept here, because the Git and agent panels are removed when another tab opens.
-  const [comments, setComments] = useState<DiffComment[]>([]);
-  const [prompt, setPrompt] = useState("");
   const isRunning = workspace.status === "RUNNING";
-  // These panels hold a live shell and unsaved edits, so they stay mounted once opened.
-  const [opened, setOpened] = useState({ files: false, terminal: true });
+  const agents = useAgentSessions(workspace.id, isRunning);
+  const { folders, refreshFolders, sessions } = agents;
+  // What is typed stays when another tab opens or the workspace stops.
+  const [comments, setComments] = useState<Record<string, DiffComment[]>>({});
+  const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const [form, setForm] = useState(emptySessionForm);
+  const [linkedSession, setLinkedSession] = useState<string | null>(null);
+  /** The folder of an agent, or null for the project folder. */
+  const [wantedFolder, setFolder] = useState<string | null>(null);
+  /** Null for a new session, and undefined until one is chosen. */
+  const [wantedSession, setSession] = useState<string | null | undefined>();
+  // These panels hold a live shell or unsaved edits, so they stay mounted once opened.
+  const [opened, setOpened] = useState({ agent: false, files: false, terminal: true });
+
+  const folder = folders?.worktrees.some(({ name }) => name === wantedFolder)
+    ? wantedFolder
+    : null;
+  const folderComments = comments[folder ?? projectFolder] ?? [];
+  const questions = isRunning
+    ? (sessions?.filter(({ activity }) => activity === "ASKING").length ?? 0)
+    : 0;
+  const sessionId = !sessions
+    ? undefined
+    : wantedSession === null || sessions.some(({ id }) => id === wantedSession)
+      ? wantedSession
+      : (firstSession(sessions)?.id ?? null);
 
   useEffect(() => {
-    const fromHash = window.location.hash.slice(1);
+    const open = (hash: unknown) => {
+      const location = locationFrom(hash);
 
-    if (isTab(fromHash)) {
-      setActiveTab(fromHash);
-      setOpened({ files: fromHash === "files", terminal: fromHash === "terminal" });
+      if (!location) {
+        return;
+      }
+
+      selectTab(location.tab);
+
+      if (location.sessionId) {
+        setLinkedSession(location.sessionId);
+        setSession(location.sessionId);
+        // It may have started on another device.
+        void agents.refresh();
+      }
+    };
+
+    if (locationFrom(window.location.hash)) {
+      setOpened({ agent: false, files: false, terminal: false });
+      open(window.location.hash);
     }
 
-    // The service worker asks which tab is open, and opens the one of a notification.
+    // The service worker asks what is open, and opens the session of a notification.
     const answerServiceWorker = (event: MessageEvent) => {
       const { hash, type } = (event.data ?? {}) as { hash?: unknown; type?: unknown };
 
@@ -63,17 +105,21 @@ export function WorkspaceView({
         return;
       }
 
-      const tab = typeof hash === "string" ? hash.slice(1) : "";
-
-      if (type === "open" && isTab(tab)) {
-        selectTab(tab);
+      if (type === "open") {
+        open(hash);
       }
     };
 
-    navigator.serviceWorker?.addEventListener("message", answerServiceWorker);
+    // The address of a session can also be pasted into the open page.
+    const openAddress = () => open(window.location.hash);
 
-    return () =>
+    navigator.serviceWorker?.addEventListener("message", answerServiceWorker);
+    window.addEventListener("hashchange", openAddress);
+
+    return () => {
       navigator.serviceWorker?.removeEventListener("message", answerServiceWorker);
+      window.removeEventListener("hashchange", openAddress);
+    };
   }, []);
 
   // On a narrow screen the open tab can be outside the row.
@@ -88,22 +134,60 @@ export function WorkspaceView({
     }
   }, [activeTab]);
 
+  // A session that starts on another device must not replace the one on the screen.
+  useEffect(() => {
+    if (sessionId !== undefined && wantedSession === undefined) {
+      setSession(sessionId);
+    }
+  }, [sessionId, wantedSession]);
+
+  useEffect(() => {
+    if (chosenTab) {
+      const hash = hashFor(chosenTab, sessionId ?? wantedSession);
+      window.history.replaceState(window.history.state, "", hash);
+    }
+  }, [chosenTab, sessionId, wantedSession]);
+
+  // Agents and the terminal can add folders and branches.
+  useEffect(() => {
+    if (isRunning && ["agent", "files", "git"].includes(activeTab)) {
+      void refreshFolders();
+    }
+  }, [activeTab, isRunning, refreshFolders]);
+
+  const changeDraft: ChangeDraft = (key, change) =>
+    setDrafts((current) => ({ ...current, [key]: change(current[key] ?? "") }));
+
+  const changeComments = (next: DiffComment[]) =>
+    setComments((current) => ({ ...current, [folder ?? projectFolder]: next }));
+
+  /** Comments go to the agent that works in the folder, or to a new one there. */
   const sendComments = () => {
-    setPrompt((current) =>
-      [current.trim(), reviewPromptFor(comments)].filter(Boolean).join("\n\n")
+    const session = sessionIn(sessions ?? [], folder);
+
+    if (!session) {
+      // The task can have the text of an issue already, which keeps its warning.
+      setForm((current) => ({
+        ...current,
+        branch: folders?.worktrees.find(({ name }) => name === folder)?.branch ?? null,
+        place: folder ? "branch" : "project"
+      }));
+    }
+
+    changeDraft(session?.id ?? newSessionDraft, (draft) =>
+      [draft.trim(), reviewPromptFor(folderComments)].filter(Boolean).join("\n\n")
     );
-    setComments([]);
+    changeComments([]);
+    setSession(session?.id ?? null);
     selectTab("agent");
   };
 
   const selectTab = (tab: WorkspaceTab) => {
-    setActiveTab(tab);
+    setChosenTab(tab);
 
-    if (tab === "files" || tab === "terminal") {
+    if (tab === "agent" || tab === "files" || tab === "terminal") {
       setOpened((current) => ({ ...current, [tab]: true }));
     }
-
-    window.history.replaceState(window.history.state, "", `#${tab}`);
   };
 
   const moveTab = (event: KeyboardEvent<HTMLDivElement>) => {
@@ -183,6 +267,15 @@ export function WorkspaceView({
               >
                 <Icon name={tab} />
                 {tabLabels[tab]}
+                {tab === "agent" && questions > 0 ? (
+                  <span
+                    aria-label={questions === 1 ? "1 question" : `${questions} questions`}
+                    className="tab-count"
+                    role="img"
+                  >
+                    {questions}
+                  </span>
+                ) : null}
               </button>
             ))}
           </div>
@@ -229,10 +322,33 @@ export function WorkspaceView({
             <TerminalPanel workspaceId={workspace.id} />
           </div>
         ) : null}
+        {isRunning && opened.agent ? (
+          <div hidden={activeTab !== "agent"}>
+            <AgentPanel
+              agents={agents}
+              drafts={drafts}
+              form={form}
+              isVisible={activeTab === "agent"}
+              linkedId={linkedSession}
+              onDraft={changeDraft}
+              onForm={setForm}
+              onReview={(next) => {
+                setFolder(next);
+                selectTab("git");
+              }}
+              onSelect={setSession}
+              selectedId={sessionId}
+              workspaceId={workspace.id}
+            />
+          </div>
+        ) : null}
         {opened.files ? (
           <div hidden={activeTab !== "files" || !isRunning}>
             <FilesPanel
               active={activeTab === "files" && isRunning}
+              folder={folder}
+              folders={folders}
+              onFolder={setFolder}
               workspaceId={workspace.id}
             />
           </div>
@@ -241,19 +357,17 @@ export function WorkspaceView({
           <ActivityPanel workspaceId={workspace.id} />
         ) : isRunning ? (
           <>
-            {activeTab === "agent" ? (
-              <AgentPanel
-                onPromptChange={setPrompt}
-                prompt={prompt}
-                workspaceId={workspace.id}
-              />
-            ) : null}
             {activeTab === "git" ? (
               <GitPanel
-                comments={comments}
+                comments={folderComments}
                 defaultBranch={workspace.defaultBranch}
-                onCommentsChange={setComments}
+                folder={folder}
+                folders={folders}
+                key={folder}
+                onCommentsChange={changeComments}
+                onFolder={setFolder}
                 onSendComments={sendComments}
+                session={sessionIn(sessions ?? [], folder)}
                 workspaceId={workspace.id}
               />
             ) : null}

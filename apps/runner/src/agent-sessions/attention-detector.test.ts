@@ -71,6 +71,20 @@ test("starting, typing, short answers and stopped sessions are ignored", (contex
   assert.equal(count(), 0);
 });
 
+test("an agent that started with a task needs no input first", (context) => {
+  context.mock.timers.enable({ apis: ["Date", "setTimeout"], now: 1_000_000 });
+  let count = 0;
+  const detector = createAttentionDetector({ onAttention: () => (count += 1), prompted: true });
+
+  for (let second = 0; second < 5; second += 1) {
+    detector.output();
+    context.mock.timers.tick(1_000);
+  }
+
+  context.mock.timers.tick(5_000);
+  assert.equal(count, 1);
+});
+
 test("the session manager reports attention and unexpected ends, not its own stops", async () => {
   const sessions: Array<Parameters<DockerAgentSessionClient["openAgent"]>[0]> = [];
   const manager = new AgentSessionManager({
@@ -106,13 +120,17 @@ test("the session manager reports attention and unexpected ends, not its own sto
   await new Promise((resolve) => setTimeout(resolve, 60));
   assert.deepEqual(notices, [{ agentSessionId: "first", type: "attention" }]);
 
+  sessions[0]?.onData(`\u001b[2J\u001b[H${"─".repeat(120)}\r\n ❯ 1. Yes\r\n   2. No\r\n esc to cancel`);
+  await new Promise((resolve) => setTimeout(resolve, 60));
+  assert.deepEqual(notices[1], { agentSessionId: "first", asking: true, type: "attention" });
+
   sessions[0]?.onClose();
-  assert.deepEqual(notices[1], { agentSessionId: "first", type: "ended" });
+  assert.deepEqual(notices[2], { agentSessionId: "first", type: "ended" });
 
   await start("second");
   manager.stop("second");
   unsubscribe();
   await start("third");
   sessions[2]?.onClose();
-  assert.equal(notices.length, 2);
+  assert.equal(notices.length, 3);
 });

@@ -2,22 +2,31 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import type {
+  AgentSessionCard,
   GitChangedFile,
   WorkspaceGitCommandResult,
   WorkspaceGitDiffResponse,
   WorkspaceGitPushResponse,
-  WorkspaceGitStatusResponse
+  WorkspaceGitStatusResponse,
+  WorkspaceWorktreesResponse
 } from "@sandpilot/shared";
 import { apiUrl, errorMessageFrom } from "../../api";
 import { BranchForms } from "./branch-forms";
 import type { DiffComment } from "./diff-model";
 import { DiffViewer } from "./diff-viewer";
+import { FolderSelect } from "./folder-select";
 
 type GitPanelProps = {
   comments: DiffComment[];
   defaultBranch: string | null;
+  /** The folder of an agent, or null for the project folder. */
+  folder: string | null;
+  folders: WorkspaceWorktreesResponse | null;
   onCommentsChange: (comments: DiffComment[]) => void;
+  onFolder: (folder: string | null) => void;
   onSendComments: () => void;
+  /** The session that works in the folder. */
+  session: AgentSessionCard | null;
   workspaceId: string;
 };
 
@@ -36,8 +45,12 @@ const statusLabel = (file: GitChangedFile) => {
 export function GitPanel({
   comments,
   defaultBranch,
+  folder,
+  folders,
   onCommentsChange,
+  onFolder,
   onSendComments,
+  session,
   workspaceId
 }: GitPanelProps) {
   const [diff, setDiff] = useState<WorkspaceGitDiffResponse | null>(null);
@@ -60,6 +73,13 @@ export function GitPanel({
     [files]
   );
 
+  const queryFor = (fields: Record<string, string | null>) =>
+    new URLSearchParams(
+      Object.entries({ ...fields, worktree: folder }).flatMap(([name, value]) =>
+        value === null ? [] : [[name, value]]
+      )
+    );
+
   const failLoad = (message: string) => {
     setDiff(null);
     setError(message);
@@ -72,9 +92,12 @@ export function GitPanel({
     setLoadingStatus(true);
 
     try {
-      const response = await fetch(`${apiUrl}/workspaces/${workspaceId}/git/status`, {
-        credentials: "include"
-      });
+      const response = await fetch(
+        `${apiUrl}/workspaces/${workspaceId}/git/status?${queryFor({})}`,
+        {
+          credentials: "include"
+        }
+      );
       const body = (await response.json()) as
         | WorkspaceGitStatusResponse
         | { error?: string | { message?: string } };
@@ -104,11 +127,9 @@ export function GitPanel({
     setLoadingDiff(true);
     setSelectedPath(path);
 
-    const query = path ? `?path=${encodeURIComponent(path)}` : "";
-
     try {
       const response = await fetch(
-        `${apiUrl}/workspaces/${workspaceId}/git/diff${query}`,
+        `${apiUrl}/workspaces/${workspaceId}/git/diff?${queryFor({ path })}`,
         {
           credentials: "include"
         }
@@ -183,7 +204,7 @@ export function GitPanel({
       const response = await fetch(
         `${apiUrl}/workspaces/${workspaceId}/git/${action}`,
         {
-          body: JSON.stringify(payload),
+          body: JSON.stringify({ ...payload, worktree: folder }),
           credentials: "include",
           headers: {
             "Content-Type": "application/json"
@@ -241,6 +262,8 @@ export function GitPanel({
             Refresh
           </button>
         </div>
+
+        <FolderSelect folder={folder} folders={folders} onChange={onFolder} />
 
         {error ? <p className="form-error">{error}</p> : null}
         {commandResult ? (
@@ -350,9 +373,12 @@ export function GitPanel({
         <BranchForms
           defaultBranch={defaultBranch}
           disabled={operation !== null}
+          folder={folder}
+          folders={folders}
           onChanged={() => void reload()}
           onError={setError}
           revision={revision}
+          session={session}
           workspaceId={workspaceId}
         >
           <form

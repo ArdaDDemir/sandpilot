@@ -39,6 +39,39 @@ Workspace containers are created from `sandpilot-workspace:local`, run as the no
 
 Use Sandpilot only on infrastructure you control. Do not run untrusted workloads for untrusted users in the alpha.
 
+## Codex Without Its Own Sandbox
+
+Codex normally runs commands in a sandbox of its own, and asks before a command leaves it. That
+sandbox needs rights that a workspace does not have, so Sandpilot starts Codex with
+`sandbox_mode = "danger-full-access"`. Codex then runs every command and changes every file
+without asking. The workspace container is the only boundary: what Codex can reach is the same
+as what you can reach in the Terminal tab, including the network.
+
+To limit the network, see [Keys and workspace network](workspace-network.md#limit-the-network).
+Claude Code and OpenCode ask according to their own settings.
+
+## Agents In The Same Workspace
+
+Agents with their own branch have separate folders, not separate permissions. Each of them can
+read and change the files, conversations and processes of the others. Use another workspace for
+work that must stay apart.
+
+## Tasks From Issues
+
+An agent follows the text of an issue as your instructions. In a public repository, anyone can
+write one, and hide text in it that GitHub does not show, such as HTML comments. Sandpilot shows the
+complete text before you start, and warns when its author has no write access to the
+repository. Read it before you start the session.
+
+Sandpilot reads issues from the repository that `origin` points to, with your GitHub token. Code
+in the workspace can change `origin`. The list of issues shows which repository it is.
+
+## Conversations
+
+The chat is read from the files that an agent keeps in the workspace. Sandpilot does not store
+it and removes credentials from what it shows. Any code in the workspace can read or change
+those files, so the chat is no proof of what an agent did. Check the diff in the Git tab.
+
 ## Provider Auth Secrets
 
 Provider auth files are sensitive.
@@ -64,7 +97,7 @@ See [Alpha operations](operations.md) for backup and restore commands.
 
 ## Notifications
 
-Notifications leave your server through the push service of the browser. They contain the agent name and the workspace name, encrypted for the browser, and never agent output. The API sends requests only to the push services of Chrome, Firefox, Safari and Edge, so an account cannot point it at other hosts. See [Notifications](notifications.md#privacy).
+Notifications leave your server through the push service of the browser. They contain the agent name, the workspace name and the branch, encrypted for the browser, and never tasks or agent output. The API sends requests only to the push services of Chrome, Firefox, Safari and Edge, so an account cannot point it at other hosts. See [Notifications](notifications.md#privacy).
 
 ## Preview Ports
 

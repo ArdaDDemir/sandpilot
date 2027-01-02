@@ -94,18 +94,25 @@ export const createRunnerNoticeSubscription =
     };
   };
 
-/** Contains no agent output, because lock screens show notifications. */
+const noticeTexts = {
+  asking: "has a question for you",
+  attention: "is waiting for you",
+  ended: "session ended"
+};
+
+/** Contains no agent output and no task, because lock screens show notifications. */
 export const pushMessageFor = (
   notice: AgentSessionNotice,
   subject: NoticeSubject
 ): PushMessage => ({
-  body: subject.workspaceName,
+  body: [subject.workspaceName, subject.branchName].filter(Boolean).join(", "),
   tag: notice.agentSessionId,
-  title:
-    notice.type === "ended"
-      ? `${agentNames[subject.provider]} session ended`
-      : `${agentNames[subject.provider]} is waiting for you`,
-  url: `/workspaces/${encodeURIComponent(subject.workspaceId)}#agent`
+  title: `${agentNames[subject.provider]} ${
+    noticeTexts[notice.type === "attention" && notice.asking ? "asking" : notice.type]
+  }`,
+  url: `/workspaces/${encodeURIComponent(subject.workspaceId)}#agent/${encodeURIComponent(
+    notice.agentSessionId
+  )}`
 });
 
 export const createAgentNoticeHandler =

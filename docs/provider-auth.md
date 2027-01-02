@@ -19,9 +19,9 @@ GitHub token again.
 
 ## Choosing an account
 
-The **Agent** tab has a list of accounts next to the agent. The choice applies to the session
-that you start or resume. A session can continue with another account of the same agent:
-stop it, choose the account and select **Resume**. The conversation is kept.
+A new session asks for the agent and one of its accounts. A session can continue with another
+account of the same agent: stop it, choose the account below the conversation and select
+**Resume**. The conversation is kept.
 
 Sandpilot never switches accounts by itself, also not when one reaches a limit. Connect only
 accounts that are yours, and check the terms of the provider before you use several.
@@ -78,6 +78,14 @@ then reports that the login expired in another session, select **Sign in again**
 Sandpilot checks the key with OpenAI and adds it to the requests of Codex. The key does not
 enter the workspace.
 
+## Permissions of Codex
+
+Codex runs commands and changes files without asking first. Its own sandbox cannot start in a
+workspace, which already is a container. See [Security](security.md#codex-without-its-own-sandbox).
+
+Do not change this with `/permissions`. Every mode except **Full Access** needs that sandbox,
+so commands fail.
+
 ## Health Checks
 
 `GET /health` on the runner includes:
@@ -120,13 +128,14 @@ pnpm dev:safe
 
 GitHub uses a personal access token. Sandpilot verifies the token with GitHub,
 stores it encrypted in the database, and never returns it to the browser. It is
-used when Sandpilot clones from or pushes to `https://github.com` and when it opens a
-pull request, and is not sent to other hosts.
+used when Sandpilot clones from or pushes to `https://github.com`, opens a pull request or
+lists issues, and is not sent to other hosts.
 
 Create a fine-grained token limited to the repositories you need, with `Contents`
 set to read and write. Set `Pull requests` to read and write as well to open pull requests
-from the Git tab. The token stays in the runner; see
-[Keys and workspace network](workspace-network.md).
+from the Git tab, and `Issues` to read-only to [start from
+issues](workspaces.md#start-from-a-github-issue) of a private repository. Code in the
+workspace cannot read the token; see [Keys and workspace network](workspace-network.md).
 
 OAuth app/device flows and SSH key management are future work.
 
@@ -158,13 +167,20 @@ own settings, such as the theme.
 Sandpilot refuses Claude subscription tokens (`sk-ant-oat...`). Anthropic does not allow
 other products to store them.
 
-The first session in a workspace asks for a theme and whether you trust the files in
-`/workspace`. Sandpilot does not answer for you: a trusted
-repository can run its own hooks and tools.
+The first session in a workspace asks whether you trust the files in `/workspace`. Sandpilot
+does not answer for you: a trusted repository can run its own hooks and tools. The answer
+also counts for the folders of agents with their own branch. With a subscription, Claude Code
+first asks for a theme and lets you sign in. Use the **Terminal** view for that.
 
 Sandpilot does not set a permission mode. Claude Code can start in its own auto mode, where
-it works without asking before each step. The mode is shown below the prompt; press
-Shift+Tab to change it.
+it works without asking before each step. The **Terminal** view shows the mode below the
+prompt; press Shift+Tab to change it.
+
+From February 16, 2027, auto mode needs checks by Anthropic's API. Sandpilot passes on
+everything that Claude Code and the API exchange for them. Enter `/status` in the
+**Terminal** view and look at **Auto mode server** to see whether they are on. Without them,
+Claude Code asks you before such a step or refuses it. See [Anthropic's
+page](https://code.claude.com/docs/en/auto-mode-classifier-billing).
 
 Claude Code is software by Anthropic under its own terms. If you run it as part of a
 product or service for others, read Anthropic's [legal and compliance

@@ -1,6 +1,7 @@
 import type {
   GitChangedFile,
   RpcResult,
+  WorkspaceFolder,
   WorkspaceGitBranchesResponse,
   WorkspaceGitCommandResult,
   WorkspaceGitCommitResponse,
@@ -9,93 +10,98 @@ import type {
   WorkspaceGitStageResponse,
   WorkspaceGitStatusResponse,
   WorkspaceGitSwitchResponse,
-  WorkspaceGitUnstageResponse
+  WorkspaceGitUnstageResponse,
+  WorkspaceWorktreeAddRequest,
+  WorkspaceWorktreeAddResponse,
+  WorkspaceWorktreeRemoveRequest,
+  WorkspaceWorktreeRemoveResponse,
+  WorkspaceWorktreesResponse
 } from "@sandpilot/shared";
 import {
+  isWorktreeName,
   parseGitBranchName,
   parseGitHubRemote,
+  slugOf,
   validateGitBranchName,
   validateGitCommitMessage,
-  validateOptionalGitRef
+  validateOptionalGitRef,
+  worktreeNameOf,
+  worktreeRoot
 } from "@sandpilot/shared";
 import { hideGrantUrls } from "../workspace-network/workspace-network.js";
-import { normalizeWorkspacePath } from "../workspace-files/file-paths.js";
+import { normalizeWorkspacePath, workspaceRoot } from "../workspace-files/file-paths.js";
+
+/** A folder with a working tree, as an absolute path in the container. */
+export type GitTarget = {
+  containerId: string;
+  workingDir: string;
+};
 
 export type DockerWorkspaceGitClient = {
+  /** Fails with "already exists" when something else is in that place. */
+  addWorktree(input: GitTarget & { branch: string; path: string }): Promise<void>;
   /** Output of `git for-each-ref` with full reference names. */
-  branches(input: {
-    containerId: string;
-  }): Promise<string>;
-  commit(input: {
-    containerId: string;
-    message: string;
-  }): Promise<WorkspaceGitCommandResult>;
-  currentBranch(input: {
-    containerId: string;
-  }): Promise<string>;
-  diff(input: {
-    containerId: string;
-    path?: string | null;
-  }): Promise<string>;
-  push(input: {
-    branch: string;
-    containerId: string;
-    gitAuthHeader?: string | null;
-    remote: string;
-  }): Promise<WorkspaceGitCommandResult>;
+  branches(input: GitTarget): Promise<string>;
+  commit(input: GitTarget & { message: string }): Promise<WorkspaceGitCommandResult>;
+  currentBranch(input: GitTarget): Promise<string>;
+  diff(input: GitTarget & { path?: string | null }): Promise<string>;
+  push(
+    input: GitTarget & {
+      branch: string;
+      gitAuthHeader?: string | null;
+      remote: string;
+    }
+  ): Promise<WorkspaceGitCommandResult>;
   /** Null when there is no such remote. */
-  remoteUrl(input: {
-    containerId: string;
-    remote: string;
-  }): Promise<string | null>;
-  stage(input: {
-    containerId: string;
-    paths: string[];
-  }): Promise<WorkspaceGitCommandResult>;
-  status(input: {
-    containerId: string;
-  }): Promise<string>;
-  switchBranch(input: {
-    branch: string;
-    containerId: string;
-    create: boolean;
-  }): Promise<WorkspaceGitCommandResult>;
-  unstage(input: {
-    containerId: string;
-    paths: string[];
-  }): Promise<WorkspaceGitCommandResult>;
+  remoteUrl(input: GitTarget & { remote: string }): Promise<string | null>;
+  removeWorktree(input: GitTarget & { force: boolean; path: string }): Promise<void>;
+  stage(input: GitTarget & { paths: string[] }): Promise<WorkspaceGitCommandResult>;
+  status(input: GitTarget): Promise<string>;
+  switchBranch(
+    input: GitTarget & { branch: string; create: boolean }
+  ): Promise<WorkspaceGitCommandResult>;
+  unstage(input: GitTarget & { paths: string[] }): Promise<WorkspaceGitCommandResult>;
+  /** Output of `git worktree list --porcelain -z`. */
+  worktrees(input: GitTarget): Promise<string>;
 };
 
 export type WorkspaceGitService = {
-  branches(containerId: string): Promise<RpcResult<WorkspaceGitBranchesResponse>>;
+  addWorktree(
+    request: WorkspaceWorktreeAddRequest
+  ): Promise<RpcResult<WorkspaceWorktreeAddResponse>>;
+  branches(folder: WorkspaceFolder): Promise<RpcResult<WorkspaceGitBranchesResponse>>;
   commit(
-    containerId: string,
+    folder: WorkspaceFolder,
     message: string
   ): Promise<RpcResult<WorkspaceGitCommitResponse>>;
   diff(
-    containerId: string,
+    folder: WorkspaceFolder,
     path?: string | null
   ): Promise<RpcResult<WorkspaceGitDiffResponse>>;
   push(
-    containerId: string,
+    folder: WorkspaceFolder,
     remote?: string | null,
     branch?: string | null,
     gitAuthHeader?: string | null
   ): Promise<RpcResult<WorkspaceGitPushResponse>>;
+  removeWorktree(
+    request: WorkspaceWorktreeRemoveRequest
+  ): Promise<RpcResult<WorkspaceWorktreeRemoveResponse>>;
   stage(
-    containerId: string,
+    folder: WorkspaceFolder,
     paths: string[]
   ): Promise<RpcResult<WorkspaceGitStageResponse>>;
-  status(containerId: string): Promise<RpcResult<WorkspaceGitStatusResponse>>;
+  status(folder: WorkspaceFolder): Promise<RpcResult<WorkspaceGitStatusResponse>>;
   switchBranch(
-    containerId: string,
+    folder: WorkspaceFolder,
     branch: string,
     create: boolean
   ): Promise<RpcResult<WorkspaceGitSwitchResponse>>;
   unstage(
-    containerId: string,
+    folder: WorkspaceFolder,
     paths: string[]
   ): Promise<RpcResult<WorkspaceGitUnstageResponse>>;
+  worktrees(containerId: string): Promise<RpcResult<WorkspaceWorktreesResponse>>;
 };
 
 const statusLabelFor = (indexStatus: string, workTreeStatus: string) => {
@@ -198,7 +204,11 @@ const gitErrorMessage = (error: unknown) => {
   }
 
   if (/could not read Username/iu.test(message)) {
-    return "The remote requires authentication. Connect GitHub under Providers, or use an SSH remote with a key in the workspace.";
+    return "The remote requires authentication. Connect GitHub under Accounts, or use an SSH remote with a key in the workspace.";
+  }
+
+  if (/no commit to start from/iu.test(message)) {
+    return "This repository has no commit yet. Commit something in the project folder first, then give an agent its own folder.";
   }
 
   if (/does not appear to be a git repository/iu.test(message)) {
@@ -253,18 +263,167 @@ const normalizeGitPaths = (paths: string[]) => {
   };
 };
 
+/** Takes the output of `git worktree list --porcelain -z`. */
+export const parseGitWorktrees = (output: string) =>
+  output.split("\0\0").flatMap((record) => {
+    const fields = record.split("\0");
+    const valueOf = (name: string) =>
+      fields.find((field) => field.startsWith(`${name} `))?.slice(name.length + 1) ?? null;
+    const path = valueOf("worktree");
+
+    // Git keeps listing a folder that was deleted without it.
+    return path && valueOf("prunable") === null
+      ? [{ branch: valueOf("branch")?.replace(/^refs\/heads\//, "") ?? null, path }]
+      : [];
+  });
+
+const invalidWorktree = () => invalidGitInput("There is no such folder");
+
+const maxWorktreesPerName = 9;
+
 export const createWorkspaceGitService = ({
   dockerClient
 }: {
   dockerClient: DockerWorkspaceGitClient;
 }): WorkspaceGitService => {
+  /** Runs in the project folder or in a worktree, and reports errors of Git. */
+  const inFolder = async <Result>(
+    { containerId, worktree }: WorkspaceFolder,
+    run: (target: GitTarget) => Promise<RpcResult<Result>>
+  ): Promise<RpcResult<Result>> => {
+    if (worktree && !isWorktreeName(worktree)) {
+      return invalidWorktree();
+    }
+
+    try {
+      return await run({
+        containerId,
+        workingDir: worktree ? `${worktreeRoot}/${worktree}` : workspaceRoot
+      });
+    } catch (error) {
+      return gitOperationError(error);
+    }
+  };
+
+  const withoutSecrets = (result: WorkspaceGitCommandResult) => ({
+    exitCode: result.exitCode,
+    stderr: sanitizeGitOutput(result.stderr),
+    stdout: sanitizeGitOutput(result.stdout)
+  });
+
+  const worktreesOf = async (target: GitTarget) =>
+    parseGitWorktrees(await dockerClient.worktrees(target));
+
   return {
-    async branches(containerId) {
-      try {
+    async worktrees(containerId) {
+      return inFolder({ containerId }, async (target) => {
+        const folders = await worktreesOf(target);
+
+        return {
+          current: folders.find(({ path }) => path === workspaceRoot)?.branch ?? null,
+          worktrees: folders.flatMap(({ branch, path }) => {
+            const name = worktreeNameOf(path);
+
+            return name ? [{ branch, name }] : [];
+          })
+        };
+      });
+    },
+    async addWorktree({ branch: inputBranch, containerId, name: wantedName }) {
+      const validated = validateGitBranchName(inputBranch);
+
+      if (!validated.ok) {
+        return invalidGitInput(validated.error);
+      }
+
+      if (wantedName && !isWorktreeName(wantedName)) {
+        return invalidWorktree();
+      }
+
+      const { branch } = validated;
+
+      return inFolder<WorkspaceWorktreeAddResponse>({ containerId }, async (target) => {
+        const folders = await worktreesOf(target);
+        const open = folders.find((folder) => folder.branch === branch);
+
+        if (open) {
+          const name = worktreeNameOf(open.path);
+
+          return name && (!wantedName || wantedName === name)
+            ? { branch, created: false, name }
+            : invalidGitInput(
+                open.path === workspaceRoot
+                  ? `The project folder is on ${branch}. Start the agent there, or choose another branch.`
+                  : `${branch} is open in another folder. Choose another branch.`
+              );
+        }
+
+        const firstName = slugOf(branch) || "work";
+        const names = wantedName
+          ? [wantedName]
+          : Array.from({ length: maxWorktreesPerName }, (_, index) =>
+              index === 0 ? firstName : `${firstName}-${index + 1}`
+            ).filter(
+              (name) => !folders.some(({ path }) => path === `${worktreeRoot}/${name}`)
+            );
+        let failure: unknown = new Error(`There are too many folders for ${branch}.`);
+
+        for (const name of names) {
+          try {
+            await dockerClient.addWorktree({
+              ...target,
+              branch,
+              path: `${worktreeRoot}/${name}`
+            });
+
+            return { branch, created: true, name };
+          } catch (error) {
+            failure = error;
+
+            // Something that Git does not know can be in the place of the folder.
+            if (!/already exists/iu.test(error instanceof Error ? error.message : "")) {
+              break;
+            }
+          }
+        }
+
+        throw failure;
+      });
+    },
+    async removeWorktree({ containerId, force, worktree }) {
+      if (!isWorktreeName(worktree)) {
+        return invalidWorktree();
+      }
+
+      return inFolder<WorkspaceWorktreeRemoveResponse>({ containerId }, async (target) => {
+        try {
+          await dockerClient.removeWorktree({
+            ...target,
+            force,
+            path: `${worktreeRoot}/${worktree}`
+          });
+        } catch (error) {
+          if (/contains modified or untracked files/iu.test(String(error))) {
+            return {
+              error: {
+                code: "WORKTREE_HAS_CHANGES" as const,
+                message: "This folder has changes that are not committed."
+              }
+            };
+          }
+
+          throw error;
+        }
+
+        return { status: "REMOVED" };
+      });
+    },
+    async branches(folder) {
+      return inFolder(folder, async (target) => {
         const [refs, current, remoteUrl] = await Promise.all([
-          dockerClient.branches({ containerId }),
-          dockerClient.currentBranch({ containerId }),
-          dockerClient.remoteUrl({ containerId, remote: "origin" })
+          dockerClient.branches(target),
+          dockerClient.currentBranch(target),
+          dockerClient.remoteUrl({ ...target, remote: "origin" })
         ]);
 
         return {
@@ -272,57 +431,34 @@ export const createWorkspaceGitService = ({
           current: parseGitBranchName(current),
           github: remoteUrl ? parseGitHubRemote(remoteUrl) : null
         };
-      } catch (error) {
-        return gitOperationError(error);
-      }
+      });
     },
-    async switchBranch(containerId, inputBranch, create) {
+    async switchBranch(folder, inputBranch, create) {
       const validated = validateGitBranchName(inputBranch);
 
       if (!validated.ok) {
         return invalidGitInput(validated.error);
       }
 
-      try {
-        const result = await dockerClient.switchBranch({
-          branch: validated.branch,
-          containerId,
-          create
-        });
-
-        return {
-          branch: validated.branch,
-          exitCode: result.exitCode,
-          stderr: sanitizeGitOutput(result.stderr),
-          stdout: sanitizeGitOutput(result.stdout)
-        };
-      } catch (error) {
-        return gitOperationError(error);
-      }
+      return inFolder(folder, async (target) => ({
+        branch: validated.branch,
+        ...withoutSecrets(
+          await dockerClient.switchBranch({ ...target, branch: validated.branch, create })
+        )
+      }));
     },
-    async commit(containerId, inputMessage) {
+    async commit(folder, inputMessage) {
       const validated = validateGitCommitMessage(inputMessage);
 
       if (!validated.ok) {
         return invalidGitInput(validated.error);
       }
 
-      try {
-        const result = await dockerClient.commit({
-          containerId,
-          message: validated.message
-        });
-
-        return {
-          exitCode: result.exitCode,
-          stderr: sanitizeGitOutput(result.stderr),
-          stdout: sanitizeGitOutput(result.stdout)
-        };
-      } catch (error) {
-        return gitOperationError(error);
-      }
+      return inFolder(folder, async (target) =>
+        withoutSecrets(await dockerClient.commit({ ...target, message: validated.message }))
+      );
     },
-    async diff(containerId, inputPath = null) {
+    async diff(folder, inputPath = null) {
       const hasPath = typeof inputPath === "string" && inputPath.trim().length > 0;
       const normalizedPath = hasPath ? normalizeWorkspacePath(inputPath) : null;
 
@@ -332,135 +468,81 @@ export const createWorkspaceGitService = ({
 
       const path = normalizedPath?.relativePath ?? null;
 
-      try {
-        return {
-          diff: await dockerClient.diff({
-            containerId,
-            path
-          }),
-          path
-        };
-      } catch (error) {
-        return gitOperationError(error);
-      }
+      return inFolder(folder, async (target) => ({
+        diff: await dockerClient.diff({ ...target, path }),
+        path
+      }));
     },
-    async status(containerId) {
-      try {
-        return {
-          files: parseGitStatusPorcelain(
-            await dockerClient.status({
-              containerId
-            })
-          )
-        };
-      } catch (error) {
-        return gitOperationError(error);
-      }
+    async status(folder) {
+      return inFolder(folder, async (target) => ({
+        files: parseGitStatusPorcelain(await dockerClient.status(target))
+      }));
     },
-    async push(
-      containerId,
-      inputRemote = null,
-      inputBranch = null,
-      gitAuthHeader = null
-    ) {
+    async push(folder, inputRemote = null, inputBranch = null, gitAuthHeader = null) {
       const remote = validateOptionalGitRef(inputRemote, "origin");
 
       if (!remote.ok) {
         return invalidGitInput(remote.error);
       }
 
-      let branch: string;
+      return inFolder(folder, async (target) => {
+        let branch: string | null;
 
-      if (typeof inputBranch === "string" && inputBranch.trim().length > 0) {
-        const validatedBranch = validateOptionalGitRef(inputBranch, "");
+        if (typeof inputBranch === "string" && inputBranch.trim().length > 0) {
+          const validatedBranch = validateOptionalGitRef(inputBranch, "");
 
-        if (!validatedBranch.ok || !validatedBranch.value) {
-          return invalidGitInput(validatedBranch.ok ? "Git branch is required" : validatedBranch.error);
-        }
-
-        branch = validatedBranch.value;
-      } else {
-        try {
-          const detectedBranch = parseGitBranchName(
-            await dockerClient.currentBranch({
-              containerId
-            })
-          );
-
-          if (!detectedBranch) {
-            return invalidGitInput(
-              "Unable to detect current Git branch. Pass a branch explicitly."
-            );
+          if (!validatedBranch.ok) {
+            return invalidGitInput(validatedBranch.error);
           }
 
-          branch = detectedBranch;
-        } catch (error) {
-          return gitOperationError(error);
+          branch = validatedBranch.value;
+        } else {
+          branch = parseGitBranchName(await dockerClient.currentBranch(target));
         }
-      }
 
-      try {
-        const result = await dockerClient.push({
-          branch,
-          containerId,
-          gitAuthHeader,
-          remote: remote.value
-        });
+        if (!branch) {
+          return invalidGitInput(
+            "Unable to detect current Git branch. Pass a branch explicitly."
+          );
+        }
 
         return {
           branch,
-          exitCode: result.exitCode,
           remote: remote.value,
-          stderr: sanitizeGitOutput(result.stderr),
-          stdout: sanitizeGitOutput(result.stdout)
+          ...withoutSecrets(
+            await dockerClient.push({
+              ...target,
+              branch,
+              gitAuthHeader,
+              remote: remote.value
+            })
+          )
         };
-      } catch (error) {
-        return gitOperationError(error);
-      }
+      });
     },
-    async stage(containerId, paths) {
+    async stage(folder, paths) {
       const normalizedPaths = normalizeGitPaths(paths);
 
       if ("error" in normalizedPaths) {
         return normalizedPaths;
       }
 
-      try {
-        const result = await dockerClient.stage({
-          containerId,
-          paths: normalizedPaths.paths
-        });
-
-        return {
-          exitCode: result.exitCode,
-          stderr: sanitizeGitOutput(result.stderr),
-          stdout: sanitizeGitOutput(result.stdout)
-        };
-      } catch (error) {
-        return gitOperationError(error);
-      }
+      return inFolder(folder, async (target) =>
+        withoutSecrets(await dockerClient.stage({ ...target, paths: normalizedPaths.paths }))
+      );
     },
-    async unstage(containerId, paths) {
+    async unstage(folder, paths) {
       const normalizedPaths = normalizeGitPaths(paths);
 
       if ("error" in normalizedPaths) {
         return normalizedPaths;
       }
 
-      try {
-        const result = await dockerClient.unstage({
-          containerId,
-          paths: normalizedPaths.paths
-        });
-
-        return {
-          exitCode: result.exitCode,
-          stderr: sanitizeGitOutput(result.stderr),
-          stdout: sanitizeGitOutput(result.stdout)
-        };
-      } catch (error) {
-        return gitOperationError(error);
-      }
+      return inFolder(folder, async (target) =>
+        withoutSecrets(
+          await dockerClient.unstage({ ...target, paths: normalizedPaths.paths })
+        )
+      );
     }
   };
 };

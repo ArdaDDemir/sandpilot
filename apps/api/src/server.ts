@@ -31,6 +31,7 @@ import {
 } from "./preview-ports/preview-tunnel.js";
 import { registerPreviewPortRoutes } from "./preview-ports/routes.js";
 import type { PreviewPortStore } from "./preview-ports/types.js";
+import type { ListIssues } from "./providers/github-issues.js";
 import type { OpenPullRequest } from "./providers/github-pull-request.js";
 import { registerProviderRoutes } from "./providers/routes.js";
 import type { ProviderAccountStore } from "./providers/types.js";
@@ -49,6 +50,7 @@ export type CreateApiServerOptions = {
   deliverPush?: DeliverPush;
   diagnosticChecks?: ApiDiagnosticChecks;
   openPreviewTunnel?: OpenPreviewTunnel;
+  listIssues?: ListIssues;
   openPullRequest?: OpenPullRequest;
   previewPortStore?: PreviewPortStore;
   providerStore?: ProviderAccountStore;
@@ -134,7 +136,7 @@ const createDefaultAgentSessionStore = (): AgentSessionStore => {
     async create() {
       throw new Error("Agent session store is not configured");
     },
-    async findActiveForWorkspace() {
+    async findActiveInFolder() {
       throw new Error("Agent session store is not configured");
     },
     async findForWorkspace() {
@@ -144,6 +146,9 @@ const createDefaultAgentSessionStore = (): AgentSessionStore => {
       throw new Error("Agent session store is not configured");
     },
     async updateStatus() {
+      throw new Error("Agent session store is not configured");
+    },
+    async updateTitle() {
       throw new Error("Agent session store is not configured");
     }
   };
@@ -190,6 +195,7 @@ export const createApiServer = async ({
     config.runnerUrl ?? `http://localhost:${config.runnerPort}`,
     config.runnerToken
   ),
+  listIssues,
   openPullRequest,
   previewPortStore = createDefaultPreviewPortStore(),
   providerStore = createDefaultProviderStore(),
@@ -315,6 +321,7 @@ export const createApiServer = async ({
   await registerWorkspaceGitRoutes(server, {
     auditEventStore,
     authSecret: config.authSecret,
+    listIssues,
     openPullRequest,
     sessionCookie,
     providerStore,
