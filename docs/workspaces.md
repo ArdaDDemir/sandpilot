@@ -174,6 +174,25 @@ The Git tab switches branches with `git switch <branch>` and creates them with `
 
 **Push and open pull request** pushes the current branch to `origin` and then opens a pull request with the connected GitHub token. It needs an `origin` on github.com. The dashboard shows which repository that is; check it, because code in the workspace can change the remote. Neither step passes the token to the workspace. If the branch already has an open pull request, the push updates it.
 
+### Follow a pull request
+
+When the current branch has a pull request on GitHub, the Git tab shows it above the diff, with
+its state, its checks and the comments that are not resolved. It reads them again every minute,
+and every 15 seconds while checks run.
+
+Choose what the agent has to fix, then select **Send to the agent**. Failed checks and comments
+on current lines are chosen already. The agent gets the comments, and the end of the log of
+each failed GitHub Actions job, as a draft that you can edit before you send it. Afterwards
+push the commits of the agent from the Git tab.
+
+- Comments by people without write access are marked and never chosen in advance. Read them
+  first, because the agent follows what they say. See [Tasks from
+  issues](security.md#tasks-from-issues).
+- Checks of other services than GitHub Actions have a link instead of a log.
+- Merging, answering and resolving comments happens on GitHub.
+
+The connected GitHub token needs some [more permissions](provider-auth.md#github) for this.
+
 Stage and unstage pass normalized paths after `--`:
 
 ```bash
@@ -200,13 +219,13 @@ Push defaults to `origin` and the current branch. For `https://github.com` remot
 
 ## Preview Ports
 
-The workspace detail page includes a Preview tab for manual dev-server exposure. A user starts a server inside the workspace, for example:
+The Preview tab lists the servers that run in the workspace. A user or an agent starts one, for example:
 
 ```bash
 pnpm dev
 ```
 
-Then they expose the internal port through Sandpilot. The API persists a `PreviewPort` row and verifies workspace ownership before proxying preview traffic. The runner checks that the container is running and whether the internal port is listening.
+The runner finds it with `ss` and reads its folder and program from `/proc`. Selecting it opens the port: the API persists a `PreviewPort` row and verifies workspace ownership before proxying preview traffic. The runner checks that the container is running and whether the internal port is listening.
 
 All agents of a workspace share its ports. Each preview has its own hostname, by default:
 

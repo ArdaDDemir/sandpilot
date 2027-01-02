@@ -121,7 +121,7 @@ For preview:
 python3 -m http.server 8000 --bind 0.0.0.0
 ```
 
-Open the Preview tab and expose port `8000`.
+Open the Preview tab and select `8000` in the list.
 
 ## 7. Before Real Use
 

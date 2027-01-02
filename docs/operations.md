@@ -121,6 +121,26 @@ dry run.
 To delete a login or a key, remove the account under **Accounts**. Manual deletion of `SANDPILOT_SECRETS_DIR` signs users out of provider
 CLIs and can break active or resumable agent sessions.
 
+## Undo The Logout Migration
+
+Version alpha.12 adds a table with the logins that ended. alpha.11 ignores it, so it also runs
+with the newer database: check out alpha.11, run `pnpm install` and `pnpm build`, and start it.
+There, a copy of a cookie works again until it expires, also after a logout.
+
+Workspaces that were created with their own list of hosts stay limited, but alpha.11 does not
+know the list. It uses `SANDPILOT_WORKSPACE_ALLOWED_HOSTS`, and **lets them reach every public
+host when that is empty**. Set it before you go back.
+
+To remove the table as well, stop Sandpilot, back up the database, and run this SQL:
+
+```sql
+BEGIN;
+DROP TABLE "EndedSession";
+DELETE FROM "_prisma_migrations"
+  WHERE migration_name = '20270104120000_add_ended_session';
+COMMIT;
+```
+
 ## Undo The Session Migration
 
 Version alpha.11 adds two columns to the database, for the name and the issue of a session.

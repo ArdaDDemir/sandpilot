@@ -39,13 +39,13 @@ open a pull request. Everything runs on a machine you control.
 | Terminal | Full shell in the browser, as a non-root user |
 | Files | Browse and edit text files up to 1 MB |
 | Git | Branches, diff, stage, commit, push and GitHub pull requests |
-| Review | Comment on lines of a diff and send the comments to the agent |
+| Review | Comment on lines of a diff, and [send failed checks and comments of the pull request](docs/workspaces.md#follow-a-pull-request) to the agent |
 | Notifications | Know when an agent finishes or has a question, [also on your phone](docs/notifications.md) |
-| Previews | Open a dev server running in a workspace, with live reload, after the same login |
+| Previews | Dev servers in a workspace appear by themselves. Open them with live reload, after the same login |
 | Activity | Audit events for workspace, file, Git, preview and provider actions |
 | Accounts | [Several for each agent](docs/provider-auth.md), with API keys or subscriptions. Choose one for each session |
 | Codex | Start, resume and stop sessions with an OpenAI API key or a ChatGPT login |
-| Keys and network | API keys and the GitHub token [stay outside the workspace](docs/workspace-network.md), and you can limit which hosts it reaches |
+| Keys and network | API keys and the GitHub token [stay outside the workspace](docs/workspace-network.md), and you can choose which hosts each workspace reaches |
 | GitHub | Personal access token for private clones, HTTPS push, issues and pull requests |
 | Claude Code, OpenCode | Start, resume and stop sessions. Needs the [optional image](docs/provider-auth.md#claude-code) |
 

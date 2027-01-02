@@ -33,8 +33,24 @@ needs Node.js, and port 47800 must be free in the workspace.
 ## Limit the network
 
 By default a workspace reaches every address that Docker containers reach, which can include
-the host and your private network. To allow only some hosts, set this in `.env` and restart
-Sandpilot:
+the host and your private network. You can limit one workspace or all new ones.
+
+### Limit one workspace
+
+Select **Let it reach only the hosts that I choose** when you create the workspace. The first
+choice stands for `default`, see below. Add other hosts, one in each line.
+
+The **Network** tab of the workspace shows the list and the hosts that were blocked. You can
+change the list there while the workspace runs. New connections use it, and connections that are
+open stay open. Allow only names that you know: code in the workspace decides which names appear
+there.
+
+The runner keeps these lists in `workspace-networks` below `SANDPILOT_SECRETS_DIR`. If the file of
+a workspace is lost, the workspace reaches nothing until you save a list again.
+
+### Limit all new workspaces
+
+Set this in `.env` and restart Sandpilot:
 
 ```bash
 SANDPILOT_WORKSPACE_ALLOWED_HOSTS="default, example.com, *.example.org"
@@ -45,19 +61,23 @@ SANDPILOT_WORKSPACE_ALLOWED_HOSTS="default, example.com, *.example.org"
 - `*.example.org` allows every name below `example.org`, but not `example.org` itself.
 - Entries have no scheme, port or path. Sandpilot does not start with an invalid list.
 
-Workspaces that you create afterwards have no network interface at all. Programs in them
-reach the allowed hosts through a proxy in the runner, which `HTTP_PROXY` and `HTTPS_PROXY`
+Workspaces that you create afterwards are limited, also when you do not choose it. They use this
+list until you save another one for them.
+
+### How it works
+
+A limited workspace has no network interface at all. Programs in it reach the allowed hosts through a proxy in the runner, which `HTTP_PROXY` and `HTTPS_PROXY`
 point to. Code that ignores the proxy reaches nothing. Terminals, files, Git in the
 dashboard, previews and agents work as usual.
 
-Existing workspaces keep their network. Create new ones to limit them. Changes to the list
-apply to all limited workspaces after a restart. To go back, empty the setting and restart:
-limited workspaces then reach every public host, still through the proxy.
+Existing workspaces keep their network. Create new ones to limit them. Changes to the setting
+apply after a restart to the limited workspaces without a list of their own. To go back, empty
+the setting and restart: these then reach every public host, still through the proxy.
 
 ### When something is blocked
 
-The error names the host, for example `CONNECT tunnel failed, response 403`. **Diagnostics**
-lists the hosts that were blocked since the runner started.
+The program reports an error such as `CONNECT tunnel failed, response 403`. The **Network** tab
+lists the hosts that were blocked since the runner started, and can allow them.
 
 These do not work in a limited workspace:
 

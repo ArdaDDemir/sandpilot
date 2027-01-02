@@ -101,7 +101,9 @@ dashboard on `localhost`.
 ## Pull Requests Need GitHub
 
 Pull requests and issues work only with github.com. GitHub Enterprise Server, GitLab and
-other hosts are not supported. Review comments on GitHub are not shown in Sandpilot.
+other hosts are not supported. A pull request from a fork is not shown, and merging, answering
+and resolving comments happens on GitHub. With a fine-grained token, checks of private
+repositories can be missing unless they run in GitHub Actions.
 
 ## Closed Terminals Keep Running Commands
 
@@ -115,7 +117,8 @@ you make inside the workspace. API keys and the GitHub token stay outside,
 but code can use them while a session runs. See [Keys and workspace
 network](workspace-network.md).
 
-## The Network Limit Applies To New Workspaces
+## The Network Limit Is Chosen At The Start
 
-Limiting the hosts is off by default and does not change existing workspaces. It allows
+Limiting the hosts is off by default. A workspace that was created without it cannot be limited
+later. It allows
 only HTTP and TLS on ports 80 and 443.

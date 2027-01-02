@@ -2,13 +2,18 @@
 
 Sandpilot preview ports let a user expose a development server that is already running inside a workspace container.
 
-Exposing a port is manual. Start a server in the workspace:
+Start a server in the workspace, or ask an agent to:
 
 ```bash
 pnpm dev
 ```
 
-Then open the workspace Preview tab and expose the internal port, for example `3000`.
+The Preview tab lists the servers that run, with their port, their program and the branch of
+the agent that started them. Select one to open it. Nothing is reachable from outside before
+you do. If the server stops, the preview waits and comes back with it.
+
+The list needs `ss` in the workspace image, as the Sandpilot images have it. Without it, and for
+a server that is missing in the list, enter the port under **Another port**.
 
 ## How It Works
 
@@ -29,8 +34,8 @@ and `Origin` headers.
 Browsers keep the Sandpilot session away from preview hostnames. The dashboard therefore
 opens `/preview-sessions/<previewPortId>` on the API, which redirects to the preview with
 a token that is valid for 60 seconds. The preview exchanges it for its own cookie. That
-cookie works for 12 hours and for this preview only. Logging out of Sandpilot does not end
-it, but removing the preview does.
+cookie works for 12 hours and for this preview only. Logging out of Sandpilot ends it, as does
+removing the preview.
 
 If you open a preview address directly and are not signed in, the page links to the
 sign-in.
@@ -124,6 +129,6 @@ python3 -m http.server 3000 --bind 0.0.0.0
 ```
 
 4. Open the workspace Preview tab.
-5. Enter `3000` and click `Expose port`.
-6. Open the generated URL or view the iframe.
+5. Select `3000` in the list.
+6. View it there, or select **Open in a new tab**.
 7. Remove the preview when finished.

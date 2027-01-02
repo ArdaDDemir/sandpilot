@@ -34,7 +34,7 @@ commit, push, and GitHub pull requests.
 
 ### Phase 6: Preview Ports
 
-Manual internal port exposure, and an authenticated proxy with a hostname for each
+A list of the running servers, and an authenticated proxy with a hostname for each
 preview, WebSockets and live reload.
 
 ### Phase 7: Audit Trail
@@ -57,6 +57,11 @@ limit its network.
 Several accounts for each agent, sessions side by side on branches of their own, a chat with
 buttons for the questions of an agent, and tasks from GitHub issues.
 
+### Phase 11: Review Loop
+
+Checks and comments of a pull request in the Git tab, which can be sent to the agent, and allowed
+hosts for each workspace.
+
 ## Current Phase: Alpha Hardening
 
 Make the local/self-hosted alpha easier to trust and operate:
@@ -74,9 +79,6 @@ Make the local/self-hosted alpha easier to trust and operate:
 ## Next
 
 - Keeping the ChatGPT login of Codex outside the workspace as well.
-- Choosing the allowed hosts for each workspace in the dashboard.
-- Ending preview access when the user logs out.
-- Detecting listening ports, so that previews need no port number.
 
 ## Later Phases
 

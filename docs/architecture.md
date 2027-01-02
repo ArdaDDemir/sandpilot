@@ -73,16 +73,17 @@ The current alpha includes:
 - A chat for each session. The runner reads the conversation from the files of the agent. It
   also draws the terminal output on a screen without a display, where it finds the questions
   of the agent.
-- GitHub issues as tasks. The API reads them with the GitHub token.
+- GitHub issues as tasks, and the checks and comments of pull requests. The API reads them
+  with the GitHub token.
 - Workspace file list, read, and write operations under `/workspace`.
 - Git status, diff, branch, stage, unstage, commit, and push operations, and GitHub pull
   requests opened by the API.
 - Web Push notifications. The runner watches agent output and reports over a WebSocket to
   the API, which sends the notification.
-- Manual preview-port exposure through an authenticated proxy with a hostname for each
+- A list of the servers in a workspace, and an authenticated proxy with a hostname for each
   preview. It reaches the container through a WebSocket to the runner and Docker exec.
 - A gateway in the runner that adds API keys and the GitHub token to requests from
-  workspaces, and a proxy with a list of allowed hosts. Containers reach both through a
+  workspaces, and a proxy with a list of allowed hosts for each workspace. Containers reach both through a
   tunnel over Docker exec, so neither needs a network interface or a port on the host.
 - Workspace audit events and an Activity tab for recent provider, workspace,
   file, Git, and preview actions.
