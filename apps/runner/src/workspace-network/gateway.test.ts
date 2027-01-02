@@ -45,7 +45,7 @@ const createGateway = async (
 ) => {
   const grants = createGrantStore();
   const gateway = createWorkspaceGateway({
-    allowedHosts: null,
+    allowedHostsFor: () => null,
     grants,
     isLimited: () => true,
     ...options
@@ -154,7 +154,7 @@ test("Git reaches one repository, and pushes only when it may", async () => {
 test("a limited workspace reaches allowed names on web ports only", async () => {
   const blocked: string[] = [];
   const { port } = await createGateway({
-    allowedHosts: parseAllowedHosts("allowed.example inside.example"),
+    allowedHostsFor: () => parseAllowedHosts("allowed.example inside.example"),
     onBlocked: (_containerId, host) => blocked.push(host),
     resolveHost: (host, callback) =>
       callback(null, [
@@ -163,7 +163,7 @@ test("a limited workspace reaches allowed names on web ports only", async () => 
   });
 
   for (const [target, message] of [
-    ["other.example:443", /blocked other\.example.*ALLOWED_HOSTS/s],
+    ["other.example:443", /blocked other\.example.*under Network/s],
     ["140.82.121.4:443", /blocked 140\.82\.121\.4/],
     ["allowed.example:22", /blocked port 22/],
     ["inside.example:443", /private address/],

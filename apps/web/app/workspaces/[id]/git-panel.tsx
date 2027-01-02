@@ -15,6 +15,7 @@ import { BranchForms } from "./branch-forms";
 import type { DiffComment } from "./diff-model";
 import { DiffViewer } from "./diff-viewer";
 import { FolderSelect } from "./folder-select";
+import { PullRequestPanel } from "./pull-request-panel";
 
 type GitPanelProps = {
   comments: DiffComment[];
@@ -25,6 +26,8 @@ type GitPanelProps = {
   onCommentsChange: (comments: DiffComment[]) => void;
   onFolder: (folder: string | null) => void;
   onSendComments: () => void;
+  /** Hands a prompt to the agent that works in the folder. */
+  onSendPrompt: (prompt: string) => void;
   /** The session that works in the folder. */
   session: AgentSessionCard | null;
   workspaceId: string;
@@ -50,6 +53,7 @@ export function GitPanel({
   onCommentsChange,
   onFolder,
   onSendComments,
+  onSendPrompt,
   session,
   workspaceId
 }: GitPanelProps) {
@@ -460,6 +464,12 @@ export function GitPanel({
       </div>
 
       <div className="git-diff-panel">
+        <PullRequestPanel
+          folder={folder}
+          onSend={onSendPrompt}
+          revision={revision}
+          workspaceId={workspaceId}
+        />
         <div className="files-toolbar">
           <div>
             <h2>{selectedPath ?? "All changes"}</h2>

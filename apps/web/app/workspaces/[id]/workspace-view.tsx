@@ -13,6 +13,7 @@ import { DeleteWorkspaceButton } from "./delete-workspace-button";
 import { FilesPanel } from "./files-panel";
 import { GitPanel } from "./git-panel";
 import { emptySessionForm, newSessionDraft, type ChangeDraft } from "./new-session-form";
+import { NetworkPanel } from "./network-panel";
 import { PreviewPanel } from "./preview-panel";
 import { firstSession, sessionIn } from "./session-model";
 import { TerminalPanel } from "./terminal-panel";
@@ -28,6 +29,7 @@ const tabLabels: Record<WorkspaceTab, string> = {
   agent: "Agent",
   files: "Files",
   git: "Git",
+  network: "Network",
   preview: "Preview",
   terminal: "Terminal"
 };
@@ -150,7 +152,7 @@ export function WorkspaceView({
 
   // Agents and the terminal can add folders and branches.
   useEffect(() => {
-    if (isRunning && ["agent", "files", "git"].includes(activeTab)) {
+    if (isRunning && ["agent", "files", "git", "preview"].includes(activeTab)) {
       void refreshFolders();
     }
   }, [activeTab, isRunning, refreshFolders]);
@@ -161,8 +163,8 @@ export function WorkspaceView({
   const changeComments = (next: DiffComment[]) =>
     setComments((current) => ({ ...current, [folder ?? projectFolder]: next }));
 
-  /** Comments go to the agent that works in the folder, or to a new one there. */
-  const sendComments = () => {
+  /** The prompt goes to the agent that works in the folder, or to a new one there. */
+  const sendPrompt = (prompt: string) => {
     const session = sessionIn(sessions ?? [], folder);
 
     if (!session) {
@@ -175,11 +177,15 @@ export function WorkspaceView({
     }
 
     changeDraft(session?.id ?? newSessionDraft, (draft) =>
-      [draft.trim(), reviewPromptFor(folderComments)].filter(Boolean).join("\n\n")
+      [draft.trim(), prompt].filter(Boolean).join("\n\n")
     );
-    changeComments([]);
     setSession(session?.id ?? null);
     selectTab("agent");
+  };
+
+  const sendComments = () => {
+    sendPrompt(reviewPromptFor(folderComments));
+    changeComments([]);
   };
 
   const selectTab = (tab: WorkspaceTab) => {
@@ -355,6 +361,8 @@ export function WorkspaceView({
         ) : null}
         {activeTab === "activity" ? (
           <ActivityPanel workspaceId={workspace.id} />
+        ) : activeTab === "network" && workspace.containerId ? (
+          <NetworkPanel workspaceId={workspace.id} />
         ) : isRunning ? (
           <>
             {activeTab === "git" ? (
@@ -367,11 +375,14 @@ export function WorkspaceView({
                 onCommentsChange={changeComments}
                 onFolder={setFolder}
                 onSendComments={sendComments}
+                onSendPrompt={sendPrompt}
                 session={sessionIn(sessions ?? [], folder)}
                 workspaceId={workspace.id}
               />
             ) : null}
-            {activeTab === "preview" ? <PreviewPanel workspaceId={workspace.id} /> : null}
+            {activeTab === "preview" ? (
+              <PreviewPanel folders={folders} workspaceId={workspace.id} />
+            ) : null}
           </>
         ) : (
           <div className="empty">

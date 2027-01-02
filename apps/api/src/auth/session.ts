@@ -1,5 +1,7 @@
+import { createHash, randomUUID } from "node:crypto";
 import type { FastifyReply, FastifyRequest } from "fastify";
 import { SignJWT, jwtVerify } from "jose";
+import type { AuthUserStore } from "./types.js";
 
 export const sessionCookieName = "sandpilot_session";
 const sessionTtlSeconds = 60 * 60 * 24 * 7;
@@ -16,6 +18,8 @@ export const createSessionToken = async (userId: string, secret: string) => {
   return new SignJWT({})
     .setProtectedHeader({ alg: "HS256" })
     .setSubject(userId)
+    // Two logins in the same second would otherwise be the same session.
+    .setJti(randomUUID())
     .setIssuedAt()
     .setExpirationTime(`${sessionTtlSeconds}s`)
     .sign(secretKey(secret));
@@ -65,4 +69,27 @@ export const clearSessionCookie = (
 
 export const getSessionCookie = (request: FastifyRequest) => {
   return request.cookies[sessionCookieName];
+};
+
+export type LoginSession = { id: string; userId: string };
+
+/** Leaves out the signature, because its last character can be written in several ways. */
+const sessionIdOf = (token: string) =>
+  createHash("sha256").update(token.slice(0, token.lastIndexOf("."))).digest("base64url");
+
+/** Null without a valid session, and for one that ended with a logout. */
+export const readSession = async (
+  request: FastifyRequest,
+  { authSecret, userStore }: { authSecret: string; userStore: AuthUserStore }
+): Promise<LoginSession | null> => {
+  const token = getSessionCookie(request);
+  const userId = await verifySessionToken(token, authSecret);
+
+  if (!token || !userId) {
+    return null;
+  }
+
+  const id = sessionIdOf(token);
+
+  return (await userStore.hasSessionEnded?.(id)) ? null : { id, userId };
 };

@@ -622,6 +622,54 @@ textarea {
   gap: 0.75rem;
 }
 
+.create-network,
+.network-panel,
+.network-form,
+.network-blocked {
+  display: grid;
+  align-content: start;
+  gap: 0.75rem;
+}
+
+.create-network {
+  grid-column: 1 / -1;
+  max-width: 40rem;
+}
+
+.create-hosts {
+  display: grid;
+  gap: 0.75rem;
+  padding-left: 1.9rem;
+}
+
+.network-panel {
+  max-width: 44rem;
+}
+
+.network-form,
+.network-blocked {
+  padding-top: 0.9rem;
+  border-top: 1px solid var(--line);
+}
+
+.network-form textarea,
+.create-network textarea {
+  font-family: var(--mono);
+}
+
+.network-blocked li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0.4rem 0;
+  overflow-wrap: anywhere;
+}
+
+.network-blocked li + li {
+  border-top: 1px solid var(--line);
+}
+
 .strips {
   display: grid;
   gap: 6px;
@@ -1154,6 +1202,10 @@ textarea {
   flex: none;
   color: var(--muted);
   font-size: 0.87rem;
+}
+
+.preview-row span small {
+  display: block;
 }
 
 .file-directory span::after {
@@ -1847,6 +1899,80 @@ button.diff-line-number[aria-expanded="true"] {
   border-left: 4px solid var(--amber);
   background: var(--well);
   color: var(--ink);
+}
+
+.pull-request {
+  display: grid;
+  gap: 0.75rem;
+  margin-bottom: 0.5rem;
+}
+
+/* The list has a line of its own. */
+.pull-request:not(:has(.pull-request-items)) {
+  padding-bottom: 0.9rem;
+  border-bottom: 1px solid var(--line);
+}
+
+.pull-request .files-toolbar {
+  flex-wrap: wrap;
+}
+
+.pull-request .files-toolbar > :first-child {
+  flex: 1 1 16rem;
+}
+
+.pull-request-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 1rem;
+}
+
+.pull-request-items {
+  max-height: 24rem;
+  overflow: auto;
+  border-block: 1px solid var(--line);
+}
+
+.pull-request-items > li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: baseline;
+  gap: 0.4rem 1rem;
+  padding: 0.6rem 0.5rem;
+}
+
+.pull-request-items > li + li {
+  border-top: 1px solid var(--line);
+}
+
+.pull-request-items a {
+  font-size: 0.87rem;
+}
+
+.pull-request-items .checkbox-label {
+  overflow-wrap: anywhere;
+}
+
+.pull-request-items .status {
+  white-space: normal;
+}
+
+.pull-request-items small {
+  display: block;
+  color: var(--muted);
+}
+
+.pull-request-comments,
+.pull-request-items .issue-warning {
+  grid-column: 1 / -1;
+}
+
+.pull-request-comments {
+  display: grid;
+  gap: 0.5rem;
+  min-width: 0;
+  padding-left: 1.9rem;
+  overflow-wrap: anywhere;
 }
 
 .issue-search {

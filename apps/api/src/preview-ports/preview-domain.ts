@@ -76,14 +76,19 @@ const previewKey = (authSecret: string) =>
 
 type PreviewTokenUse = "cookie" | "open";
 
-export type PreviewAccess = { previewPortId: string; userId: string };
+export type PreviewAccess = {
+  previewPortId: string;
+  /** The login that opened the preview. Access ends together with it. */
+  sessionId: string;
+  userId: string;
+};
 
 export const createPreviewToken = (
-  { previewPortId, userId }: PreviewAccess,
+  { previewPortId, sessionId, userId }: PreviewAccess,
   use: PreviewTokenUse,
   authSecret: string
 ) =>
-  new SignJWT({})
+  new SignJWT({ sid: sessionId })
     .setProtectedHeader({ alg: "HS256" })
     .setSubject(userId)
     .setAudience(`${use}:${previewPortId}`)
@@ -107,7 +112,9 @@ export const verifyPreviewToken = async (
       audience: `${use}:${previewPortId}`
     });
 
-    return verified.payload.sub ?? null;
+    const { sid: sessionId, sub: userId } = verified.payload;
+
+    return userId && typeof sessionId === "string" ? { sessionId, userId } : null;
   } catch {
     return null;
   }

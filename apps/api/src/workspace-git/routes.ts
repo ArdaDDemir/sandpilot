@@ -1,6 +1,7 @@
 import type { SessionCookieOptions } from "../auth/session.js";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type {
+  WorkspaceCheckLogResponse,
   WorkspaceGitBranchesResponse,
   WorkspaceGitCommandResult,
   WorkspaceGitPushResponse,
@@ -9,6 +10,7 @@ import type {
   WorkspaceGitSwitchResponse,
   WorkspaceIssuesResponse,
   WorkspacePullRequestResponse,
+  WorkspacePullRequestStatusResponse,
   WorkspaceWorktreeRemoveResponse,
   WorkspaceWorktreesResponse
 } from "@sandpilot/shared";
@@ -26,7 +28,12 @@ import { createAuthMiddleware } from "../auth/routes.js";
 import type { AuthUserStore } from "../auth/types.js";
 import { githubAuthHeaderFor, githubTokenFor } from "../providers/github-auth-header.js";
 import { listIssues, type ListIssues } from "../providers/github-issues.js";
+import { readJobLog, type ReadJobLog } from "../providers/github-job-log.js";
 import { openPullRequest, type OpenPullRequest } from "../providers/github-pull-request.js";
+import {
+  findPullRequest,
+  type FindPullRequest
+} from "../providers/github-pull-request-status.js";
 import type { ProviderAccountStore } from "../providers/types.js";
 import type { RunnerClient } from "../runner/client.js";
 import { sendRunnerError, sendRunnerNotConfigured } from "../runner/runner-errors.js";
@@ -35,8 +42,10 @@ import type { WorkspaceStore } from "../workspaces/types.js";
 type WorkspaceGitRouteOptions = {
   auditEventStore?: AuditEventStore;
   authSecret: string;
+  findPullRequest?: FindPullRequest;
   listIssues?: ListIssues;
   openPullRequest?: OpenPullRequest;
+  readJobLog?: ReadJobLog;
   sessionCookie: SessionCookieOptions;
   providerStore?: ProviderAccountStore;
   runnerClient: RunnerClient;
@@ -119,6 +128,48 @@ export const registerWorkspaceGitRoutes = async (
   options: WorkspaceGitRouteOptions
 ) => {
   const authenticate = createAuthMiddleware(options);
+
+  const getBranch = async (
+    request: FastifyRequest<{ Params: { id: string } }>,
+    reply: FastifyReply
+  ) => {
+    const workspace = await getOwnedWorkspaceContainer(request, reply, options);
+
+    if (!workspace) {
+      return null;
+    }
+
+    if (!options.runnerClient.getWorkspaceGitBranches) {
+      sendRunnerNotConfigured(reply, "workspace git branches");
+      return null;
+    }
+
+    const branches = await options.runnerClient.getWorkspaceGitBranches(workspace.folder);
+
+    if ("error" in branches) {
+      sendRunnerError(reply, branches.error);
+      return null;
+    }
+
+    return {
+      branch: branches.current,
+      repository: branches.github,
+      userId: workspace.userId
+    };
+  };
+
+  const getGitHubRepository = async (
+    request: FastifyRequest<{ Params: { id: string } }>,
+    reply: FastifyReply
+  ) => {
+    const found = await getBranch(request, reply);
+
+    if (found && !found.repository) {
+      badRequest(reply, "The origin remote is not a repository on github.com.");
+    }
+
+    return found?.repository ? { repository: found.repository, userId: found.userId } : null;
+  };
 
   server.get<{ Params: { id: string }; Querystring: { worktree?: string } }>(
     "/workspaces/:id/git/status",
@@ -310,34 +361,17 @@ export const registerWorkspaceGitRoutes = async (
         return undefined;
       }
 
-      const workspace = await getOwnedWorkspaceContainer(request, reply, options);
+      const found = await getGitHubRepository(request, reply);
 
-      if (!workspace) {
-        return undefined;
-      }
-
-      if (!options.runnerClient.getWorkspaceGitBranches) {
-        sendRunnerNotConfigured(reply, "workspace git branches");
-        return undefined;
-      }
-
-      const branches = await options.runnerClient.getWorkspaceGitBranches(workspace.folder);
-
-      if ("error" in branches) {
-        sendRunnerError(reply, branches.error);
-        return undefined;
-      }
-
-      if (!branches.github) {
-        badRequest(reply, "The origin remote is not a repository on github.com.");
+      if (!found) {
         return undefined;
       }
 
       const result = await (options.listIssues ?? listIssues)({
         page,
         query,
-        repository: branches.github,
-        token: await githubTokenFor(options, workspace.userId)
+        repository: found.repository,
+        token: await githubTokenFor(options, found.userId)
       });
 
       if (!result.ok) {
@@ -350,8 +384,87 @@ export const registerWorkspaceGitRoutes = async (
       return {
         issues: result.issues,
         nextPage: result.nextPage,
-        repository: branches.github
+        repository: found.repository
       };
+    }
+  );
+
+  server.get<{ Params: { id: string }; Querystring: { worktree?: string } }>(
+    "/workspaces/:id/github/pull-request",
+    {
+      preHandler: authenticate
+    },
+    async (request, reply): Promise<WorkspacePullRequestStatusResponse | undefined> => {
+      const found = await getBranch(request, reply);
+
+      if (!found) {
+        return undefined;
+      }
+
+      const token =
+        found.repository && found.branch ? await githubTokenFor(options, found.userId) : null;
+
+      if (!token || !found.branch || !found.repository) {
+        return { pullRequest: null };
+      }
+
+      const result = await (options.findPullRequest ?? findPullRequest)({
+        branch: found.branch,
+        repository: found.repository,
+        token
+      });
+
+      if (!result.ok) {
+        reply.code(502).send({
+          error: result.message
+        });
+        return undefined;
+      }
+
+      return { pullRequest: result.pullRequest };
+    }
+  );
+
+  server.get<{ Params: { id: string; jobId: string } }>(
+    "/workspaces/:id/github/jobs/:jobId/log",
+    {
+      preHandler: authenticate
+    },
+    async (request, reply): Promise<WorkspaceCheckLogResponse | undefined> => {
+      if (!/^\d{1,15}$/.test(request.params.jobId)) {
+        badRequest(reply, "There is no such check");
+        return undefined;
+      }
+
+      const found = await getGitHubRepository(request, reply);
+
+      if (!found) {
+        return undefined;
+      }
+
+      const token = await githubTokenFor(options, found.userId);
+
+      if (!token) {
+        reply.code(409).send({
+          error: "Connect GitHub under Accounts to read the log of a check."
+        });
+        return undefined;
+      }
+
+      const result = await (options.readJobLog ?? readJobLog)({
+        jobId: Number(request.params.jobId),
+        repository: found.repository,
+        token
+      });
+
+      if (!result.ok) {
+        reply.code(502).send({
+          error: result.message
+        });
+        return undefined;
+      }
+
+      return { log: result.log };
     }
   );
 

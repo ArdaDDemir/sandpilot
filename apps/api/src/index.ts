@@ -32,7 +32,19 @@ import type { WorkspaceRecord, WorkspaceStore } from "./workspaces/types.js";
 
 const config = getRuntimeConfig();
 
+// Longer than a login and the preview access that it gave.
+const endedSessionMs = 8 * 24 * 60 * 60 * 1000;
+
 const userStore: AuthUserStore = {
+  async endSession(id) {
+    await prisma.endedSession.upsert({ create: { id }, update: {}, where: { id } });
+    await prisma.endedSession.deleteMany({
+      where: { endedAt: { lt: new Date(Date.now() - endedSessionMs) } }
+    });
+  },
+  async hasSessionEnded(id) {
+    return (await prisma.endedSession.count({ where: { id } })) > 0;
+  },
   async createUser(input): Promise<AuthUserRecord> {
     return prisma.user.create({
       data: input

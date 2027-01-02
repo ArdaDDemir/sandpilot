@@ -54,6 +54,11 @@ import type {
   WorkspaceGitUnstageResponse,
   WorkspaceDeleteRequest,
   WorkspaceDeleteResponse,
+  ListeningPortsRequest,
+  ListeningPortsResponse,
+  WorkspaceNetworkRequest,
+  WorkspaceNetworkResponse,
+  WorkspaceNetworkUpdateRequest,
   WorkspacePreviewProxyRequest,
   WorkspacePreviewProxyResponse,
   WorkspacePreviewVerifyRequest,
@@ -370,8 +375,31 @@ export const createRunnerServer = async (options: CreateRunnerServerOptions = {}
         request.body.workspaceId,
         request.body.userId,
         request.body.repoUrl,
-        request.body.gitAuthHeader
+        request.body.gitAuthHeader,
+        request.body.allowedHosts
       );
+    }
+  );
+
+  server.post<{ Body: WorkspaceNetworkRequest }>(
+    "/rpc/workspaces/network",
+    { logLevel: "warn" },
+    async (request): Promise<RpcResult<WorkspaceNetworkResponse>> =>
+      workspaceNetwork.inspect(request.body.containerId)
+  );
+
+  server.post<{ Body: WorkspaceNetworkUpdateRequest }>(
+    "/rpc/workspaces/network/change",
+    async (request): Promise<RpcResult<WorkspaceNetworkResponse>> => {
+      request.log.info(
+        {
+          containerId: request.body.containerId,
+          rpc: "workspaces.network.change"
+        },
+        "runner workspace network change requested"
+      );
+
+      return workspaceNetwork.change(request.body.containerId, request.body.allowedHosts);
     }
   );
 
@@ -922,6 +950,14 @@ export const createRunnerServer = async (options: CreateRunnerServerOptions = {}
             worktree
           });
     }
+  );
+
+  // The dashboard asks every few seconds, so these requests are not logged.
+  server.post<{ Body: ListeningPortsRequest }>(
+    "/rpc/workspaces/preview/ports",
+    { logLevel: "warn" },
+    async (request): Promise<RpcResult<ListeningPortsResponse>> =>
+      workspacePreviewService.listPorts(request.body.containerId)
   );
 
   server.post<{ Body: WorkspacePreviewVerifyRequest }>(

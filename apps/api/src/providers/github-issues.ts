@@ -1,5 +1,11 @@
 import type { GitHubIssue, GitHubRepository } from "@sandpilot/shared";
-import { createGitHubRequest, githubMessages, repositoryPathOf } from "./github-request.js";
+import {
+  createGitHubRequest,
+  githubMessages,
+  isRateLimited,
+  repositoryPathOf,
+  trustedAssociations
+} from "./github-request.js";
 
 export type ListIssuesInput = {
   page: number;
@@ -21,7 +27,6 @@ const issuesPerPage = 30;
 const maxPagesPerRequest = 4;
 // A prompt can have 20,000 characters, and the user may want to add something.
 const maxBodyLength = 15_000;
-const trustedAssociations = new Set(["COLLABORATOR", "MEMBER", "OWNER"]);
 
 const issueFrom = (value: unknown, repository: GitHubRepository): GitHubIssue[] => {
   const issue = (value ?? {}) as Record<string, unknown>;
@@ -101,9 +106,9 @@ const failureFor = (response: Response, { query, repository, token }: ListIssues
     return githubMessages.tokenRejected;
   }
 
-  if (response.status === 429 || response.headers.get("x-ratelimit-remaining") === "0") {
+  if (isRateLimited(response)) {
     return token
-      ? "GitHub allows no more requests for now. Try again in a few minutes."
+      ? githubMessages.rateLimited
       : "GitHub allows few requests without an account. Connect GitHub under Accounts.";
   }
 

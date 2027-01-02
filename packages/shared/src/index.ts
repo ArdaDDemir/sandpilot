@@ -116,6 +116,7 @@ export type RpcErrorCode =
   | "WORKSPACE_NOT_RUNNING"
   | "FILE_TOO_LARGE"
   | "BINARY_FILE_NOT_SUPPORTED"
+  | "INVALID_ALLOWED_HOSTS"
   | "INVALID_FILE_PATH"
   | "FILE_OPERATION_FAILED"
   | "GIT_OPERATION_FAILED"
@@ -128,6 +129,7 @@ export type RpcErrorCode =
   | "INVALID_WORKSPACE_ID"
   | "RPC_NOT_IMPLEMENTED"
   | "WORKSPACE_NOT_EMPTY"
+  | "WORKSPACE_NOT_LIMITED"
   | "WORKTREE_HAS_CHANGES";
 
 export type RpcError = {
@@ -218,6 +220,8 @@ export type CodexAuthEvent =
     };
 
 export type WorkspaceCreateRequest = {
+  /** Null to use the setting of the operator. */
+  allowedHosts?: string[] | null;
   gitAuthHeader?: string | null;
   userId: string;
   workspaceId: string;
@@ -464,6 +468,57 @@ const unsafeRepoUrlPattern = /[\s;&|`$<>(){}[\]\\]/;
 const gitSshStylePattern =
   /^[A-Za-z0-9._-]+@[A-Za-z0-9.-]+:[A-Za-z0-9._~/-]+(?:\.git)?$/;
 const safeRepoPathPattern = /^\/?[A-Za-z0-9._~/-]+(?:\.git)?$/;
+
+/** Stands for what agents, Git and package managers need. */
+export const defaultHostsEntry = "default";
+
+const maxAllowedHosts = 200;
+const hostPattern =
+  /^(?:\*\.)?(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,61}[a-z0-9]$/;
+
+/** Reads entries such as default, example.com and *.example.org. */
+export const validateAllowedHosts = (
+  value: unknown
+): { ok: true; allowedHosts: string[] } | { ok: false; error: string } => {
+  if (!Array.isArray(value) || value.length < 1 || value.length > maxAllowedHosts) {
+    return {
+      ok: false,
+      error: `Name between 1 and ${maxAllowedHosts} allowed hosts.`
+    };
+  }
+
+  const entries = value.map((entry) =>
+    typeof entry === "string" ? entry.trim().toLowerCase() : ""
+  );
+  const invalid = entries.findIndex(
+    (entry) => entry !== defaultHostsEntry && !hostPattern.test(entry)
+  );
+
+  return invalid === -1
+    ? { ok: true, allowedHosts: [...new Set(entries)] }
+    : {
+        ok: false,
+        error: `"${String(value[invalid]).slice(0, 100)}" is not a host name. Use names such as example.com or *.example.com, without a scheme, port or path.`
+      };
+};
+
+/** What a workspace reaches. */
+export type WorkspaceNetworkResponse = {
+  /** Null for a limited workspace without a list, which reaches every public host. */
+  allowedHosts: string[] | null;
+  /** Since the runner started. */
+  blockedHosts: string[];
+  /** False for a workspace with a network of its own, which cannot be limited later. */
+  isLimited: boolean;
+};
+
+export type WorkspaceNetworkRequest = {
+  containerId: string;
+};
+
+export type WorkspaceNetworkUpdateRequest = WorkspaceNetworkRequest & {
+  allowedHosts: string[];
+};
 
 export const validateWorkspaceRepoUrl = (
   value: string
@@ -1087,6 +1142,59 @@ export type WorkspacePullRequestResponse = {
   url: string;
 };
 
+export type PullRequestCheck = {
+  /** Set when the log can be read: the check is a job of GitHub Actions. */
+  jobId: number | null;
+  name: string;
+  state: "FAILED" | "PASSED" | "PENDING" | "SKIPPED";
+  url: string | null;
+};
+
+export type PullRequestComment = {
+  author: string | null;
+  /** False when the author has no write access to the repository. */
+  authorIsTrusted: boolean;
+  body: string;
+};
+
+/** Comments on a line, a review or a comment on the whole pull request. */
+export type PullRequestThread = {
+  comments: PullRequestComment[];
+  id: string;
+  /** True when the code under the comment has changed since. */
+  isOutdated: boolean;
+  /** Null when the file changed so much that GitHub has lost the line. */
+  line: number | null;
+  /** Null for everything that is not about a file. */
+  path: string | null;
+  url: string;
+};
+
+export type PullRequestStatus = {
+  base: string;
+  checks: PullRequestCheck[];
+  hasConflicts: boolean;
+  isDraft: boolean;
+  /** Permissions that the token lacks, so that checks can be missing. */
+  missingAccess: string[];
+  number: number;
+  state: "CLOSED" | "MERGED" | "OPEN";
+  /** Threads that were resolved on GitHub are left out. */
+  threads: PullRequestThread[];
+  title: string;
+  url: string;
+};
+
+export type WorkspacePullRequestStatusResponse = {
+  /** Null without a pull request, a repository on GitHub or a connected GitHub account. */
+  pullRequest: PullRequestStatus | null;
+};
+
+export type WorkspaceCheckLogResponse = {
+  /** The part of the log that ends with the error. */
+  log: string;
+};
+
 const gitHubRemotePattern =
   /^(?:https?:\/\/(?:[^@/\s]+@)?github\.com\/|ssh:\/\/git@github\.com(?::22)?\/|git@github\.com:)([A-Za-z0-9-]{1,39})\/([A-Za-z0-9._-]{1,100}?)(?:\.git)?\/?$/i;
 
@@ -1276,6 +1384,24 @@ export type PreviewPortsResponse = {
 
 export type PreviewPortResponse = {
   previewPort: PreviewPortCard;
+};
+
+/** A server that runs in the workspace. */
+export type ListeningPort = {
+  port: number;
+  /** Such as vite. Null when the process belongs to another user of the container. */
+  program: string | null;
+  /** The folder of an agent in which it was started, or null. */
+  worktree: string | null;
+};
+
+export type ListeningPortsResponse = {
+  /** Null when the workspace image has no tool that lists them. */
+  ports: ListeningPort[] | null;
+};
+
+export type ListeningPortsRequest = {
+  containerId: string;
 };
 
 export type PreviewPortCreateRequest = {

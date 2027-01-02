@@ -571,12 +571,21 @@ const openPullRequestServer = async ({
 } = {}) => {
   const memory = createMemory();
   const folders: unknown[] = [];
+  const followed: unknown[] = [];
   const listed: ListIssuesInput[] = [];
   const opened: OpenPullRequestInput[] = [];
   const pushed: unknown[] = [];
   const server = await createApiServer({
     auditEventStore: memory.auditEventStore,
     config,
+    async findPullRequest(input) {
+      followed.push(input);
+      return { message: "GitHub answered with HTTP 500.", ok: false };
+    },
+    async readJobLog(input) {
+      followed.push(input);
+      return { log: "Error: exit code 1", ok: true };
+    },
     async listIssues(input) {
       listed.push(input);
       return input.query === "fail"
@@ -663,7 +672,7 @@ const openPullRequestServer = async ({
       url: `/workspaces/workspace_1/${path}`
     });
 
-  return { folders, listed, memory, opened, post, pushed, request, server };
+  return { folders, followed, listed, memory, opened, post, pushed, request, server };
 };
 
 test("a pull request pushes the current branch and keeps the token in the API", async () => {
@@ -908,6 +917,45 @@ test("issues come from the repository of the workspace, also without a GitHub ac
   assert.equal((await request("GET", "github/issues")).statusCode, 400);
   assert.equal(listed.length, 0);
   await server.close();
+});
+
+test("the pull request and logs are read for the branch of the folder", async () => {
+  const { followed, folders, request, server } = await openPullRequestServer();
+  const repository = { name: "repo", owner: "example" };
+  const failed = await request("GET", "github/pull-request?worktree=fix-timer");
+
+  assert.equal(failed.statusCode, 502);
+  assert.equal(failed.json().error, "GitHub answered with HTTP 500.");
+  assert.deepEqual(folders, [{ containerId: "container_1", worktree: "fix-timer" }]);
+
+  const log = await request("GET", "github/jobs/77/log");
+  assert.deepEqual(log.json(), { log: "Error: exit code 1" });
+  assert.deepEqual(followed, [
+    { branch: "feat/login", repository, token: "test-token" },
+    { jobId: 77, repository, token: "test-token" }
+  ]);
+
+  assert.equal((await request("GET", "github/jobs/x/log")).statusCode, 400);
+  assert.equal((await request("GET", "github/pull-request", "user_2")).statusCode, 404);
+  assert.equal((await request("GET", "github/jobs/77/log", "user_2")).statusCode, 404);
+  assert.equal(followed.length, 2);
+  await server.close();
+});
+
+test("without a GitHub account there is no pull request to follow", async () => {
+  const { followed, request, server } = await openPullRequestServer({ token: null });
+
+  assert.deepEqual((await request("GET", "github/pull-request")).json(), { pullRequest: null });
+  assert.equal((await request("GET", "github/jobs/77/log")).statusCode, 409);
+  assert.equal(followed.length, 0);
+  await server.close();
+
+  const elsewhere = await openPullRequestServer({ github: null });
+  assert.deepEqual((await elsewhere.request("GET", "github/pull-request")).json(), {
+    pullRequest: null
+  });
+  assert.equal((await elsewhere.request("GET", "github/jobs/77/log")).statusCode, 400);
+  await elsewhere.server.close();
 });
 
 const issue = (number: number, changes: object = {}) => ({

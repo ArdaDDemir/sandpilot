@@ -32,7 +32,9 @@ import {
 import { registerPreviewPortRoutes } from "./preview-ports/routes.js";
 import type { PreviewPortStore } from "./preview-ports/types.js";
 import type { ListIssues } from "./providers/github-issues.js";
+import type { ReadJobLog } from "./providers/github-job-log.js";
 import type { OpenPullRequest } from "./providers/github-pull-request.js";
+import type { FindPullRequest } from "./providers/github-pull-request-status.js";
 import { registerProviderRoutes } from "./providers/routes.js";
 import type { ProviderAccountStore } from "./providers/types.js";
 import { createRunnerClient, type RunnerClient } from "./runner/client.js";
@@ -42,6 +44,7 @@ import { registerWorkspaceRoutes } from "./workspaces/routes.js";
 import type { WorkspaceStore } from "./workspaces/types.js";
 import { registerWorkspaceFileRoutes } from "./workspace-files/routes.js";
 import { registerWorkspaceGitRoutes } from "./workspace-git/routes.js";
+import { registerWorkspaceNetworkRoutes } from "./workspace-network/routes.js";
 
 export type CreateApiServerOptions = {
   auditEventStore?: AuditEventStore;
@@ -50,8 +53,10 @@ export type CreateApiServerOptions = {
   deliverPush?: DeliverPush;
   diagnosticChecks?: ApiDiagnosticChecks;
   openPreviewTunnel?: OpenPreviewTunnel;
+  findPullRequest?: FindPullRequest;
   listIssues?: ListIssues;
   openPullRequest?: OpenPullRequest;
+  readJobLog?: ReadJobLog;
   previewPortStore?: PreviewPortStore;
   providerStore?: ProviderAccountStore;
   pushSubscriptionStore?: PushSubscriptionStore;
@@ -195,8 +200,10 @@ export const createApiServer = async ({
     config.runnerUrl ?? `http://localhost:${config.runnerPort}`,
     config.runnerToken
   ),
+  findPullRequest,
   listIssues,
   openPullRequest,
+  readJobLog,
   previewPortStore = createDefaultPreviewPortStore(),
   providerStore = createDefaultProviderStore(),
   pushSubscriptionStore = createDefaultPushSubscriptionStore(),
@@ -220,7 +227,8 @@ export const createApiServer = async ({
         },
         openTunnel: openPreviewTunnel,
         previewPortStore,
-        publicApiUrl: config.publicApiUrl
+        publicApiUrl: config.publicApiUrl,
+        userStore
       })
     : null;
   const server = Fastify({
@@ -321,11 +329,22 @@ export const createApiServer = async ({
   await registerWorkspaceGitRoutes(server, {
     auditEventStore,
     authSecret: config.authSecret,
+    findPullRequest,
     listIssues,
     openPullRequest,
+    readJobLog,
     sessionCookie,
     providerStore,
     runnerClient,
+    userStore,
+    workspaceStore
+  });
+
+  await registerWorkspaceNetworkRoutes(server, {
+    auditEventStore,
+    authSecret: config.authSecret,
+    runnerClient,
+    sessionCookie,
     userStore,
     workspaceStore
   });

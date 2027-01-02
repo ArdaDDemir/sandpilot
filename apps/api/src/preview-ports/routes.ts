@@ -2,6 +2,7 @@ import type { SessionCookieOptions } from "../auth/session.js";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { RuntimeConfig } from "@sandpilot/config";
 import type {
+  ListeningPortsResponse,
   PreviewPortCard,
   PreviewPortResponse,
   PreviewPortsResponse
@@ -10,7 +11,7 @@ import { validatePreviewInternalPort } from "@sandpilot/shared";
 import { recordAuditEvent } from "../audit-events/record.js";
 import type { AuditEventStore } from "../audit-events/types.js";
 import { createAuthMiddleware } from "../auth/routes.js";
-import { getSessionCookie, sessionCookieName, verifySessionToken } from "../auth/session.js";
+import { readSession, sessionCookieName } from "../auth/session.js";
 import type { AuthUserStore } from "../auth/types.js";
 import type { RunnerClient } from "../runner/client.js";
 import type { WorkspaceStore } from "../workspaces/types.js";
@@ -210,12 +211,9 @@ const proxyPreview = async (
   reply: FastifyReply,
   options: PreviewPortRouteOptions
 ) => {
-  const userId = await verifySessionToken(
-    getSessionCookie(request),
-    options.authSecret
-  );
+  const session = await readSession(request, options);
 
-  if (!userId) {
+  if (!session) {
     reply.code(401).send({
       error: "Authentication required"
     });
@@ -223,7 +221,7 @@ const proxyPreview = async (
   }
 
   const previewPort = await options.previewPortStore.findForUser(
-    userId,
+    session.userId,
     request.params.previewPortId
   );
 
@@ -288,6 +286,38 @@ export const registerPreviewPortRoutes = async (
           toPreviewPortCard(port, options.config)
         )
       };
+    }
+  );
+
+  server.get<{ Params: { id: string } }>(
+    "/workspaces/:id/listening-ports",
+    {
+      logLevel: "warn",
+      preHandler: authenticate
+    },
+    async (request, reply): Promise<ListeningPortsResponse | undefined> => {
+      const workspace = await getOwnedWorkspace(request, reply, options);
+
+      if (!workspace) {
+        return undefined;
+      }
+
+      const result = await options.runnerClient.listWorkspacePorts?.({
+        containerId: workspace.containerId
+      });
+
+      if (!result || "error" in result) {
+        sendRunnerError(
+          reply,
+          result?.error ?? {
+            code: "RUNNER_UNAVAILABLE",
+            message: "Runner listening ports RPC is not configured"
+          }
+        );
+        return undefined;
+      }
+
+      return result;
     }
   );
 
@@ -406,13 +436,14 @@ export const registerPreviewPortRoutes = async (
         return;
       }
 
+      const sessionId = request.currentSessionId;
       const domain = previewDomainFor(options.config);
       const previewPort = await options.previewPortStore.findForUser(
         userId,
         request.params.previewPortId
       );
 
-      if (!domain || !previewPort) {
+      if (!domain || !previewPort || !sessionId) {
         reply.code(404).send({
           error: "Preview not found"
         });
@@ -420,7 +451,7 @@ export const registerPreviewPortRoutes = async (
       }
 
       const token = await createPreviewToken(
-        { previewPortId: previewPort.id, userId },
+        { previewPortId: previewPort.id, sessionId, userId },
         "open",
         options.authSecret
       );

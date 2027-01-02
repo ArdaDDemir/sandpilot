@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { isPublicAddress, parseAllowedHosts } from "./network-policy.js";
+import { allowedHostsFrom, isPublicAddress, parseAllowedHosts } from "./network-policy.js";
 
 test("allowed hosts match exactly or below a wildcard", () => {
   const hosts = parseAllowedHosts("default, Example.com *.example.org");
@@ -24,6 +24,7 @@ test("allowed hosts match exactly or below a wildcard", () => {
 
 test("an empty list means no limit, and a wrong entry is an error", () => {
   assert.equal(parseAllowedHosts(" , "), null);
+  assert.equal(allowedHostsFrom([]).includes("github.com"), false);
 
   for (const value of ["https://example.com", "example.com:443", "*", "*.", "10.0.0.1", "a/b"]) {
     assert.throws(() => parseAllowedHosts(value), /SANDPILOT_WORKSPACE_ALLOWED_HOSTS/, value);

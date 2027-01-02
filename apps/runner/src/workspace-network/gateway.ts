@@ -17,7 +17,8 @@ type ResolveHost = (
 ) => void;
 
 type GatewayOptions = {
-  allowedHosts: AllowedHosts | null;
+  /** Null when the container may connect to every public host. */
+  allowedHostsFor: (containerId: string) => AllowedHosts | null;
   grants: GrantStore;
   /** Other containers have their own network and get only what they were granted. */
   isLimited: (containerId: string) => boolean;
@@ -57,7 +58,7 @@ const withoutHeaders = (headers: IncomingHttpHeaders, names: string[]) =>
 class BlockedAddressError extends Error {}
 
 const blockedMessage = (host: string) =>
-  `Sandpilot blocked ${host}. The operator can allow it with SANDPILOT_WORKSPACE_ALLOWED_HOSTS.`;
+  `Sandpilot blocked ${host}. The user can allow it under Network in the workspace.`;
 
 const privateMessage = (host: string) =>
   `Sandpilot blocked ${host}, because it leads to a private address.`;
@@ -81,7 +82,7 @@ const send = (response: ServerResponse, status: number, message: string) => {
  * get a secret that the container never sees. Everything else is a proxy request.
  */
 export const createWorkspaceGateway = ({
-  allowedHosts,
+  allowedHostsFor,
   grants,
   isLimited,
   isPublic = isPublicAddress,
@@ -115,6 +116,8 @@ export const createWorkspaceGateway = ({
     if (!containerId || !isLimited(containerId)) {
       return "This workspace has its own network and does not use this proxy.";
     }
+
+    const allowedHosts = allowedHostsFor(containerId);
 
     if (allowedHosts && !allowedHosts.includes(host)) {
       onBlocked?.(containerId, host);

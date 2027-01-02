@@ -1,10 +1,13 @@
 import Docker from "dockerode";
 import { createHash } from "node:crypto";
-import { resolve } from "node:path";
+import { join, resolve } from "node:path";
 import {
   parseGitHubRemote,
+  validateAllowedHosts,
   type AgentCredential,
-  type AgentModelProvider
+  type AgentModelProvider,
+  type RpcResult,
+  type WorkspaceNetworkResponse
 } from "@sandpilot/shared";
 import { gatewayUrl, openContainerTunnel } from "./container-tunnel.js";
 import { createWorkspaceGateway } from "./gateway.js";
@@ -16,12 +19,15 @@ import {
   modelUpstreams,
   type ModelUpstream
 } from "./grants.js";
+import { createHostLists } from "./host-lists.js";
 import type { AllowedHosts } from "./network-policy.js";
 import { createWorkspaceTunnels, type OpenTunnel } from "./workspace-tunnels.js";
 
 const networkLabel = "sandpilot.network";
 const runnerLabel = "sandpilot.runner";
 const limitedNetwork = "limited";
+const listLabel = "sandpilot.network.list";
+const ownList = "workspace";
 const maxBlockedHosts = 20;
 const maxHostNameLength = 253;
 
@@ -51,19 +57,26 @@ export type WorkspaceNetworkStatus = {
 };
 
 export type ContainerNetwork = {
-  /** Settings for a new container. */
-  containerOptions(): {
+  /** Settings for a new container. Without a list, the setting of the operator applies. */
+  containerOptions(allowedHosts: string[] | null): {
     Env?: string[];
     HostConfig?: Docker.HostConfig;
     Labels?: Record<string, string>;
   };
-  forget(containerId: string): void;
+  /** Stores the list of a container that does not run yet. */
+  created(containerId: string, allowedHosts: string[] | null): Promise<void>;
+  forget(containerId: string): Promise<void>;
   /** Connects a limited container. Does nothing for the others. */
   started(containerId: string): Promise<void>;
 };
 
 export type WorkspaceNetwork = {
+  change(
+    containerId: string,
+    allowedHosts: string[]
+  ): Promise<RpcResult<WorkspaceNetworkResponse>>;
   containers: ContainerNetwork;
+  inspect(containerId: string): Promise<RpcResult<WorkspaceNetworkResponse>>;
   openModelAccess: OpenModelAccess;
   /** Connects the limited containers that are already running. */
   resume(): Promise<void>;
@@ -102,26 +115,34 @@ export const createWorkspaceNetwork = ({
   upstreams?: Record<AgentModelProvider, ModelUpstream>;
 }): WorkspaceNetwork => {
   const grants = createGrantStore();
-  const blockedHosts = new Set<string>();
+  const hostLists = createHostLists({
+    directory: join(secretsRoot, "workspace-networks"),
+    log,
+    operatorHosts: allowedHosts
+  });
+  const blockedHosts = new Map<string, Set<string>>();
   // Two installations can share one Docker daemon.
   const runnerId = createHash("sha256").update(resolve(secretsRoot)).digest("hex").slice(0, 16);
 
   const gateway = createWorkspaceGateway({
-    allowedHosts,
+    allowedHostsFor: hostLists.allowedHostsFor,
     grants,
     isLimited: (containerId) => tunnels.isKept(containerId),
     onBlocked(containerId, host) {
-      if (host.length > maxHostNameLength || blockedHosts.has(host)) {
+      const blocked = blockedHosts.get(containerId) ?? new Set();
+
+      if (host.length > maxHostNameLength || blocked.has(host)) {
         return;
       }
 
-      const [oldest] = blockedHosts;
+      const [oldest] = blocked;
 
-      if (oldest !== undefined && blockedHosts.size >= maxBlockedHosts) {
-        blockedHosts.delete(oldest);
+      if (oldest !== undefined && blocked.size >= maxBlockedHosts) {
+        blocked.delete(oldest);
       }
 
-      blockedHosts.add(host);
+      blocked.add(host);
+      blockedHosts.set(containerId, blocked);
       log.info({ containerId, host }, "workspace connection blocked");
     }
   });
@@ -142,10 +163,77 @@ export const createWorkspaceNetwork = ({
     openTunnel
   });
 
+  const isLimited = (labels: Record<string, string> | undefined) =>
+    labels?.[networkLabel] === limitedNetwork;
+
+  const readLimit = async (containerId: string) => {
+    const { Config } = await docker.getContainer(containerId).inspect();
+
+    if (isLimited(Config.Labels)) {
+      await hostLists.load(containerId, Config.Labels?.[listLabel] === ownList);
+      return true;
+    }
+
+    return false;
+  };
+
+  const describe = (containerId: string): WorkspaceNetworkResponse => ({
+    allowedHosts: hostLists.allowedHostsFor(containerId)?.entries ?? null,
+    blockedHosts: [...(blockedHosts.get(containerId) ?? [])],
+    isLimited: true
+  });
+
+  const toError = (error: unknown) => ({
+    error: {
+      code:
+        statusCodeOf(error) === 404
+          ? ("DOCKER_CONTAINER_NOT_FOUND" as const)
+          : ("DOCKER_OPERATION_FAILED" as const),
+      message:
+        statusCodeOf(error) === 404
+          ? "Workspace container was not found"
+          : error instanceof Error
+            ? error.message
+            : "The workspace network could not be read"
+    }
+  });
+
   return {
+    async change(containerId, entries) {
+      const parsed = validateAllowedHosts(entries);
+
+      if (!parsed.ok) {
+        return { error: { code: "INVALID_ALLOWED_HOSTS", message: parsed.error } };
+      }
+
+      try {
+        if (!(await readLimit(containerId))) {
+          return {
+            error: {
+              code: "WORKSPACE_NOT_LIMITED",
+              message:
+                "This workspace has its own network. Create a new one to limit which hosts it reaches."
+            }
+          };
+        }
+
+        await hostLists.save(containerId, parsed.allowedHosts);
+        const blocked = blockedHosts.get(containerId);
+
+        for (const host of blocked ?? []) {
+          if (hostLists.allowedHostsFor(containerId)?.includes(host)) {
+            blocked?.delete(host);
+          }
+        }
+
+        return describe(containerId);
+      } catch (error) {
+        return toError(error);
+      }
+    },
     containers: {
-      containerOptions() {
-        if (!allowedHosts) {
+      containerOptions(ownHosts) {
+        if (!allowedHosts && !ownHosts) {
           return {};
         }
 
@@ -158,16 +246,36 @@ export const createWorkspaceNetwork = ({
           ],
           // Without a network interface, no program can go around the proxy.
           HostConfig: { NetworkMode: "none" },
-          Labels: { [networkLabel]: limitedNetwork, [runnerLabel]: runnerId }
+          Labels: {
+            [networkLabel]: limitedNetwork,
+            [runnerLabel]: runnerId,
+            ...(ownHosts ? { [listLabel]: ownList } : {})
+          }
         };
       },
-      forget: tunnels.forget,
+      async created(containerId, ownHosts) {
+        if (ownHosts) {
+          await hostLists.save(containerId, ownHosts);
+        }
+      },
+      async forget(containerId) {
+        tunnels.forget(containerId);
+        blockedHosts.delete(containerId);
+        await hostLists.remove(containerId);
+      },
       async started(containerId) {
-        const { Config } = await docker.getContainer(containerId).inspect();
-
-        if (Config.Labels?.[networkLabel] === limitedNetwork) {
+        if (await readLimit(containerId)) {
           await tunnels.keep(containerId);
         }
+      }
+    },
+    async inspect(containerId) {
+      try {
+        return (await readLimit(containerId))
+          ? describe(containerId)
+          : { allowedHosts: null, blockedHosts: [], isLimited: false };
+      } catch (error) {
+        return toError(error);
       }
     },
     async openModelAccess(containerId, { apiKey, modelProvider }) {
@@ -192,7 +300,9 @@ export const createWorkspaceNetwork = ({
       });
 
       await Promise.all(
-        running.map(async ({ Id }) => {
+        running.map(async ({ Id, Labels }) => {
+          await hostLists.load(Id, Labels?.[listLabel] === ownList);
+
           try {
             await tunnels.keep(Id);
           } catch (error) {
@@ -206,7 +316,9 @@ export const createWorkspaceNetwork = ({
     },
     status: () => ({
       allowedHosts: allowedHosts?.size ?? null,
-      blockedHosts: [...blockedHosts]
+      blockedHosts: [
+        ...new Set([...blockedHosts.values()].flatMap((hosts) => [...hosts]))
+      ].slice(-maxBlockedHosts)
     }),
     async withGitHubAccess({ authHeader, containerId, remoteUrl, write }, run) {
       const repository = authHeader && remoteUrl ? parseGitHubRemote(remoteUrl) : null;

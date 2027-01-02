@@ -1,4 +1,4 @@
-export const tabs = ["terminal", "agent", "files", "git", "preview", "activity"] as const;
+export const tabs = ["terminal", "agent", "files", "git", "preview", "network", "activity"] as const;
 export type WorkspaceTab = (typeof tabs)[number];
 
 /** Notifications link to a session, so its id is part of the address. */
