@@ -11,26 +11,28 @@
     }
   },
   "scripts": {
-    "postinstall": "prisma generate --schema=./prisma/schema.prisma",
-    "build": "dotenv -e ../../.env -- prisma generate --schema=./prisma/schema.prisma && tsc -p tsconfig.json",
-    "db:migrate": "dotenv -e ../../.env -- prisma migrate dev --schema=./prisma/schema.prisma",
-    "db:migrate:deploy": "dotenv -e ../../.env -- prisma migrate deploy --schema=./prisma/schema.prisma",
-    "db:generate": "dotenv -e ../../.env -- prisma generate --schema=./prisma/schema.prisma",
-    "db:validate": "dotenv -e ../../.env -- prisma validate --schema=./prisma/schema.prisma",
+    "postinstall": "prisma generate",
+    "build": "dotenv -e ../../.env -- prisma generate && tsc -p tsconfig.json",
+    "db:migrate": "dotenv -e ../../.env -- prisma migrate dev && pnpm db:generate",
+    "db:migrate:deploy": "dotenv -e ../../.env -- prisma migrate deploy",
+    "db:generate": "dotenv -e ../../.env -- prisma generate",
+    "db:validate": "dotenv -e ../../.env -- prisma validate",
     "db:seed": "dotenv -e ../../.env -- tsx prisma/seed.ts",
     "lint": "eslint .",
+    "test": "node --import tsx --test \"src/**/*.test.ts\"",
     "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.seed.json"
   },
   "dependencies": {
     "bcrypt": "6.0.0",
-    "@prisma/client": "6.19.3"
+    "@prisma/adapter-pg": "7.10.1",
+    "@prisma/client": "7.10.1"
   },
   "devDependencies": {
     "@types/bcrypt": "6.0.0",
-    "@types/node": "24.12.2",
+    "@types/node": "22.20.8",
     "dotenv-cli": "11.1.0",
-    "prisma": "6.19.3",
+    "prisma": "7.10.1",
     "tsx": "4.23.18",
-    "typescript": "5.9.3"
+    "typescript": "6.0.3"
   }
 }

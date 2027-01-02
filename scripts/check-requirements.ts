@@ -51,13 +51,13 @@ const checkCommand = (
 };
 
 const checkNode = (): CheckResult => {
-  const major = Number.parseInt(process.versions.node, 10);
+  const [major = 0, minor = 0] = process.versions.node.split(".").map(Number);
 
-  return major >= 22
+  return major >= 24 || (major === 22 && minor >= 13)
     ? { details: process.version, level: "ok", name: "Node.js" }
     : {
-        details: `${process.version} is too old.`,
-        fix: "Install Node.js 22 or newer.",
+        details: `${process.version} is not supported.`,
+        fix: "Install Node.js 24 or newer, or 22.13 or newer.",
         level: "error",
         name: "Node.js"
       };

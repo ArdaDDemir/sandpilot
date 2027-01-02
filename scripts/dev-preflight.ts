@@ -299,7 +299,7 @@ const findWindowsPortOwner = (port: number): PortOwner | null => {
     return null;
   }
 
-  let processName: string | null = null;
+  let processName: string | null;
 
   try {
     processName = execFileSync(

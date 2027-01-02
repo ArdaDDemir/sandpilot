@@ -64,7 +64,7 @@ open a pull request. Everything runs on a machine you control.
 
 ## Quick start
 
-You need [Node.js](https://nodejs.org) 22 or newer, pnpm 9
+You need [Node.js](https://nodejs.org) 24 or newer (22.13 or newer also works), pnpm 9
 (`npm install -g pnpm@9.15.0`), Git, and Docker with Compose v2.
 
 ```bash

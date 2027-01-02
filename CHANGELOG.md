@@ -1,5 +1,21 @@
 # Changelog
 
+## Unreleased
+
+### Upgrading
+
+- Run `pnpm install`, `pnpm build` and `pnpm workspace:image:build`. The database does not
+  change, so you can go back to alpha.11 at any time.
+- Node.js 22 has to be 22.13 or newer. Node.js 24 and newer work as before.
+- If your `DATABASE_URL` contains `sslmode=require`, the certificate of the database is now
+  checked. Limits such as `connection_limit` in the URL no longer have an effect.
+
+### Changed
+
+- New workspaces have Node.js 26. Existing ones keep the version that they were created with.
+- Prisma 7 instead of Prisma 6, which no longer gets security fixes.
+- TypeScript 6, ESLint 10 and newer GitHub Actions.
+
 ## 0.1.0-alpha.11 - 2027-01-02
 
 ### Upgrading
