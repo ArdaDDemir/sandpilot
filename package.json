@@ -30,7 +30,7 @@
     "@eslint/js": "9.39.4",
     "@types/ws": "^8.18.2",
     "dotenv-cli": "11.1.0",
-    "eslint": "9.39.4",
+    "eslint": "10.17.0",
     "tsx": "4.23.18",
     "turbo": "2.11.19",
     "typescript": "5.9.3",
