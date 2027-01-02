@@ -4,11 +4,13 @@
 
 ### Upgrading
 
-- Run `pnpm install`, `pnpm build` and `pnpm workspace:image:build`. The database does not
+- Run `pnpm install`, `pnpm build` and the command that you built the workspace image with,
+  `pnpm workspace:image:build` or `pnpm workspace:image:build:agents`. The database does not
   change, so you can go back to alpha.11 at any time.
 - Node.js 22 has to be 22.13 or newer. Node.js 24 and newer work as before.
 - If your `DATABASE_URL` contains `sslmode=require`, the certificate of the database is now
-  checked. Limits such as `connection_limit` in the URL no longer have an effect.
+  checked. Use `sslmode=no-verify` to keep it as it was. Limits such as `connection_limit`
+  in the URL no longer have an effect.
 
 ### Changed
 
