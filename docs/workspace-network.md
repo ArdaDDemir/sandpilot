@@ -46,7 +46,8 @@ open stay open. Allow only names that you know: code in the workspace decides wh
 there.
 
 The runner keeps these lists in `workspace-networks` below `SANDPILOT_SECRETS_DIR`. If the file of
-a workspace is lost, the workspace reaches nothing until you save a list again.
+a workspace that was created with its own list is lost, the workspace reaches nothing until you
+save a list again. A workspace that was limited by `.env` goes back to the list there.
 
 ### Limit all new workspaces
 

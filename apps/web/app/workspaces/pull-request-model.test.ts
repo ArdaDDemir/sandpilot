@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { PullRequestCheck, PullRequestThread } from "@sandpilot/shared";
+import {
+  maxAgentPromptLength,
+  type PullRequestCheck,
+  type PullRequestThread
+} from "@sandpilot/shared";
 import {
   checksSummary,
   isSuggested,
@@ -73,4 +77,17 @@ test("the prompt quotes everything that comes from GitHub", () => {
       "4. Comment on the pull request (the code has changed since)\n   Someone wrote:\n   > Add a test."
     ].join("\n\n")
   );
+});
+
+test("the logs of many failed checks share the space of one message", () => {
+  const log = Array.from({ length: 300 }, (_, line) => `line ${line} of the log`).join("\n");
+  const prompt = pullRequestPromptFor(
+    { number: 12, title: "Show minutes" },
+    Array.from({ length: 9 }, (_, index) => ({ check: check({ name: `Test ${index}` }), log })),
+    [thread()]
+  );
+
+  assert.ok(prompt.length <= maxAgentPromptLength, `${prompt.length}`);
+  assert.equal(prompt.match(/ {3}> line 299 of the log\n/g)?.length, 9);
+  assert.ok(!/^(?! {3}>|\d+\. |Please|src| {3}reviewer|$)/m.test(prompt));
 });

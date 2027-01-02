@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
+import { once } from "node:events";
+import type { AddressInfo } from "node:net";
 import { test } from "node:test";
-import WebSocket from "ws";
+import { setTimeout } from "node:timers/promises";
+import WebSocket, { WebSocketServer } from "ws";
 import { createApiServer } from "./server.js";
 import type {
   AuditEventRecord,
@@ -985,6 +988,64 @@ test("workspace terminal websocket rejects another user's workspace", async () =
   assert.equal(close.reason, "Workspace not found");
 
   await server.close();
+});
+
+test("a terminal takes no more input after the logout", { timeout: 10_000 }, async (context) => {
+  const memory = createMemoryStores();
+  memory.workspaces.push({
+    id: "workspace_1",
+    userId: "user_1",
+    name: "Owned workspace",
+    repoUrl: null,
+    defaultBranch: null,
+    containerId: "container_1",
+    volumeName: "sandpilot_vol_workspace_1",
+    status: "RUNNING",
+    createdAt: new Date(),
+    updatedAt: new Date()
+  });
+  const received: string[] = [];
+  const runner = new WebSocketServer({ host: "127.0.0.1", port: 0 });
+  await once(runner, "listening");
+  runner.on("connection", (terminal) => {
+    terminal.on("message", (message) => received.push(message.toString()));
+    terminal.send("ready");
+  });
+  const server = await createApiServer({
+    config: {
+      ...config,
+      runnerUrl: `http://127.0.0.1:${(runner.address() as AddressInfo).port}`
+    },
+    runnerClient,
+    userStore: memory.userStore,
+    workspaceStore: memory.workspaceStore
+  });
+  await server.listen({ port: 0 });
+  const { port } = server.server.address() as AddressInfo;
+  const cookie = await authCookieFor("user_1");
+  const client = new WebSocket(`ws://127.0.0.1:${port}/workspaces/workspace_1/terminal`, {
+    headers: { cookie }
+  });
+  context.after(async () => {
+    client.terminate();
+    runner.close();
+    await server.close();
+  });
+
+  await once(client, "message");
+  client.send("before");
+
+  while (!received.includes("before")) {
+    await setTimeout(5);
+  }
+
+  // This client never sees the close frame, so it does not answer it.
+  client.pause();
+  await server.inject({ headers: { cookie }, method: "POST", url: "/auth/logout" });
+  client.send("after");
+  await setTimeout(100);
+
+  assert.deepEqual(received, ["before"]);
 });
 
 test("workspace terminal websocket rejects unauthenticated users", async () => {

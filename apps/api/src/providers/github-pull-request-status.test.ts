@@ -74,6 +74,7 @@ test("the open pull request of the branch comes before newer ones and those of f
       checks: [],
       hasConflicts: true,
       isDraft: true,
+      hasMoreChecks: false,
       missingAccess: [],
       number: 12,
       state: "OPEN",
@@ -195,6 +196,21 @@ test("checks come from every service that reports them", async () => {
     { jobId: null, name: "preview", state: "FAILED", url: "https://ci.example/1" }
   ]);
   assert.deepEqual(result.pullRequest?.missingAccess, []);
+  assert.equal(result.pullRequest?.hasMoreChecks, false);
+});
+
+test("it says so when GitHub has more checks than one answer holds", async () => {
+  const { result } = await findWith({
+    "/check-runs": {
+      check_runs: [{ conclusion: "success", name: "Test", status: "completed" }],
+      total_count: 101
+    },
+    "/graphql": answerWith(pullRequest()),
+    "/status": { statuses: [], total_count: 0 }
+  });
+
+  assert.ok(result.ok);
+  assert.equal(result.pullRequest?.hasMoreChecks, true);
 });
 
 test("a token that cannot read checks gets the jobs, or the names of the permissions", async () => {

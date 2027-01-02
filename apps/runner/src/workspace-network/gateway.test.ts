@@ -186,6 +186,10 @@ test("without a list, a limited container still cannot reach private addresses",
   for (const target of ["127.0.0.1:443", "[::1]:443", "169.254.169.254:80", "localhost:443"]) {
     assert.match(await raw(port, `CONNECT ${target} HTTP/1.1`), /^HTTP\/1\.1 403 /, target);
   }
+
+  for (const host of ["127.0.0.1", "[::1]", "[::ffff:169.254.169.254]", "[fd00::1]", "localhost"]) {
+    assert.match(await raw(port, `GET http://${host}/ HTTP/1.1`), /^HTTP\/1\.1 403 /, host);
+  }
 });
 
 test("a workspace with its own network cannot use the proxy", async () => {

@@ -60,7 +60,11 @@ export function PreviewPanel({ folders, workspaceId }: PreviewPanelProps) {
         );
 
         if (isCurrent) {
-          setPorts(result.ok ? result.value.ports : null);
+          // A failed request says nothing about the servers, so the last list stays.
+          if (result.ok) {
+            setPorts(result.value.ports);
+          }
+
           setIsLoaded(true);
         }
       }

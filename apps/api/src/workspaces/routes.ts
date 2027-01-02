@@ -607,6 +607,11 @@ export const registerWorkspaceRoutes = async (
         return;
       }
 
+      // Its "close" event has passed, so nothing would remove it from the list.
+      if (socket.readyState !== WebSocket.OPEN) {
+        return;
+      }
+
       socket.on(
         "close",
         trackConnection(login.id, () => socket.close(1008, "Signed out"))
@@ -701,7 +706,11 @@ export const registerWorkspaceRoutes = async (
       });
 
       socket.on("message", (message) => {
-        if (runnerSocket.readyState === WebSocket.OPEN) {
+        // After a logout, a client can go on sending until it answers the close frame.
+        if (
+          socket.readyState === WebSocket.OPEN &&
+          runnerSocket.readyState === WebSocket.OPEN
+        ) {
           runnerSocket.send(message.toString());
         }
       });

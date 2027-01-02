@@ -181,6 +181,8 @@ test("a preview opens on its own hostname after signing in through the API", asy
   assert.equal(location.host, `${previewId}.localhost:4000`);
   assert.equal(started.status, 302);
   assert.match(started.headers["set-cookie"]?.[0] ?? "", /HttpOnly; Secure; SameSite=None/);
+  // Safari refuses the first one on http://localhost.
+  assert.match(started.headers["set-cookie"]?.[1] ?? "", /HttpOnly; SameSite=Lax$/);
 
   const page = await send("/assets/a%2Fb.js?x=1", {
     headers: {

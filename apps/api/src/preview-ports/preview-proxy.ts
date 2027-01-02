@@ -240,15 +240,20 @@ export const createPreviewProxy = (options: PreviewProxyOptions) => {
       authSecret
     );
     // The dashboard shows previews in a frame, which is another site to the browser.
-    const attributes = domain.secure
-      ? "Secure; SameSite=None; Partitioned"
-      : "SameSite=Lax";
+    // Safari refuses secure cookies on http://localhost, and there takes the second one.
+    const attributes = [
+      ...(domain.secure ? ["Secure; SameSite=None; Partitioned"] : []),
+      ...(domain.protocol === "http:" ? ["SameSite=Lax"] : [])
+    ];
 
     response.writeHead(302, {
       "cache-control": "no-store",
       location: "/",
       "referrer-policy": "no-referrer",
-      "set-cookie": `${previewCookieName}=${cookie}; Path=/; Max-Age=${previewSessionSeconds}; HttpOnly; ${attributes}`
+      "set-cookie": attributes.map(
+        (attribute) =>
+          `${previewCookieName}=${cookie}; Path=/; Max-Age=${previewSessionSeconds}; HttpOnly; ${attribute}`
+      )
     });
     response.end();
   };
@@ -348,11 +353,19 @@ export const createPreviewProxy = (options: PreviewProxyOptions) => {
         request.headers["transfer-encoding"] !== undefined ||
         Number(request.headers["content-length"] ?? 0) > 0;
 
+      if (response.destroyed) {
+        return;
+      }
+
       // An answer can stay open, for example with server-sent events.
       response.once(
         "close",
         trackConnection(target.sessionId, () => response.destroy())
       );
+
+      if (response.destroyed) {
+        return;
+      }
 
       if (!hasBody) {
         request.resume();
@@ -388,10 +401,18 @@ export const createPreviewProxy = (options: PreviewProxyOptions) => {
       return;
     }
 
+    if (socket.destroyed) {
+      return;
+    }
+
     socket.once(
       "close",
       trackConnection(target.sessionId, () => socket.destroy())
     );
+
+    if (socket.destroyed) {
+      return;
+    }
 
     const upstream = httpRequest({
       createConnection: () => openTunnel(target) as never,

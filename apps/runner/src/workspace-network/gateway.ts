@@ -111,6 +111,9 @@ export const createWorkspaceGateway = ({
     });
   };
 
+  /** URL keeps the brackets of an IPv6 address, which hide it from `isIP`. */
+  const hostOf = (url: URL | null) => url?.hostname.replace(/^\[|\]$/g, "") ?? "";
+
   /** Returns why the container may not connect, or null. */
   const refusalFor = (containerId: string | undefined, host: string, port: number) => {
     if (!containerId || !isLimited(containerId)) {
@@ -243,7 +246,7 @@ export const createWorkspaceGateway = ({
 
     const refusal = refusalFor(
       containers.get(request.socket),
-      url.hostname,
+      hostOf(url),
       Number(url.port || 80)
     );
 
@@ -260,7 +263,7 @@ export const createWorkspaceGateway = ({
 
   server.on("connect", (request: IncomingMessage, client: Duplex, head: Buffer) => {
     const target = URL.parse(`http://${request.url ?? ""}`);
-    const host = target?.hostname.replace(/^\[|\]$/g, "") ?? "";
+    const host = hostOf(target);
     // URL drops the port that is the default for its scheme.
     const port = Number(target?.port || 80);
     const refuse = (status: string, message: string) => {

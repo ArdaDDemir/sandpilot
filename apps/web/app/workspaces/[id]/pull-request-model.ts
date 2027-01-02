@@ -1,7 +1,8 @@
-import type {
-  PullRequestCheck,
-  PullRequestStatus,
-  PullRequestThread
+import {
+  maxAgentPromptLength,
+  type PullRequestCheck,
+  type PullRequestStatus,
+  type PullRequestThread
 } from "@sandpilot/shared";
 
 export type FailedCheck = {
@@ -46,16 +47,49 @@ const quote = (text: string) =>
     .map((line) => `   > ${line}`.trimEnd())
     .join("\n");
 
-/** Everything from GitHub is quoted, so that the agent can tell it from the request. */
+/** The last whole lines that fit. */
+const endOf = (text: string, maxLength: number) =>
+  text.length <= maxLength
+    ? text
+    : maxLength <= 0
+      ? ""
+      : text.slice(-maxLength).replace(/^[^\n]*(?:\n|$)/, "");
+
+/** All logs together get what the rest of the message leaves free. */
 export const pullRequestPromptFor = (
+  pullRequest: Pick<PullRequestStatus, "number" | "title">,
+  checks: FailedCheck[],
+  threads: PullRequestThread[]
+) => {
+  const withoutLogs = promptFor(
+    pullRequest,
+    checks.map(({ check }) => ({ check, log: null })),
+    threads
+  );
+  const logs = checks.filter(({ log }) => log).length;
+  const share = Math.floor((maxAgentPromptLength - withoutLogs.length) / logs) - 30;
+
+  return promptFor(
+    pullRequest,
+    checks.map(({ check, log }) => ({
+      check,
+      log: log ? endOf(quote(log), share) || null : null
+    })),
+    threads
+  );
+};
+
+/** Everything from GitHub is quoted, so that the agent can tell it from the request. */
+const promptFor = (
   { number, title }: Pick<PullRequestStatus, "number" | "title">,
+  /** With logs that are quoted already. */
   checks: FailedCheck[],
   threads: PullRequestThread[]
 ) => {
   const checkItems = checks.map(({ check, log }) =>
     [
       `The check "${check.name}" failed.${log ? " The end of its log:" : ""}`,
-      ...(log ? [quote(log)] : check.url ? [`   ${check.url}`] : [])
+      ...(log ? [log] : check.url ? [`   ${check.url}`] : [])
     ].join("\n")
   );
   const threadItems = threads.map((thread) =>

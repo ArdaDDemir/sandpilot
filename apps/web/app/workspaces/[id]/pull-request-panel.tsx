@@ -112,7 +112,7 @@ export function PullRequestPanel({
     ) : null;
   }
 
-  const { checks, missingAccess, number, threads, title, url } = pullRequest;
+  const { checks, hasMoreChecks, missingAccess, number, threads, title, url } = pullRequest;
   const state = stateLabel(pullRequest);
   const failed = checks.filter((check) => check.state === "FAILED");
   const chosenChecks = failed.filter((check) => choices[checkKey(check)] ?? true);
@@ -170,6 +170,11 @@ export function PullRequestPanel({
       {error ? (
         <p className="form-error" role="alert">
           {error}
+        </p>
+      ) : null}
+      {hasMoreChecks ? (
+        <p className="helper-text">
+          GitHub has more checks than are shown here. Open the pull request to see them all.
         </p>
       ) : null}
       {missingAccess.length > 0 ? (

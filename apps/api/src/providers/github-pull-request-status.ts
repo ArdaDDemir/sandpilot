@@ -170,6 +170,9 @@ const checkFromStatus = ({ context, state, target_url: url }: Json): PullRequest
     : [];
 };
 
+const hasMoreThan = (answer: Json | null, items: unknown[]) =>
+  Number(answer?.total_count ?? 0) > items.length;
+
 class GitHubError extends Error {}
 
 /**
@@ -221,9 +224,14 @@ export const findPullRequest = async (
       )
     );
 
-    return jobs.flatMap((answer) =>
-      listFrom(answer?.jobs).flatMap((job) => checkFrom(job, job.html_url))
-    );
+    return {
+      checks: jobs.flatMap((answer) =>
+        listFrom(answer?.jobs).flatMap((job) => checkFrom(job, job.html_url))
+      ),
+      hasMore:
+        hasMoreThan(runs, listFrom(runs.workflow_runs)) ||
+        jobs.some((answer) => hasMoreThan(answer, listFrom(answer?.jobs)))
+    };
   };
 
   const readChecks = async (commit: string) => {
@@ -232,17 +240,22 @@ export const findPullRequest = async (
       read(`${path}/check-runs?per_page=100`),
       read(`${path}/status?per_page=100`)
     ]);
-    const checks = runs
-      ? listFrom(runs.check_runs).flatMap((run) => checkFrom(run, run.details_url))
+    const found = runs
+      ? {
+          checks: listFrom(runs.check_runs).flatMap((run) => checkFrom(run, run.details_url)),
+          hasMore: hasMoreThan(runs, listFrom(runs.check_runs))
+        }
       : await readJobs(commit);
 
     return {
       checks: [
-        ...(checks ?? []),
+        ...(found?.checks ?? []),
         ...listFrom(statuses?.statuses).flatMap(checkFromStatus)
       ],
+      hasMoreChecks:
+        found?.hasMore === true || hasMoreThan(statuses, listFrom(statuses?.statuses)),
       missingAccess: [
-        ...(checks ? [] : ["Actions: read"]),
+        ...(found ? [] : ["Actions: read"]),
         ...(statuses ? [] : ["Commit statuses: read"])
       ]
     };
@@ -298,7 +311,7 @@ export const findPullRequest = async (
         // What is left on a finished pull request is no work for the agent.
         ...(isOpen
           ? await readChecks(textFrom(headRefOid))
-          : { checks: [], missingAccess: [] }),
+          : { checks: [], hasMoreChecks: false, missingAccess: [] }),
         hasConflicts: isOpen && pullRequest.mergeable === "CONFLICTING",
         isDraft: pullRequest.isDraft === true,
         number,

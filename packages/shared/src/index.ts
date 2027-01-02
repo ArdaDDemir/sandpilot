@@ -1174,6 +1174,8 @@ export type PullRequestStatus = {
   base: string;
   checks: PullRequestCheck[];
   hasConflicts: boolean;
+  /** GitHub has more checks than were read, so a failed one can be missing. */
+  hasMoreChecks: boolean;
   isDraft: boolean;
   /** Permissions that the token lacks, so that checks can be missing. */
   missingAccess: string[];

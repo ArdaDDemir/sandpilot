@@ -48,10 +48,15 @@ const readEnd = async (response: Response) => {
   let text = "";
 
   for await (const chunk of response.body ?? []) {
-    text = (text + decoder.decode(chunk as Uint8Array, { stream: true })).slice(-keptCharacters);
+    text += decoder.decode(chunk as Uint8Array, { stream: true });
+
+    // Cutting at every chunk would copy everything each time.
+    if (text.length > 2 * keptCharacters) {
+      text = text.slice(-keptCharacters);
+    }
   }
 
-  return text;
+  return text.slice(-keptCharacters);
 };
 
 export const readJobLog = async (

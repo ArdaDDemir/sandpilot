@@ -112,9 +112,6 @@ export function WorkspaceList({
               value={repoUrl}
             />
           </label>
-          <button disabled={isCreating} type="submit">
-            {isCreating ? "Creating..." : "Create workspace"}
-          </button>
           <div className="create-network">
             <label className="checkbox-label">
               <input
@@ -130,6 +127,9 @@ export function WorkspaceList({
               </div>
             ) : null}
           </div>
+          <button disabled={isCreating} type="submit">
+            {isCreating ? "Creating..." : "Create workspace"}
+          </button>
         </form>
       ) : null}
 

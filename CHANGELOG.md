@@ -36,6 +36,13 @@
 - Prisma 7 instead of Prisma 6, which no longer gets security fixes.
 - TypeScript 6, ESLint 10 and newer GitHub Actions.
 
+### Fixed
+
+- A limited workspace could reach IPv6 addresses of the host and of private networks when
+  `SANDPILOT_WORKSPACE_ALLOWED_HOSTS` was emptied after its creation. Workspaces with a list
+  were not affected.
+- Previews on `http://localhost` asked for the login again and again in Safari.
+
 ## 0.1.0-alpha.11 - 2027-01-02
 
 ### Upgrading
