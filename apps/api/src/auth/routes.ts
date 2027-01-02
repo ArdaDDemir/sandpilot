@@ -6,10 +6,10 @@ import { parseAuthPayload } from "./validation.js";
 import {
   clearSessionCookie,
   createSessionToken,
-  getSessionCookie,
-  setSessionCookie,
-  verifySessionToken
+  readSession,
+  setSessionCookie
 } from "./session.js";
+import { closeConnections } from "./open-connections.js";
 import type { AuthUserRecord, AuthUserStore } from "./types.js";
 
 type AuthRouteOptions = {
@@ -28,6 +28,7 @@ type LoginAttemptRecord = {
 
 declare module "fastify" {
   interface FastifyRequest {
+    currentSessionId?: string;
     currentUser?: AuthUser;
   }
 }
@@ -51,18 +52,15 @@ const sendAuthCookie = async (
 
 export const createAuthMiddleware = (options: AuthRouteOptions) => {
   return async (request: FastifyRequest, reply: FastifyReply) => {
-    const userId = await verifySessionToken(
-      getSessionCookie(request),
-      options.authSecret
-    );
+    const session = await readSession(request, options);
 
-    if (!userId) {
+    if (!session) {
       return reply.code(401).send({
         error: "Authentication required"
       });
     }
 
-    const user = await options.userStore.findUserById(userId);
+    const user = await options.userStore.findUserById(session.userId);
 
     if (!user) {
       clearSessionCookie(reply, options.sessionCookie);
@@ -71,6 +69,7 @@ export const createAuthMiddleware = (options: AuthRouteOptions) => {
       });
     }
 
+    request.currentSessionId = session.id;
     request.currentUser = toAuthUser(user);
   };
 };
@@ -201,7 +200,14 @@ export const registerAuthRoutes = async (
     } satisfies AuthResponse;
   });
 
-  server.post("/auth/logout", async (_request, reply) => {
+  server.post("/auth/logout", async (request, reply) => {
+    const session = await readSession(request, options);
+
+    if (session) {
+      await options.userStore.endSession?.(session.id);
+      closeConnections(session.id);
+    }
+
     clearSessionCookie(reply, options.sessionCookie);
 
     return {

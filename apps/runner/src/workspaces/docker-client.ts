@@ -20,6 +20,7 @@ export type DockerWorkspaceClient = {
     repoUrl: string;
   }): Promise<void>;
   createWorkspaceContainer(input: {
+    allowedHosts: string[] | null;
     image: string;
     names: WorkspaceDockerNames;
     workspaceId: string;
@@ -152,7 +153,7 @@ export const createDockerWorkspaceClient = (
         throw new Error(message || "git clone failed");
       }
     },
-    async createWorkspaceContainer({ image, names, workspaceId }) {
+    async createWorkspaceContainer({ allowedHosts, image, names, workspaceId }) {
       await docker.createVolume({
         Labels: {
           "sandpilot.kind": "workspace-volume",
@@ -169,7 +170,7 @@ export const createDockerWorkspaceClient = (
         }
       ];
 
-      const networkOptions = network.containers.containerOptions();
+      const networkOptions = network.containers.containerOptions(allowedHosts);
       const container = await docker.createContainer({
         Cmd: ["sleep", "infinity"],
         Env: networkOptions.Env,
@@ -190,12 +191,12 @@ export const createDockerWorkspaceClient = (
         WorkingDir: "/workspace"
       });
 
-      await container.start();
-
       try {
+        await network.containers.created(container.id, allowedHosts);
+        await container.start();
         await network.containers.started(container.id);
       } catch (error) {
-        network.containers.forget(container.id);
+        await network.containers.forget(container.id);
         await container.remove({ force: true });
         await docker.getVolume(names.volumeName).remove();
         throw error;
@@ -225,7 +226,7 @@ export const createDockerWorkspaceClient = (
 
       try {
         const inspect = await container.inspect();
-        network.containers.forget(inspect.Id);
+        await network.containers.forget(inspect.Id);
 
         if (inspect.State?.Running) {
           try {

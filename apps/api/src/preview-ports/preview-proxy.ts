@@ -8,7 +8,9 @@ import {
 } from "node:http";
 import type { Duplex } from "node:stream";
 import type { FastifyInstance } from "fastify";
+import { trackConnection } from "../auth/open-connections.js";
 import { sessionCookieName } from "../auth/session.js";
+import type { AuthUserStore } from "../auth/types.js";
 import {
   createPreviewToken,
   previewCookieName,
@@ -29,9 +31,15 @@ type PreviewProxyOptions = {
   openTunnel: OpenPreviewTunnel;
   previewPortStore: PreviewPortStore;
   publicApiUrl: string;
+  userStore: AuthUserStore;
 };
 
-type Target = { containerId: string; internalPort: number; origin: string };
+type Target = {
+  containerId: string;
+  internalPort: number;
+  origin: string;
+  sessionId: string;
+};
 
 const safeMethods = new Set(["GET", "HEAD", "OPTIONS"]);
 const sandpilotCookies = new Set([sessionCookieName, previewCookieName]);
@@ -167,32 +175,43 @@ const sendPage = (
 };
 
 export const createPreviewProxy = (options: PreviewProxyOptions) => {
-  const { authSecret, domain, log, openTunnel, previewPortStore } = options;
+  const { authSecret, domain, log, openTunnel, previewPortStore, userStore } = options;
   const agent = new PreviewAgent(openTunnel);
   const upgradedSockets = new Set<Duplex>();
+
+  /** The access of a preview, unless the user has logged out since. */
+  const readAccess = async (
+    token: string | undefined,
+    previewPortId: string,
+    use: "cookie" | "open"
+  ) => {
+    const access = await verifyPreviewToken(token, previewPortId, use, authSecret);
+
+    return access && !(await userStore.hasSessionEnded?.(access.sessionId)) ? access : null;
+  };
 
   const findTarget = async (
     request: IncomingMessage,
     previewPortId: string
   ): Promise<Target | "missing" | "unauthenticated"> => {
-    const userId = await verifyPreviewToken(
+    const access = await readAccess(
       readCookie(request.headers.cookie, previewCookieName),
       previewPortId,
-      "cookie",
-      authSecret
+      "cookie"
     );
 
-    if (!userId) {
+    if (!access) {
       return "unauthenticated";
     }
 
-    const previewPort = await previewPortStore.findForUser(userId, previewPortId);
+    const previewPort = await previewPortStore.findForUser(access.userId, previewPortId);
 
     return previewPort?.containerId
       ? {
           containerId: previewPort.containerId,
           internalPort: previewPort.internalPort,
-          origin: previewOriginFor(domain, previewPortId)
+          origin: previewOriginFor(domain, previewPortId),
+          sessionId: access.sessionId
         }
       : "missing";
   };
@@ -208,33 +227,33 @@ export const createPreviewProxy = (options: PreviewProxyOptions) => {
     previewPortId: string
   ) => {
     const token = new URL(request.url ?? "/", "http://preview").searchParams.get("token");
-    const userId = await verifyPreviewToken(
-      token ?? undefined,
-      previewPortId,
-      "open",
-      authSecret
-    );
+    const access = await readAccess(token ?? undefined, previewPortId, "open");
 
-    if (!userId) {
+    if (!access) {
       sendSignIn(response, previewPortId);
       return;
     }
 
     const cookie = await createPreviewToken(
-      { previewPortId, userId },
+      { previewPortId, ...access },
       "cookie",
       authSecret
     );
     // The dashboard shows previews in a frame, which is another site to the browser.
-    const attributes = domain.secure
-      ? "Secure; SameSite=None; Partitioned"
-      : "SameSite=Lax";
+    // Safari refuses secure cookies on http://localhost, and there takes the second one.
+    const attributes = [
+      ...(domain.secure ? ["Secure; SameSite=None; Partitioned"] : []),
+      ...(domain.protocol === "http:" ? ["SameSite=Lax"] : [])
+    ];
 
     response.writeHead(302, {
       "cache-control": "no-store",
       location: "/",
       "referrer-policy": "no-referrer",
-      "set-cookie": `${previewCookieName}=${cookie}; Path=/; Max-Age=${previewSessionSeconds}; HttpOnly; ${attributes}`
+      "set-cookie": attributes.map(
+        (attribute) =>
+          `${previewCookieName}=${cookie}; Path=/; Max-Age=${previewSessionSeconds}; HttpOnly; ${attribute}`
+      )
     });
     response.end();
   };
@@ -334,6 +353,20 @@ export const createPreviewProxy = (options: PreviewProxyOptions) => {
         request.headers["transfer-encoding"] !== undefined ||
         Number(request.headers["content-length"] ?? 0) > 0;
 
+      if (response.destroyed) {
+        return;
+      }
+
+      // An answer can stay open, for example with server-sent events.
+      response.once(
+        "close",
+        trackConnection(target.sessionId, () => response.destroy())
+      );
+
+      if (response.destroyed) {
+        return;
+      }
+
       if (!hasBody) {
         request.resume();
       }
@@ -365,6 +398,19 @@ export const createPreviewProxy = (options: PreviewProxyOptions) => {
 
     if (typeof target === "string") {
       refuseUpgrade(socket, target === "missing" ? "404 Not Found" : "401 Unauthorized");
+      return;
+    }
+
+    if (socket.destroyed) {
+      return;
+    }
+
+    socket.once(
+      "close",
+      trackConnection(target.sessionId, () => socket.destroy())
+    );
+
+    if (socket.destroyed) {
       return;
     }
 

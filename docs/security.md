@@ -99,6 +99,10 @@ See [Alpha operations](operations.md) for backup and restore commands.
 
 Notifications leave your server through the push service of the browser. They contain the agent name, the workspace name and the branch, encrypted for the browser, and never tasks or agent output. The API sends requests only to the push services of Chrome, Firefox, Safari and Edge, so an account cannot point it at other hosts. See [Notifications](notifications.md#privacy).
 
+## Login
+
+A login is a signed cookie that lasts 7 days. Logging out ends it on the server, together with the terminals and previews that were opened with it, so a copy of the cookie is of no use afterwards. Logins on other devices stay. To end all of them, change `AUTH_SECRET`, which also makes stored keys unreadable.
+
 ## Preview Ports
 
 Preview URLs may expose dev servers running inside workspaces. Those servers may include debug routes, environment-derived data, local cookies, or application state.
@@ -127,7 +131,6 @@ Current alpha limitations include:
 - No production-grade sandboxing.
 - No organization-wide audit feed, retention policy, export tooling, or
   byte-level terminal audit log.
-- Logging out does not end access to previews that are already open; see [Preview ports](preview.md).
 - No Kubernetes isolation.
 - No hardened multi-tenant scheduler.
 

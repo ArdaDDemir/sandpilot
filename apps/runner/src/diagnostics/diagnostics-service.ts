@@ -71,7 +71,7 @@ const networkCheck = ({ allowedHosts, blockedHosts }: WorkspaceNetworkStatus) =>
     return ok(
       "workspace-network",
       "Workspace network",
-      "New workspaces can reach every address. Set SANDPILOT_WORKSPACE_ALLOWED_HOSTS to limit them."
+      "New workspaces can reach every address, unless you choose their hosts when you create them. Set SANDPILOT_WORKSPACE_ALLOWED_HOSTS to limit all of them."
     );
   }
 

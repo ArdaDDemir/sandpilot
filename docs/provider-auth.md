@@ -128,14 +128,21 @@ pnpm dev:safe
 
 GitHub uses a personal access token. Sandpilot verifies the token with GitHub,
 stores it encrypted in the database, and never returns it to the browser. It is
-used when Sandpilot clones from or pushes to `https://github.com`, opens a pull request or
-lists issues, and is not sent to other hosts.
+used when Sandpilot clones from or pushes to `https://github.com`, opens or follows a pull
+request or lists issues, and is not sent to other hosts.
 
 Create a fine-grained token limited to the repositories you need, with `Contents`
 set to read and write. Set `Pull requests` to read and write as well to open pull requests
 from the Git tab, and `Issues` to read-only to [start from
-issues](workspaces.md#start-from-a-github-issue) of a private repository. Code in the
-workspace cannot read the token; see [Keys and workspace network](workspace-network.md).
+issues](workspaces.md#start-from-a-github-issue) of a private repository.
+
+To [follow pull requests](workspaces.md#follow-a-pull-request), set `Actions` and `Commit
+statuses` to read-only too. Fine-grained tokens have no permission for the checks of other
+apps, so those can be missing for private repositories. A classic token with the `repo` scope
+reads all of them, but it has access to every repository that you can use.
+
+Code in the workspace cannot read the token; see [Keys and workspace
+network](workspace-network.md).
 
 OAuth app/device flows and SSH key management are future work.
 

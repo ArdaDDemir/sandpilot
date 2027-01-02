@@ -144,7 +144,7 @@ In the terminal, run:
 python3 -m http.server 8000 --bind 0.0.0.0
 ```
 
-Open the Preview tab and expose port `8000`.
+Open the Preview tab. `8000` appears in the list by itself. Select it.
 
 The preview should load at `http://<id>.localhost:4000/`. The iframe or new-tab link should show the Python directory listing.
 

@@ -209,6 +209,11 @@ const runnerClient: RunnerClient = {
   async getHealth() {
     throw new Error("not used");
   },
+  async listWorkspacePorts(request) {
+    assert.equal(request.containerId, "container_1");
+
+    return { ports: [{ port: 5173, program: "vite", worktree: "fix-timer" }] };
+  },
   async verifyWorkspacePreviewPort(request) {
     assert.equal(request.containerId, "container_1");
     assert.equal(request.internalPort, 3000);
@@ -301,6 +306,15 @@ test("authenticated users can create, list, and remove preview ports", async () 
   });
   assert.equal(list.statusCode, 200);
   assert.equal(list.json().previewPorts.length, 1);
+
+  const running = await server.inject({ headers, url: "/workspaces/workspace_1/listening-ports" });
+  assert.deepEqual(running.json(), {
+    ports: [{ port: 5173, program: "vite", worktree: "fix-timer" }]
+  });
+  assert.equal(
+    (await server.inject({ headers, url: "/workspaces/workspace_2/listening-ports" })).statusCode,
+    404
+  );
 
   const remove = await server.inject({
     method: "DELETE",

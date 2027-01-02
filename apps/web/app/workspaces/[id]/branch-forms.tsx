@@ -199,7 +199,13 @@ export function BranchForms({
               "pull-request",
               { base, body, draft, title },
               "The pull request could not be opened"
-            ).then(setPullRequest);
+            ).then((opened) => {
+              setPullRequest(opened);
+
+              if (opened) {
+                onChanged();
+              }
+            });
           }}
         >
           <h3>Pull request</h3>

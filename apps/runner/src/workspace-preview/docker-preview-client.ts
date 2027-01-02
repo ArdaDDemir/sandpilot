@@ -1,5 +1,6 @@
 import Docker from "dockerode";
 import { PassThrough } from "node:stream";
+import { listeningPortsScript } from "./listening-ports.js";
 import type {
   DockerWorkspacePreviewClient,
   PreviewFetchResult
@@ -162,6 +163,17 @@ export const createDockerWorkspacePreviewClient = (
       ]);
 
       return result.exitCode === 0;
+    },
+    async readListeningPorts(containerId) {
+      const result = await runContainerCommand(containerId, [
+        "timeout",
+        "5",
+        "bash",
+        "-c",
+        listeningPortsScript
+      ]);
+
+      return result.stdout.toString("utf8");
     }
   };
 };

@@ -1,4 +1,5 @@
 import { BlockList, isIP } from "node:net";
+import { defaultHostsEntry, validateAllowedHosts } from "@sandpilot/shared";
 
 /** What agents, Git and the package managers of the workspace image need. */
 const defaultHosts = [
@@ -21,44 +22,24 @@ const defaultHosts = [
   "files.pythonhosted.org"
 ];
 
-const hostPattern =
-  /^(?:\*\.)?(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,61}[a-z0-9]$/;
-
 export type AllowedHosts = {
+  /** As they were written, so that they can be shown and changed. */
+  entries: string[];
   includes(host: string): boolean;
   size: number;
 };
 
-/**
- * Reads a list such as "default, example.com, *.example.org". Returns null for an empty
- * list, which means that there is no limit.
- */
-export const parseAllowedHosts = (value: string): AllowedHosts | null => {
-  const entries = value
-    .split(/[\s,]+/)
-    .filter(Boolean)
-    .map((entry) => entry.toLowerCase())
-    .flatMap((entry) => (entry === "default" ? defaultHosts : [entry]));
-
-  if (entries.length === 0) {
-    return null;
-  }
-
-  const invalid = entries.find((entry) => !hostPattern.test(entry));
-
-  // A typo must not quietly open or close the network.
-  if (invalid) {
-    throw new Error(
-      `SANDPILOT_WORKSPACE_ALLOWED_HOSTS contains "${invalid}". Use host names such as example.com or *.example.com, without a scheme, port or path.`
-    );
-  }
-
-  const hosts = new Set(entries);
-  const suffixes = entries
+/** Takes entries that were validated. No entries allow no host. */
+export const allowedHostsFrom = (entries: string[]): AllowedHosts => {
+  const hosts = new Set(
+    entries.flatMap((entry) => (entry === defaultHostsEntry ? defaultHosts : [entry]))
+  );
+  const suffixes = [...hosts]
     .filter((entry) => entry.startsWith("*."))
     .map((entry) => entry.slice(1));
 
   return {
+    entries,
     includes: (host) => {
       const name = host.toLowerCase().replace(/\.$/, "");
 
@@ -66,6 +47,27 @@ export const parseAllowedHosts = (value: string): AllowedHosts | null => {
     },
     size: hosts.size
   };
+};
+
+/**
+ * Reads the setting of the operator, such as "default, example.com, *.example.org".
+ * Returns null for an empty list, which means that there is no limit.
+ */
+export const parseAllowedHosts = (value: string): AllowedHosts | null => {
+  const entries = value.split(/[\s,]+/).filter(Boolean);
+
+  if (entries.length === 0) {
+    return null;
+  }
+
+  const parsed = validateAllowedHosts(entries);
+
+  // A typo must not quietly open or close the network.
+  if (!parsed.ok) {
+    throw new Error(`SANDPILOT_WORKSPACE_ALLOWED_HOSTS is not valid. ${parsed.error}`);
+  }
+
+  return allowedHostsFrom(parsed.allowedHosts);
 };
 
 const privateAddresses = new BlockList();

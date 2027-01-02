@@ -10,16 +10,15 @@ import type {
   WorkspacesResponse
 } from "@sandpilot/shared";
 import {
+  validateAllowedHosts,
   validateWorkspaceExecArgv,
   validateWorkspaceRepoUrl
 } from "@sandpilot/shared";
 import { recordAuditEvent } from "../audit-events/record.js";
 import type { AuditEventStore } from "../audit-events/types.js";
 import { createAuthMiddleware } from "../auth/routes.js";
-import {
-  getSessionCookie,
-  verifySessionToken
-} from "../auth/session.js";
+import { trackConnection } from "../auth/open-connections.js";
+import { readSession } from "../auth/session.js";
 import type { AuthUserStore } from "../auth/types.js";
 import type { ProviderAccountStore } from "../providers/types.js";
 import { runnerAuthHeaders, type RunnerClient } from "../runner/client.js";
@@ -92,7 +91,10 @@ const reconcileWorkspaceStatus = async (
 
 const parseCreateWorkspaceBody = (
   body: unknown
-): { ok: true; value: { name: string; repoUrl: string | null } } | {
+): {
+  ok: true;
+  value: { allowedHosts: string[] | null; name: string; repoUrl: string | null };
+} | {
   ok: false;
   error: string;
 } => {
@@ -103,7 +105,7 @@ const parseCreateWorkspaceBody = (
     };
   }
 
-  const input = body as { name?: unknown; repoUrl?: unknown };
+  const input = body as { allowedHosts?: unknown; name?: unknown; repoUrl?: unknown };
   const name = typeof input.name === "string" ? input.name.trim() : "";
 
   if (name.length < 1) {
@@ -144,9 +146,19 @@ const parseCreateWorkspaceBody = (
     }
   }
 
+  const hosts =
+    input.allowedHosts === undefined || input.allowedHosts === null
+      ? null
+      : validateAllowedHosts(input.allowedHosts);
+
+  if (hosts && !hosts.ok) {
+    return hosts;
+  }
+
   return {
     ok: true,
     value: {
+      allowedHosts: hosts?.allowedHosts ?? null,
       name,
       repoUrl: repoUrl.length > 0 ? repoUrl : null
     }
@@ -266,6 +278,7 @@ export const registerWorkspaceRoutes = async (
       }
 
       const runnerResponse = await options.runnerClient.createWorkspace({
+        allowedHosts: parsed.value.allowedHosts,
         gitAuthHeader: workspace.repoUrl?.toLowerCase().startsWith("https://github.com/")
           ? await githubAuthHeaderFor(options, userId)
           : null,
@@ -587,17 +600,24 @@ export const registerWorkspaceRoutes = async (
       websocket: true
     },
     async (socket, request) => {
-      const userId = await verifySessionToken(
-        getSessionCookie(request),
-        options.authSecret
-      );
+      const login = await readSession(request, options);
 
-      if (!userId) {
+      if (!login) {
         socket.close(1008, "Authentication required");
         return;
       }
 
-      const user = await options.userStore.findUserById(userId);
+      // Its "close" event has passed, so nothing would remove it from the list.
+      if (socket.readyState !== WebSocket.OPEN) {
+        return;
+      }
+
+      socket.on(
+        "close",
+        trackConnection(login.id, () => socket.close(1008, "Signed out"))
+      );
+
+      const user = await options.userStore.findUserById(login.userId);
 
       if (!user) {
         socket.close(1008, "Authentication required");
@@ -686,7 +706,11 @@ export const registerWorkspaceRoutes = async (
       });
 
       socket.on("message", (message) => {
-        if (runnerSocket.readyState === WebSocket.OPEN) {
+        // After a logout, a client can go on sending until it answers the close frame.
+        if (
+          socket.readyState === WebSocket.OPEN &&
+          runnerSocket.readyState === WebSocket.OPEN
+        ) {
           runnerSocket.send(message.toString());
         }
       });

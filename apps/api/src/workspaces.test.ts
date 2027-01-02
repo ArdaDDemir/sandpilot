@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
+import { once } from "node:events";
+import type { AddressInfo } from "node:net";
 import { test } from "node:test";
-import WebSocket from "ws";
+import { setTimeout } from "node:timers/promises";
+import WebSocket, { WebSocketServer } from "ws";
 import { createApiServer } from "./server.js";
 import type {
   AuditEventRecord,
@@ -362,6 +365,7 @@ test("workspace creation passes connected GitHub credentials for GitHub HTTPS cl
 
   assert.equal(response.statusCode, 201);
   assert.deepEqual(runnerPayload, {
+    allowedHosts: null,
     gitAuthHeader: `Authorization: Basic ${Buffer.from("x-access-token:github_pat_test").toString("base64")}`,
     repoUrl: "https://github.com/example/private.git",
     userId: "user_1",
@@ -874,6 +878,67 @@ test("workspace exec rejects unauthenticated users, other owners, and bad argv",
   await server.close();
 });
 
+test("the allowed hosts of a workspace are read and changed by its owner only", async () => {
+  const memory = createMemoryStores();
+  const requests: unknown[] = [];
+  const server = await createApiServer({
+    auditEventStore: memory.auditEventStore,
+    config,
+    runnerClient: {
+      ...runnerClient,
+      async changeWorkspaceNetwork(request) {
+        requests.push(request);
+        return { allowedHosts: request.allowedHosts, blockedHosts: [], isLimited: true };
+      },
+      async createWorkspace(request) {
+        requests.push(request.allowedHosts);
+        return runnerClient.createWorkspace!(request);
+      },
+      async getWorkspaceNetwork() {
+        return { allowedHosts: ["default"], blockedHosts: ["cdn.test"], isLimited: true };
+      }
+    },
+    userStore: memory.userStore,
+    workspaceStore: memory.workspaceStore
+  });
+  const send = async (
+    method: "GET" | "POST" | "PUT",
+    url: string,
+    payload?: object,
+    userId = "user_1"
+  ) =>
+    server.inject({ headers: { cookie: await authCookieFor(userId) }, method, payload, url });
+
+  const created = await send("POST", "/workspaces", {
+    allowedHosts: ["default", "Example.com"],
+    name: "Limited"
+  });
+  assert.equal(created.statusCode, 201);
+  assert.equal(
+    (await send("POST", "/workspaces", { allowedHosts: [], name: "Limited" })).statusCode,
+    400
+  );
+
+  const url = `/workspaces/${created.json().workspace.id}/network`;
+  assert.deepEqual((await send("GET", url)).json().blockedHosts, ["cdn.test"]);
+  assert.equal((await send("PUT", url, { allowedHosts: ["cdn.test"] })).statusCode, 200);
+  assert.deepEqual(requests, [
+    ["default", "example.com"],
+    { allowedHosts: ["cdn.test"], containerId: created.json().workspace.containerId }
+  ]);
+  assert.deepEqual(memory.auditEvents.at(-1)?.metadata, { allowedHosts: "cdn.test" });
+
+  assert.equal((await send("PUT", url, { allowedHosts: ["a/b"] })).statusCode, 400);
+  assert.equal((await send("PUT", url)).statusCode, 400);
+  assert.equal((await send("GET", url, undefined, "user_2")).statusCode, 404);
+  assert.equal(
+    (await send("PUT", url, { allowedHosts: ["cdn.test"] }, "user_2")).statusCode,
+    404
+  );
+  assert.equal(requests.length, 2);
+  await server.close();
+});
+
 test("workspace terminal websocket rejects another user's workspace", async () => {
   const memory = createMemoryStores();
   memory.workspaces.push({
@@ -923,6 +988,64 @@ test("workspace terminal websocket rejects another user's workspace", async () =
   assert.equal(close.reason, "Workspace not found");
 
   await server.close();
+});
+
+test("a terminal takes no more input after the logout", { timeout: 10_000 }, async (context) => {
+  const memory = createMemoryStores();
+  memory.workspaces.push({
+    id: "workspace_1",
+    userId: "user_1",
+    name: "Owned workspace",
+    repoUrl: null,
+    defaultBranch: null,
+    containerId: "container_1",
+    volumeName: "sandpilot_vol_workspace_1",
+    status: "RUNNING",
+    createdAt: new Date(),
+    updatedAt: new Date()
+  });
+  const received: string[] = [];
+  const runner = new WebSocketServer({ host: "127.0.0.1", port: 0 });
+  await once(runner, "listening");
+  runner.on("connection", (terminal) => {
+    terminal.on("message", (message) => received.push(message.toString()));
+    terminal.send("ready");
+  });
+  const server = await createApiServer({
+    config: {
+      ...config,
+      runnerUrl: `http://127.0.0.1:${(runner.address() as AddressInfo).port}`
+    },
+    runnerClient,
+    userStore: memory.userStore,
+    workspaceStore: memory.workspaceStore
+  });
+  await server.listen({ port: 0 });
+  const { port } = server.server.address() as AddressInfo;
+  const cookie = await authCookieFor("user_1");
+  const client = new WebSocket(`ws://127.0.0.1:${port}/workspaces/workspace_1/terminal`, {
+    headers: { cookie }
+  });
+  context.after(async () => {
+    client.terminate();
+    runner.close();
+    await server.close();
+  });
+
+  await once(client, "message");
+  client.send("before");
+
+  while (!received.includes("before")) {
+    await setTimeout(5);
+  }
+
+  // This client never sees the close frame, so it does not answer it.
+  client.pause();
+  await server.inject({ headers: { cookie }, method: "POST", url: "/auth/logout" });
+  client.send("after");
+  await setTimeout(100);
+
+  assert.deepEqual(received, ["before"]);
 });
 
 test("workspace terminal websocket rejects unauthenticated users", async () => {

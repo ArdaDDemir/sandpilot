@@ -45,7 +45,7 @@ const createGateway = async (
 ) => {
   const grants = createGrantStore();
   const gateway = createWorkspaceGateway({
-    allowedHosts: null,
+    allowedHostsFor: () => null,
     grants,
     isLimited: () => true,
     ...options
@@ -154,7 +154,7 @@ test("Git reaches one repository, and pushes only when it may", async () => {
 test("a limited workspace reaches allowed names on web ports only", async () => {
   const blocked: string[] = [];
   const { port } = await createGateway({
-    allowedHosts: parseAllowedHosts("allowed.example inside.example"),
+    allowedHostsFor: () => parseAllowedHosts("allowed.example inside.example"),
     onBlocked: (_containerId, host) => blocked.push(host),
     resolveHost: (host, callback) =>
       callback(null, [
@@ -163,7 +163,7 @@ test("a limited workspace reaches allowed names on web ports only", async () => 
   });
 
   for (const [target, message] of [
-    ["other.example:443", /blocked other\.example.*ALLOWED_HOSTS/s],
+    ["other.example:443", /blocked other\.example.*under Network/s],
     ["140.82.121.4:443", /blocked 140\.82\.121\.4/],
     ["allowed.example:22", /blocked port 22/],
     ["inside.example:443", /private address/],
@@ -185,6 +185,10 @@ test("without a list, a limited container still cannot reach private addresses",
 
   for (const target of ["127.0.0.1:443", "[::1]:443", "169.254.169.254:80", "localhost:443"]) {
     assert.match(await raw(port, `CONNECT ${target} HTTP/1.1`), /^HTTP\/1\.1 403 /, target);
+  }
+
+  for (const host of ["127.0.0.1", "[::1]", "[::ffff:169.254.169.254]", "[fd00::1]", "localhost"]) {
+    assert.match(await raw(port, `GET http://${host}/ HTTP/1.1`), /^HTTP\/1\.1 403 /, host);
   }
 });
 

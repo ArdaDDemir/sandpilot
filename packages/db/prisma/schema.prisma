@@ -82,6 +82,12 @@ model User {
   @@index([createdAt])
 }
 
+/// Logins that ended before they expired. The id says nothing about the user.
+model EndedSession {
+  id      String   @id
+  endedAt DateTime @default(now())
+}
+
 model ProviderAccount {
   id             String                @id @default(cuid())
   userId         String

@@ -19,6 +19,9 @@ test("workspace preview service validates ports before Docker calls", async () =
     async isPortListening() {
       called = true;
       return true;
+    },
+    async readListeningPorts() {
+      throw new Error("not used");
     }
   };
   const service = createWorkspacePreviewService({ dockerClient });
@@ -48,6 +51,9 @@ test("workspace preview service reports running only when container and port are
     async isPortListening(input) {
       calls.push(input);
       return true;
+    },
+    async readListeningPorts() {
+      throw new Error("not used");
     }
   };
   const service = createWorkspacePreviewService({ dockerClient });
@@ -79,6 +85,9 @@ test("workspace preview service returns ERROR when the internal port is not list
       },
       async isPortListening() {
         return false;
+      },
+      async readListeningPorts() {
+        throw new Error("not used");
       }
     }
   });
@@ -112,6 +121,9 @@ test("workspace preview service proxies paths through Docker client", async () =
       },
       async isPortListening() {
         return true;
+      },
+      async readListeningPorts() {
+        throw new Error("not used");
       }
     }
   });

@@ -1,9 +1,11 @@
 import type {
+  ListeningPortsResponse,
   RpcResult,
   WorkspacePreviewProxyResponse,
   WorkspacePreviewVerifyResponse
 } from "@sandpilot/shared";
 import { validatePreviewInternalPort } from "@sandpilot/shared";
+import { parseListeningPorts } from "./listening-ports.js";
 
 export type PreviewFetchResult = {
   body: Buffer;
@@ -22,6 +24,7 @@ export type DockerWorkspacePreviewClient = {
     containerId: string;
     internalPort: number;
   }): Promise<boolean>;
+  readListeningPorts(containerId: string): Promise<string>;
 };
 
 export type WorkspacePreviewService = {
@@ -30,6 +33,7 @@ export type WorkspacePreviewService = {
     internalPort: number,
     path: string
   ): Promise<RpcResult<WorkspacePreviewProxyResponse>>;
+  listPorts(containerId: string): Promise<RpcResult<ListeningPortsResponse>>;
   verifyPort(
     containerId: string,
     internalPort: number
@@ -74,6 +78,15 @@ export const createWorkspacePreviewService = ({
           bodyBase64: response.body.toString("base64"),
           headers: response.headers,
           statusCode: response.statusCode
+        };
+      } catch (error) {
+        return previewProxyError(error);
+      }
+    },
+    async listPorts(containerId) {
+      try {
+        return {
+          ports: parseListeningPorts(await dockerClient.readListeningPorts(containerId))
         };
       } catch (error) {
         return previewProxyError(error);

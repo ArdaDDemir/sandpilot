@@ -2,6 +2,7 @@ import type {
   AgentChatResponse,
   AgentQuestion,
   AgentSessionResponse,
+  ListeningPortsResponse,
   PreviewPortResponse,
   TerminalServerMessage,
   WorkspaceCard,
@@ -318,6 +319,14 @@ const openPreview = async (openUrl: string) => {
 
 const verifyPreview = async (workspaceId: string) => {
   await startPreviewServer(workspaceId);
+
+  const { ports } = await requestJson<ListeningPortsResponse>(
+    `/workspaces/${encodeURIComponent(workspaceId)}/listening-ports`
+  );
+
+  if (!ports?.some(({ port }) => port === 3000)) {
+    fail(`The server on port 3000 was not found: ${JSON.stringify(ports)}`);
+  }
 
   log("Exposing preview port 3000");
   const preview = await requestJson<PreviewPortResponse>(

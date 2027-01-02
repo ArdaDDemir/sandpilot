@@ -52,6 +52,11 @@ import type {
   WorkspaceGitSwitchResponse,
   WorkspaceGitUnstageRequest,
   WorkspaceGitUnstageResponse,
+  ListeningPortsRequest,
+  ListeningPortsResponse,
+  WorkspaceNetworkRequest,
+  WorkspaceNetworkResponse,
+  WorkspaceNetworkUpdateRequest,
   WorkspacePreviewProxyRequest,
   WorkspacePreviewProxyResponse,
   WorkspacePreviewVerifyRequest,
@@ -84,6 +89,12 @@ export type RunnerClient = {
     onEvent: (event: CodexAuthEvent) => void,
     signal?: AbortSignal
   ): Promise<RpcResult<{ ok: true }>>;
+  changeWorkspaceNetwork?(
+    request: WorkspaceNetworkUpdateRequest
+  ): Promise<RpcResult<WorkspaceNetworkResponse>>;
+  getWorkspaceNetwork?(
+    request: WorkspaceNetworkRequest
+  ): Promise<RpcResult<WorkspaceNetworkResponse>>;
   createWorkspace?(
     request: WorkspaceCreateRequest
   ): Promise<RpcResult<WorkspaceCreateResponse>>;
@@ -167,6 +178,9 @@ export type RunnerClient = {
   removeWorkspaceWorktree?(
     request: WorkspaceWorktreeRemoveRequest
   ): Promise<RpcResult<WorkspaceWorktreeRemoveResponse>>;
+  listWorkspacePorts?(
+    request: ListeningPortsRequest
+  ): Promise<RpcResult<ListeningPortsResponse>>;
   verifyWorkspacePreviewPort?(
     request: WorkspacePreviewVerifyRequest
   ): Promise<RpcResult<WorkspacePreviewVerifyResponse>>;
@@ -331,6 +345,12 @@ export const createRunnerClient = (
       );
     },
     getDiagnostics,
+    async changeWorkspaceNetwork(request) {
+      return postJson<WorkspaceNetworkResponse>("/rpc/workspaces/network/change", request);
+    },
+    async getWorkspaceNetwork(request) {
+      return postJson<WorkspaceNetworkResponse>("/rpc/workspaces/network", request);
+    },
     async createWorkspace(request) {
       return postJson<WorkspaceCreateResponse>("/rpc/workspaces/create", request);
     },
@@ -484,6 +504,9 @@ export const createRunnerClient = (
         "/rpc/workspaces/git/worktrees/remove",
         request
       );
+    },
+    async listWorkspacePorts(request) {
+      return postJson<ListeningPortsResponse>("/rpc/workspaces/preview/ports", request);
     },
     async verifyWorkspacePreviewPort(request) {
       return postJson<WorkspacePreviewVerifyResponse>(

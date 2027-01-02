@@ -1,216 +1,235 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type {
+  ListeningPort,
+  ListeningPortsResponse,
   PreviewPortCard,
   PreviewPortResponse,
-  PreviewPortsResponse
+  PreviewPortsResponse,
+  WorkspaceWorktreesResponse
 } from "@sandpilot/shared";
-import { apiUrl, errorMessageFrom } from "../../api";
+import { callApi } from "../../api";
+import { createPoller } from "./poller";
+import { previewRowsFrom } from "./preview-model";
+
+const refreshMs = 4_000;
 
 type PreviewPanelProps = {
+  folders: WorkspaceWorktreesResponse | null;
   workspaceId: string;
 };
 
-export function PreviewPanel({ workspaceId }: PreviewPanelProps) {
+export function PreviewPanel({ folders, workspaceId }: PreviewPanelProps) {
   const [error, setError] = useState<string | null>(null);
-  const [internalPort, setInternalPort] = useState("3000");
-  const [loading, setLoading] = useState(true);
-  const [previewPorts, setPreviewPorts] = useState<PreviewPortCard[]>([]);
-  const [selectedPreviewId, setSelectedPreviewId] = useState<string | null>(null);
-  const [submitting, setSubmitting] = useState(false);
+  const [isLoaded, setIsLoaded] = useState(false);
+  const [openingPort, setOpeningPort] = useState<number | null>(null);
+  const [otherPort, setOtherPort] = useState("");
+  /** Null when the workspace cannot list them. */
+  const [ports, setPorts] = useState<ListeningPort[] | null>(null);
+  const [previews, setPreviews] = useState<PreviewPortCard[]>([]);
+  const [selectedPort, setSelectedPort] = useState<number | null>(null);
+  const poller = useRef<ReturnType<typeof createPoller> | null>(null);
 
-  const selectedPreview =
-    previewPorts.find((previewPort) => previewPort.id === selectedPreviewId) ??
-    previewPorts[0] ??
-    null;
+  const path = `/workspaces/${workspaceId}/preview-ports`;
+  const rows = previewRowsFrom(ports, previews);
+  const opened = rows.filter(({ preview }) => preview);
+  const selected =
+    opened.find(({ port }) => port === selectedPort) ??
+    opened.find(({ isRunning }) => isRunning) ??
+    opened[0];
 
-  const loadPreviewPorts = async () => {
-    setError(null);
-    setLoading(true);
+  const loadPreviews = async () => {
+    const result = await callApi<PreviewPortsResponse>(path, "The previews could not be loaded");
 
-    try {
-      const response = await fetch(
-        `${apiUrl}/workspaces/${workspaceId}/preview-ports`,
-        {
-          credentials: "include"
-        }
-      );
-      const body = (await response.json()) as
-        | PreviewPortsResponse
-        | { error?: string | { message?: string } };
-
-      if (!response.ok) {
-        setError(errorMessageFrom(body, "Failed to load previews"));
-        return;
-      }
-
-      const next = body as PreviewPortsResponse;
-      setPreviewPorts(next.previewPorts);
-
-      if (
-        selectedPreviewId &&
-        !next.previewPorts.some((previewPort) => previewPort.id === selectedPreviewId)
-      ) {
-        setSelectedPreviewId(null);
-      }
-    } catch {
-      setError("Failed to load previews");
-    } finally {
-      setLoading(false);
+    if (result.ok) {
+      setPreviews(result.value.previewPorts);
+    } else {
+      setError(result.message);
     }
   };
 
-  const exposePort = async () => {
-    setError(null);
-    setSubmitting(true);
-
-    try {
-      const response = await fetch(
-        `${apiUrl}/workspaces/${workspaceId}/preview-ports`,
-        {
-          body: JSON.stringify({
-            internalPort: Number.parseInt(internalPort, 10)
-          }),
-          credentials: "include",
-          headers: {
-            "Content-Type": "application/json"
-          },
-          method: "POST"
-        }
-      );
-      const body = (await response.json()) as
-        | PreviewPortResponse
-        | { error?: string | { message?: string } };
-
-      if (!response.ok) {
-        setError(errorMessageFrom(body, "Failed to expose preview port"));
-        return;
-      }
-
-      const created = (body as PreviewPortResponse).previewPort;
-      setSelectedPreviewId(created.id);
-      await loadPreviewPorts();
-    } catch {
-      setError("Failed to expose preview port");
-    } finally {
-      setSubmitting(false);
-    }
-  };
-
-  const removePreview = async (previewPortId: string) => {
-    setError(null);
-
-    try {
-      const response = await fetch(
-        `${apiUrl}/workspaces/${workspaceId}/preview-ports/${previewPortId}`,
-        {
-          credentials: "include",
-          method: "DELETE"
-        }
-      );
-
-      if (!response.ok) {
-        const body = (await response.json()) as {
-          error?: string | { message?: string };
-        };
-        setError(errorMessageFrom(body, "Failed to remove preview"));
-        return;
-      }
-
-      setSelectedPreviewId(null);
-      await loadPreviewPorts();
-    } catch {
-      setError("Failed to remove preview");
-    }
-  };
-
+  // A server that starts or stops in the workspace shows up by itself.
   useEffect(() => {
-    void loadPreviewPorts();
+    let isCurrent = true;
+    const created = createPoller(async () => {
+      if (!document.hidden) {
+        const result = await callApi<ListeningPortsResponse>(
+          `/workspaces/${workspaceId}/listening-ports`,
+          "The running servers could not be loaded"
+        );
+
+        if (isCurrent) {
+          // A failed request says nothing about the servers, so the last list stays.
+          if (result.ok) {
+            setPorts(result.value.ports);
+          }
+
+          setIsLoaded(true);
+        }
+      }
+
+      return refreshMs;
+    });
+
+    poller.current = created;
+    created.poke();
+    void loadPreviews();
+
+    return () => {
+      isCurrent = false;
+      created.stop();
+    };
   }, [workspaceId]);
+
+  const open = async (port: number) => {
+    setError(null);
+    setOpeningPort(port);
+    const result = await callApi<PreviewPortResponse>(path, `Port ${port} could not be opened`, {
+      body: { internalPort: port }
+    });
+    setOpeningPort(null);
+
+    if (!result.ok) {
+      setError(result.message);
+      return;
+    }
+
+    const { previewPort } = result.value;
+    setOtherPort("");
+    setPreviews((current) => [
+      ...current.filter(({ id }) => id !== previewPort.id),
+      previewPort
+    ]);
+    setSelectedPort(port);
+    poller.current?.poke();
+  };
+
+  const remove = async (previewId: string) => {
+    setError(null);
+    const result = await callApi(`${path}/${previewId}`, "The preview could not be removed", {
+      method: "DELETE"
+    });
+
+    if (!result.ok) {
+      setError(result.message);
+      return;
+    }
+
+    setSelectedPort(null);
+    await loadPreviews();
+  };
+
+  const placeOf = (worktree: string | null) =>
+    worktree === null
+      ? null
+      : (folders?.worktrees.find(({ name }) => name === worktree)?.branch ?? worktree);
 
   return (
     <section className="preview-panel" aria-label="Workspace previews">
       <div className="preview-controls">
-        <div className="files-toolbar">
-          <div>
-            <h2>Preview</h2>
-            <p>View a server running in this workspace.</p>
-          </div>
-          <button
-            className="secondary-button"
-            disabled={loading}
-            onClick={() => loadPreviewPorts()}
-            type="button"
-          >
-            Refresh
-          </button>
+        <div>
+          <h2>Preview</h2>
+          <p>Servers that run in this workspace.</p>
         </div>
 
-        <label className="preview-port-field">
-          Port
-          <input
-            inputMode="numeric"
-            max={65535}
-            min={1}
-            onChange={(event) => setInternalPort(event.target.value)}
-            placeholder="3000"
-            type="number"
-            value={internalPort}
-          />
-        </label>
+        {error ? (
+          <p className="form-error" role="alert">
+            {error}
+          </p>
+        ) : null}
 
-        <button disabled={submitting} onClick={exposePort} type="button">
-          {submitting ? "Exposing..." : "Expose port"}
-        </button>
-
-        {error ? <p className="form-error">{error}</p> : null}
-
-        <div className="preview-list" aria-busy={loading}>
-          {previewPorts.length === 0 ? (
+        <div className="preview-list" aria-busy={!isLoaded}>
+          {rows.length === 0 ? (
             <p className="file-empty">
-              {loading ? "Loading previews..." : "No preview ports exposed."}
+              {!isLoaded
+                ? "Looking for servers..."
+                : ports
+                  ? "No server is running. Start one in the terminal, or ask an agent to. It appears here by itself."
+                  : "This workspace cannot list its servers. Enter the port below."}
             </p>
           ) : (
-            previewPorts.map((previewPort) => (
+            rows.map(({ isRunning, port, preview, program, worktree }) => (
               <button
-                className={
-                  selectedPreview?.id === previewPort.id
-                    ? "preview-row active"
-                    : "preview-row"
-                }
-                key={previewPort.id}
-                onClick={() => setSelectedPreviewId(previewPort.id)}
+                aria-current={selected?.port === port ? "true" : undefined}
+                className={selected?.port === port ? "preview-row active" : "preview-row"}
+                disabled={openingPort !== null}
+                key={port}
+                onClick={() => (preview ? setSelectedPort(port) : void open(port))}
                 type="button"
               >
-                <span>:{previewPort.internalPort}</span>
-                <small>{previewPort.status.toLowerCase()}</small>
+                <span>
+                  {port}
+                  {program || worktree ? (
+                    <small>
+                      {[program, placeOf(worktree)].filter(Boolean).join(" in ")}
+                    </small>
+                  ) : null}
+                </span>
+                <small>
+                  {openingPort === port
+                    ? "Opening..."
+                    : !isRunning
+                      ? "Stopped"
+                      : preview
+                        ? "Opened"
+                        : "Open"}
+                </small>
               </button>
             ))
           )}
         </div>
+
+        <form
+          className="git-command-form"
+          onSubmit={(event) => {
+            event.preventDefault();
+            void open(Number.parseInt(otherPort, 10));
+          }}
+        >
+          <label className="preview-port-field">
+            Another port
+            <input
+              inputMode="numeric"
+              max={65535}
+              min={1}
+              onChange={(event) => setOtherPort(event.target.value)}
+              placeholder="3000"
+              required
+              type="number"
+              value={otherPort}
+            />
+          </label>
+          <button
+            className="secondary-button"
+            disabled={!otherPort || openingPort !== null}
+            type="submit"
+          >
+            Open port
+          </button>
+        </form>
       </div>
 
       <div className="preview-frame-panel">
-        {selectedPreview ? (
+        {selected?.preview ? (
           <>
             <div className="files-toolbar">
               <div>
-                <h2>Port {selectedPreview.internalPort}</h2>
-                <p>{selectedPreview.previewUrl}</p>
+                <h2>Port {selected.port}</h2>
+                <p>{selected.preview.previewUrl}</p>
               </div>
               <div className="preview-actions">
                 <a
                   className="text-button"
-                  href={selectedPreview.openUrl}
+                  href={selected.preview.openUrl}
                   rel="noreferrer"
                   target="_blank"
                 >
-                  Open
+                  Open in a new tab
                 </a>
                 <button
                   className="secondary-button"
-                  onClick={() => removePreview(selectedPreview.id)}
+                  onClick={() => void remove(selected.preview?.id ?? "")}
                   type="button"
                 >
                   Remove
@@ -218,25 +237,25 @@ export function PreviewPanel({ workspaceId }: PreviewPanelProps) {
               </div>
             </div>
 
-            {selectedPreview.status === "RUNNING" ? (
+            {selected.isRunning ? (
               <iframe
                 className="preview-frame"
                 sandbox="allow-downloads allow-forms allow-modals allow-popups allow-same-origin allow-scripts"
-                key={selectedPreview.id}
-                src={selectedPreview.openUrl}
-                title={`Workspace preview port ${selectedPreview.internalPort}`}
+                key={selected.preview.id}
+                src={selected.preview.openUrl}
+                title={`Workspace preview port ${selected.port}`}
               />
             ) : (
               <div className="file-placeholder">
-                <h2>Preview not reachable</h2>
-                <p>Start a dev server on this port, then refresh or expose it again.</p>
+                <h2>The server has stopped</h2>
+                <p>Start it again on port {selected.port}. The preview then comes back by itself.</p>
               </div>
             )}
           </>
         ) : (
           <div className="file-placeholder">
-            <h2>No preview selected</h2>
-            <p>Start a dev server in the terminal, then expose its port.</p>
+            <h2>No preview is open</h2>
+            <p>Choose a running server in the list.</p>
           </div>
         )}
       </div>

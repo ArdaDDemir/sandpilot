@@ -40,6 +40,7 @@ const setUp = async (
     app.server.on("upgrade", onUpgrade);
   }
 
+  const ended = new Set<string>();
   const tunnels: Array<{ containerId: string; internalPort: number }> = [];
   const server = await createApiServer({
     config: {
@@ -86,6 +87,12 @@ const setUp = async (
     userStore: {
       async createUser() {
         throw new Error("not used");
+      },
+      async endSession(id) {
+        ended.add(id);
+      },
+      async hasSessionEnded(id) {
+        return ended.has(id);
       },
       async findUserByEmail() {
         return null;
@@ -174,6 +181,8 @@ test("a preview opens on its own hostname after signing in through the API", asy
   assert.equal(location.host, `${previewId}.localhost:4000`);
   assert.equal(started.status, 302);
   assert.match(started.headers["set-cookie"]?.[0] ?? "", /HttpOnly; Secure; SameSite=None/);
+  // Safari refuses the first one on http://localhost.
+  assert.match(started.headers["set-cookie"]?.[1] ?? "", /HttpOnly; SameSite=Lax$/);
 
   const page = await send("/assets/a%2Fb.js?x=1", {
     headers: {
@@ -318,6 +327,44 @@ test("WebSockets reach the app, but only from the preview itself", async (contex
   assert.equal(await open(api.port, { origin: own }), "401");
   assert.equal(await open(api.port, { cookie, origin: "http://evil.example" }), "403");
   assert.equal(await open(api.port, { cookie, origin: own }), "http://localhost:5173 ping");
+});
+
+test("access and open connections end when the user logs out", async (context) => {
+  const sockets = new WebSocketServer({ noServer: true });
+  const { port, send, sessionCookie, signIn } = await setUp(
+    context,
+    (request, response) => {
+      response.write("data: 1\n\n");
+
+      if (request.url !== "/events") {
+        response.end();
+      }
+    },
+    (request, socket, head) => sockets.handleUpgrade(request, socket, head, () => undefined)
+  );
+  const api = { headers: { cookie: sessionCookie }, host: "localhost:4000" };
+  const { cookie } = await signIn();
+  const unused = await send(`/preview-sessions/${previewId}`, api);
+  const host = `${previewId}.localhost:4000`;
+
+  const socket = new WebSocket(`ws://127.0.0.1:${port}/hmr`, { headers: { cookie, host } });
+  const socketClosed = new Promise((resolve) => socket.on("close", resolve));
+  await new Promise((resolve) => socket.on("open", resolve));
+  const eventsClosed = new Promise<void>((resolve) => {
+    httpRequest({ headers: { cookie, host }, host: "127.0.0.1", path: "/events", port })
+      .on("response", (response) => {
+        response.on("error", () => undefined).on("close", resolve).resume();
+        response.once("data", () => void send("/auth/logout", { ...api, method: "POST" }));
+      })
+      .end();
+  });
+
+  await Promise.all([socketClosed, eventsClosed]);
+
+  const { pathname, search } = new URL(unused.headers.location ?? "");
+  assert.equal((await send("/", { headers: { cookie } })).status, 401);
+  assert.equal((await send(pathname + search)).status, 401);
+  assert.equal((await send(`/preview-sessions/${previewId}`, api)).status, 401);
 });
 
 test("only long ids below the configured domain are previews", () => {

@@ -1,22 +1,47 @@
 # Changelog
 
-## Unreleased
+## 0.1.0-alpha.12 - 2027-01-02
 
 ### Upgrading
 
-- Run `pnpm install`, `pnpm build` and the command that you built the workspace image with,
-  `pnpm workspace:image:build` or `pnpm workspace:image:build:agents`. The database does not
-  change, so you can go back to alpha.11 at any time.
+- Back up the database. Then run `pnpm install`, `pnpm db:migrate:deploy`, `pnpm build` and
+  the command that you built the workspace image with, `pnpm workspace:image:build` or
+  `pnpm workspace:image:build:agents`.
+- The migration adds one table. alpha.11 also runs with the newer database, see [Undo the
+  logout migration](docs/operations.md#undo-the-logout-migration).
+- Open previews ask for the login once more. Select them in the dashboard to go on.
+- To see the checks of pull requests, the GitHub token also needs `Actions: read` and
+  `Commit statuses: read`. See [GitHub](docs/provider-auth.md#github).
 - Node.js 22 has to be 22.13 or newer. Node.js 24 and newer work as before.
 - If your `DATABASE_URL` contains `sslmode=require`, the certificate of the database is now
   checked. Use `sslmode=no-verify` to keep it as it was. Limits such as `connection_limit`
   in the URL no longer have an effect.
 
+### Added
+
+- The Git tab follows the [pull request of the
+  branch](docs/workspaces.md#follow-a-pull-request): its state, its checks and the open
+  comments. Send failed checks, with the end of their log, and comments to the agent.
+- The Preview tab lists the servers that run in the workspace. Select one to open it, without
+  entering a port.
+- Choose the hosts that a workspace reaches [when you create
+  it](docs/workspace-network.md#limit-one-workspace), and change them while it runs in the new
+  Network tab. It also lists what was blocked.
+
 ### Changed
 
+- Logging out also closes the terminals and previews of that login, and a copy of its cookie no
+  longer works. Before, previews stayed open for up to 12 hours. Other devices stay signed in.
 - New workspaces have Node.js 26. Existing ones keep the version that they were created with.
 - Prisma 7 instead of Prisma 6, which no longer gets security fixes.
 - TypeScript 6, ESLint 10 and newer GitHub Actions.
+
+### Fixed
+
+- A limited workspace could reach IPv6 addresses of the host and of private networks when
+  `SANDPILOT_WORKSPACE_ALLOWED_HOSTS` was emptied after its creation. Workspaces with a list
+  were not affected.
+- Previews on `http://localhost` asked for the login again and again in Safari.
 
 ## 0.1.0-alpha.11 - 2027-01-02
 

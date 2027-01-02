@@ -17,6 +17,7 @@ const config = {
 };
 
 const createMemoryStore = () => {
+  const ended = new Set<string>();
   const users: AuthUserRecord[] = [];
 
   return {
@@ -38,6 +39,12 @@ const createMemoryStore = () => {
         };
         users.push(user);
         return user;
+      },
+      async endSession(id: string) {
+        ended.add(id);
+      },
+      async hasSessionEnded(id: string) {
+        return ended.has(id);
       },
       async createInitialUser(input: {
         email: string;
@@ -290,6 +297,37 @@ test("logout clears the session cookie", async () => {
   const cookie = Array.isArray(setCookie) ? setCookie[0] : setCookie;
   assert.match(cookie ?? "", /sandpilot_session=/);
   assert.match(cookie ?? "", /Max-Age=0/i);
+
+  await server.close();
+});
+
+test("a copied cookie ends with the logout, and other logins stay", async () => {
+  const memory = createMemoryStore();
+  const server = await createApiServer({
+    config,
+    userStore: memory.store
+  });
+  const payload = { email: "admin@sandpilot.local", password: "correct horse battery staple" };
+  const first = sessionCookieFrom(
+    (await server.inject({ method: "POST", payload, url: "/auth/register" })).headers["set-cookie"]
+  );
+  const second = sessionCookieFrom(
+    (await server.inject({ method: "POST", payload, url: "/auth/login" })).headers["set-cookie"]
+  );
+  const statusOf = async (cookie = "") =>
+    (await server.inject({ headers: { cookie }, url: "/auth/me" })).statusCode;
+
+  assert.equal(await statusOf(first), 200);
+  await server.inject({ headers: { cookie: first }, method: "POST", url: "/auth/logout" });
+  assert.equal(await statusOf(first), 401);
+  assert.equal(await statusOf(second), 200);
+
+  // The last character of a signature has two bits that nobody reads.
+  const letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+  const last = letters.indexOf(first?.at(-1) ?? "");
+  const sameSignature = `${first?.slice(0, -1)}${letters[last ^ 1]}`;
+  assert.notEqual(sameSignature, first);
+  assert.equal(await statusOf(sameSignature), 401);
 
   await server.close();
 });

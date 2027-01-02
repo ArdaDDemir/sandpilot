@@ -5,7 +5,7 @@ import type {
   WorkspaceLifecycleResponse,
   RpcResult
 } from "@sandpilot/shared";
-import { validateWorkspaceRepoUrl } from "@sandpilot/shared";
+import { validateAllowedHosts, validateWorkspaceRepoUrl } from "@sandpilot/shared";
 import type { DockerWorkspaceClient } from "./docker-client.js";
 import { createWorkspaceDockerNames, validateWorkspaceId } from "./docker-names.js";
 
@@ -14,7 +14,8 @@ export type WorkspaceLifecycleService = {
     workspaceId: string,
     userId: string,
     repoUrl?: string | null,
-    gitAuthHeader?: string | null
+    gitAuthHeader?: string | null,
+    allowedHosts?: string[] | null
   ): Promise<RpcResult<WorkspaceCreateResponse>>;
   deleteWorkspace(
     workspaceId: string,
@@ -62,7 +63,13 @@ export const createWorkspaceLifecycleService = ({
   });
 
   return {
-    async createWorkspaceContainer(workspaceId, userId, repoUrl, gitAuthHeader) {
+    async createWorkspaceContainer(
+      workspaceId,
+      userId,
+      repoUrl,
+      gitAuthHeader,
+      allowedHosts
+    ) {
       const validation = validateWorkspaceId(workspaceId);
 
       if (!validation.ok) {
@@ -85,9 +92,21 @@ export const createWorkspaceLifecycleService = ({
         };
       }
 
+      const parsedHosts = allowedHosts ? validateAllowedHosts(allowedHosts) : null;
+
+      if (parsedHosts && !parsedHosts.ok) {
+        return {
+          error: {
+            code: "INVALID_ALLOWED_HOSTS",
+            message: parsedHosts.error
+          }
+        };
+      }
+
       try {
         const names = createWorkspaceDockerNames(workspaceId);
         const created = await dockerClient.createWorkspaceContainer({
+          allowedHosts: parsedHosts?.allowedHosts ?? null,
           image,
           names,
           workspaceId
