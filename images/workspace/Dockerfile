@@ -1,4 +1,4 @@
-FROM node:24-bookworm-slim
+FROM node:26-bookworm-slim
 
 ENV LANG=C.UTF-8
 ARG CODEX_CLI_PACKAGE="@openai/codex@0.180.0"

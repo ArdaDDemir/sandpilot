@@ -7,6 +7,24 @@ updates:
     groups:
       minor-and-patch:
         update-types: [minor, patch]
+      # These packages only work together in the same major version.
+      eslint:
+        patterns: [eslint, "@eslint/js", typescript-eslint]
+      prisma:
+        patterns: [prisma, "@prisma/*"]
+    ignore:
+      # Prisma 8 has no generated client and no migrations folder, so it is a rewrite of the
+      # data layer. Prisma 7 gets fixes until June 2028.
+      - dependency-name: prisma
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "@prisma/*"
+        update-types: ["version-update:semver-major"]
+      # Follows the oldest Node.js that Sandpilot supports.
+      - dependency-name: "@types/node"
+        update-types: ["version-update:semver-major"]
+      # typescript-eslint does not support TypeScript 7 yet.
+      - dependency-name: typescript
+        update-types: ["version-update:semver-major"]
   - package-ecosystem: github-actions
     directory: /
     schedule:
